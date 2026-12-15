@@ -37,7 +37,9 @@ Every block ends with `;`, and statements end at the newline.
 - **`zero` is a keyword** for the zero value of whatever type is expected: all fields zeroed, numbers `0`, strings `""`, and `nil` for `^T`, .NET classes and interfaces. It works anywhere the type is known: `p: Player = zero`, `if name == zero`, `return zero, err`. Where the type can't be known, as in `x := zero`, it is a compile error. `zero` can't be used as a name; ported Go code that uses it as a variable must rename it. (`null` was rejected because elsewhere it means "no object," which Nido calls `nil`.)
 - **One-line `if`/`for`** use `do`: `if x > 0 do fmt.Println("positive")`.
 - **Conditional expression:** `cond ? a : b`, e.g. `Max :: func(a, b: int) => a > b ? a : b`. It is the only expression form of `if`.
-- **Loops** stay Odin-style: `for i in start..=end` (includes `end`), `for i in start..<end` (stops before it), `for value, index in items`.
+- **Loops** stay Odin-style: `for i in start..=end` (includes `end`), `for i in start..<end` (stops before it), `for value, index in items`. See "Loops" below for the full set.
+- **Comments:** `// to end of line` and `/* block */`. Block comments nest, as in Odin, so code that already contains comments can be commented out safely.
+- **Literals:** `"a string"`, `'A'` (a `rune`), escapes such as `'\n'` and `"C:\\Windows"`, and raw strings in backticks with no escapes (`` `C:\Windows\notepad.exe` ``), which may span lines. A whole-number literal defaults to `int` (32-bit) and a decimal literal to `f64` when nothing else decides the type.
 - **Parameters** that share a type can be grouped: `proc(x, y: int)`.
 - **`proc` is kept** as a keyword; a keyword-free form was considered and dropped.
 - **Imports** use Odin-style collections: `import "core:fmt"`, `import "dotnet:System.Text"`, `import "lib:physics"`. Your own packages are imported by path from the project root: `import "combat"` (see Packages).
@@ -49,6 +51,28 @@ count :: proc(start, end: int)
 	;
 ;
 ```
+
+**Loops.** `;` only ends blocks, so there is no three-part C-style loop (`for i := 0; i < n; i += 1`). Every loop is one of these forms:
+
+```odin
+for i in 0..<10                // counting up
+for i in 0..<10 step 2         // 0, 2, 4, 6, 8
+for i in 10..=0 step -1        // counting down: 10 to 0
+for v, i in items              // over a slice, map, string...
+
+for hp > 0                     // "while": repeats while the condition holds
+	hp -= 1
+;
+
+for                            // forever, until `break`
+	if done() do break
+;
+```
+
+- A backwards range without `step` (`for i in 10..<0`) runs zero times, like any empty range.
+- **`break`** leaves the loop; **`again`** skips to its next pass (other languages' `continue`). Ported Go and Odin code turns `continue` into `again`.
+- **Labels** name a loop so `break` and `again` can target an outer one: `search: for row in grid` … `break search`. The parser tells a label from a declaration such as `x: int` because `for` follows it.
+- Porting note: when a Go three-part loop becomes a "while" loop, its update (`i += 1`) moves to the end of the body, so an `again` would skip it. The compiler can't catch this.
 
 **Line continuation.** A newline ends the statement, except that a line continues onto the next when it ends with an operator or comma (`+`, `&&`, `=`, `,` …), while brackets (`(`, `[`, `{`) are still open, or when the next line starts with `.` (for .NET's chained style, `query` / `.Where(...)` / `.OrderBy(...)`). Otherwise `x := a` followed by a line `+ b` is an error, not a silent split.
 
@@ -81,6 +105,9 @@ Planned: the compiler warns when indentation disagrees with where blocks actuall
 | `x :: 10` / `x : int : 10` | Immutable variable: can't be reassigned | Runtime (e.g. `x :: ReadLine()`) | `static` field (compiler-enforced) |
 | `const x := 10` / `const x : int = 10` | Compile-time constant | Compile time | `literal` field, inlined at use sites |
 
+- **Declaring without a value** gives the zero value: `x: int`, `y, z: int`. `x: int = 123`, `x : = 123` and `x := 123` all mean the same.
+- **Assigning several at once:** `y, x = "bye", 5`, which also swaps (`a, b = b, a`).
+- **Redeclaring a name in the same scope is an error** (`x := 10` then `x := 20`), with Go's exception: `:=` with several names is allowed when at least one of them is new, and the existing ones are simply assigned. They must be in the same scope and keep their types. Error-returning code relies on this: `user, err := LoadUser(id)` then `items, err := LoadItems(user)`.
 - Locals declared with `::` compile to ordinary CIL locals; the compiler rejects any reassignment.
 - Globals declared with `::` compile to ordinary static fields, not `initonly`, and the compiler rejects any reassignment the same way. They are set from the package's `__init()` rather than a static constructor, and the CLR expects `initonly` fields to be written only in a static constructor; the optimizing JIT may also treat a `static readonly` field's current value as a constant, which could bake in a zero seen during initialization.
 - Procs, structs and interfaces are declared with `::` (`Add :: proc(...)`, `Player :: struct`), so a name bound to a proc or type can't be rebound.
@@ -344,7 +371,7 @@ The first version lets you use .NET's generic types but not write your own, the 
 Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and from .NET at no cost, with Odin-style tools on top.
 
 - **Rune loops:** `for r in s` iterates real characters (runes), decoded using .NET's built-in `Rune` type.
-- **`len(s)`** counts UTF-16 units, and the docs say so plainly.
+- **`len(s)`** counts UTF-16 units, and the docs say so plainly. `len` is the official way to get a length, for strings, slices, maps and fixed arrays alike; it works inside `func`s and treats the hidden `null` string as empty. A string's .NET members, such as `s.Length` and `s.ToUpper()`, stay reachable because a Nido string is a .NET string, but `s.Length` is a .NET property and so can't be used in a `func`. There is no lowercase `.length`.
 - **Byte-level work** uses `[]u8` with a `utf8` package built on .NET's UTF-8 encoder, and `u8"..."` literals for UTF-8 byte data.
 - Ported Go code that slices strings by byte position needs to move to `[]u8` or rune loops.
 - **A string is never `nil`.** `string` is a plain value, so `s == nil` is a compile error; check for empty with `s == ""`, `s == zero` or `len(s) == 0`. Underneath, a .NET string can be `null`: zeroed memory (`Player{}`, new arrays, `new Player{}`) leaves string fields `null`, and .NET methods such as `Console.ReadLine()` can return it. Nido treats that hidden `null` exactly as `""`: `len` gives 0, `==` treats them as equal, and concatenation, rune loops and printing all work. Calls to .NET string methods (`s.ToUpper()`) swap in `""` first. Strings passed to .NET are passed as is.
@@ -375,6 +402,8 @@ if err != nil
 - `try` covers a single call; there is no `try` block, because Nido does not use exceptions for control flow.
 
 ## Compiler architecture
+
+How the compiler is split into parts, and the order they are built in, is in [COMPILER_DESIGN.md](COMPILER_DESIGN.md).
 
 The language targets .NET only. The compiler's stages stay separate to keep it maintainable, not to support other targets, so every stage can use CLR concepts directly.
 
