@@ -31,9 +31,10 @@ Every block ends with `;`, and statements end at the newline.
 
 - **Block endings:** procs, `if`/`else`, loops, `switch`, structs and interfaces all close with `;`. Braces are not used for blocks.
 - **`;` means only "end of block."** It is never a statement separator.
-- **`else` closes the `if` part** on its own; the whole `if`/`else` ends with one `;`.
+- **`else` closes the `if` part** on its own; the whole `if`/`else` ends with one `;`. Chains work the same way: `if a ... else if b ... else ... ;` ends with a single `;`.
 - **Struct fields** take no commas, since each field ends at its newline.
 - **Struct literals** keep braces, because they are values, not blocks: `Point{1, 2}`. Empty braces give the zero value: `Point{}`.
+- **`zero` is a keyword** for the zero value of whatever type is expected: all fields zeroed, numbers `0`, strings `""`, and `nil` for `^T`, .NET classes and interfaces. It works anywhere the type is known: `p: Player = zero`, `if name == zero`, `return zero, err`. Where the type can't be known, as in `x := zero`, it is a compile error. `zero` can't be used as a name; ported Go code that uses it as a variable must rename it. (`null` was rejected because elsewhere it means "no object," which Nido calls `nil`.)
 - **One-line `if`/`for`** use `do`: `if x > 0 do fmt.Println("positive")`.
 - **Conditional expression:** `cond ? a : b`, e.g. `Max :: func(a, b: int) => a > b ? a : b`. It is the only expression form of `if`.
 - **Loops** stay Odin-style: `for i in start..=end` (includes `end`), `for i in start..<end` (stops before it), `for value, index in items`.
@@ -46,6 +47,25 @@ count :: proc(start, end: int)
 	for i in start..=end
 		fmt.Println(i)
 	;
+;
+```
+
+**Line continuation.** A newline ends the statement, except that a line continues onto the next when it ends with an operator or comma (`+`, `&&`, `=`, `,` …), while brackets (`(`, `[`, `{`) are still open, or when the next line starts with `.` (for .NET's chained style, `query` / `.Where(...)` / `.OrderBy(...)`). Otherwise `x := a` followed by a line `+ b` is an error, not a silent split.
+
+**`switch`.** Each `case` ends where the next begins, and the whole `switch` ends with one `;`. There is no automatic fall-through; `fallthrough` exists for the rare case. `else:` (with the colon, which tells it apart from an `if`'s `else`) is the "anything else" branch. A `switch` with no value is a cleaner `if`/`else if` chain.
+
+```odin
+switch day
+case "sat", "sun":
+	fmt.Println("weekend")
+else:
+	fmt.Println("workday")
+;
+
+switch
+case hp <= 0:  fmt.Println("dead")
+case hp < 20:  fmt.Println("hurt")
+else:          fmt.Println("fine")
 ;
 ```
 
@@ -65,7 +85,7 @@ Planned: the compiler warns when indentation disagrees with where blocks actuall
 - Globals declared with `::` compile to ordinary static fields, not `initonly`, and the compiler rejects any reassignment the same way. They are set from the package's `__init()` rather than a static constructor, and the CLR expects `initonly` fields to be written only in a static constructor; the optimizing JIT may also treat a `static readonly` field's current value as a constant, which could bake in a zero seen during initialization.
 - Procs, structs and interfaces are declared with `::` (`Add :: proc(...)`, `Player :: struct`), so a name bound to a proc or type can't be rebound.
 - `const` initializers must be evaluable at compile time.
-- **Immutability is shallow:** `::` locks what the variable holds. For a `^T` that is the reference: `p :: new Player()` always points at the same player, but `p.hp = 0` and `p.Hit()` are allowed. For a plain struct the value is the whole struct, so `pt :: Point{1, 2}` can't have its fields changed, and calling a `proc` method on it (`pt.Move(1)`) is a compile error; `func` methods are fine. Deep immutability may be added later.
+- **Immutability is shallow:** `::` locks what the variable holds. For a `^T` that is the reference: `p :: new Player{}` always points at the same player, but `p.hp = 0` and `p.Hit()` are allowed. For a plain struct the value is the whole struct, so `pt :: Point{1, 2}` can't have its fields changed, and calling a `proc` method on it (`pt.Move(1)`) is a compile error; `func` methods are fine. Deep immutability may be added later.
 - **No `&` on `::` values** for now. Read-only references (CIL `in` / `readonly ref`) are planned for later.
 - **`const` allows primitives and strings only**, matching what CIL `literal` fields support.
 - **Globals initialize in dependency order, not file order.** Packages are set up first to last in import order (see Packages). Within a package, the compiler builds a graph of which of its globals each initializer reads (including through any procs or funcs it calls), sorts it, and emits the package's `__init()` in that order. Reading another package's globals is always safe, because every imported package is already set up. Declaration order never matters.
@@ -78,10 +98,11 @@ Planned: the compiler warns when indentation disagrees with where blocks actuall
 
 A package is a folder: its types live in a .NET namespace named after its path, and its free procs and globals live on a static class with that same full name (`combat` → namespace `Game.Combat` for its types, class `Game.Combat` for its procs and globals).
 
-- **No package line needed.** The package name comes from the folder name. A `package foo` line is optional and only overrides the name. Files in one folder that declare different names are an error.
-- **No `package main`.** Whether the program is an .exe or a library depends on the entry point. A `Main` proc in the root package gives an .exe; no `Main` gives a .dll.
+- **No package line.** The folder name is the package name, with no way to override it, so the import path, the compiled name and the name used in code always agree. Two imported packages with the same name are told apart with an import alias, as in Odin: `import netutils "net/utils"`, then `netutils.Send()`.
+- **No `package main`.** A `Main` proc in the root package gives an .exe. Building without `Main` is an error for now, since nothing outside Nido can use a Nido .dll and nothing would run its `__init()`s. `nido check` type-checks code without needing `Main`, so library authors can verify their library compiles. .dll output may return with exports.
 - **One assembly.** Every package compiles into the program's single assembly, in line with the build model under Compiler architecture.
-- **Folder names must be valid identifiers.** A folder such as `my-utils` or `2d` is a compile error.
+- **Folder names must be valid identifiers.** A folder such as `my-utils` or `2d` is a compile error. This includes library folders under `lib/`, whose names are typed in code.
+- **The project folder is the exception.** Its name only appears in compiled names and stack traces, never in code, so it is converted automatically: dashes and spaces are removed and each word is capitalized (`nido-game` → `NidoGame`). If the result still isn't valid (`2d-shooter` starts with a digit), it is an error asking you to rename the folder.
 - **Import paths are relative to the project root**, as in Go: `import "ui"` always means `<root>/ui/` and `import "combat/effects"` always means `<root>/combat/effects/`, wherever the importing file is. The path matches the namespace (`"combat/effects"` ↔ `Game.Combat.Effects`), and moving a file never changes its imports. Other code comes in through collections (`core:`, `dotnet:`).
 - **Import cycles are a compile error**, e.g. `import cycle: combat -> ui -> combat`. Move the shared part into a third package. This guarantees a clear dependencies-first order for `__init()`.
 - **Third-party Nido libraries** are copied (or added as a git submodule) into `<root>/lib/` and imported through the `lib:` collection: `import "lib:physics"`, `import "lib:physics/world"`. They are committed with the project, so builds always reproduce. (Odin's `vendor:` means libraries bundled with the compiler, so that name is avoided.)
@@ -159,17 +180,18 @@ Every type is a struct (a CLR value type); `^T` is for references you keep, and 
 | Form | Meaning | Can be stored | Can be nil | Compiles to |
 | --- | --- | --- | --- | --- |
 | `T` | A plain value, copied on assignment | Yes | No | CLR value type |
-| `^T` | A heap reference made by `new T()` | Yes | Yes | Boxed `T` (CLR boxing) |
+| `^T` | A heap reference made by `new T{}` | Yes | Yes | Boxed `T` (CLR boxing) |
 | `&x` | A temporary reference passed to a proc | No | No | CLR managed `ref` |
 
 **`^T` rules**
 
-- Comes only from `new T()`. `&` never produces a `^`, so no escape analysis is needed.
+- Comes only from `new T{}`. `&` never produces a `^`, so no escape analysis is needed.
 - `==` on `^T` compares identity; on a plain `T` it compares values.
-- Uses the CLR's own boxing: `new Player()` boxes a `Player`, and calls through `^Player` use `unbox` to get a mutable reference to the value inside the box.
+- Uses the CLR's own boxing: `new Player{}` boxes a `Player`, and calls through `^Player` use `unbox` to get a mutable reference to the value inside the box.
+- **`.` dereferences automatically**, as in Odin and Go: with `player: ^Player`, `player.hp` reads and `player.hp = 50` or `player.Heal(5)` changes the real player, with no copy. `player^` copies out the whole value: `snapshot := player^` is a plain `Player`.
 - .NET classes (such as `HttpClient`) are always used as `^T`.
 - The CLR types a box as `object`, which doesn't matter: every Nido build is a single assembly, so the compiler always knows the real type.
-- **`new T(...)` is the only way to create heap objects.** `new Player()` makes a zeroed Nido struct on the heap; `new Uri("https://nido-lang.org")` calls a .NET constructor, chosen by matching argument types, the same way overloaded .NET methods are chosen.
+- **`new` is the only way to create heap objects.** Braces mean a Nido value and parentheses mean a .NET constructor call. `new Player{Name = "Tausy", hp = 100}` boxes a filled-in Nido struct in one step, and `new Player{}` a zeroed one; there is no `new Player()`. `new system.Uri("https://nido-lang.org")` calls a .NET constructor, chosen by matching argument types, the same way overloaded .NET methods are chosen. Because the object is built in one step, a `func` can create filled-in objects.
 - **Nido structs have no constructors.** By convention a package-level `NewT` proc or func builds a value, as in Go: `NewPlayer :: proc(name: string) -> Player`, called as `combat.NewPlayer("Tausy")`. Values that are fine as all zeros (`Point{}`) need no builder. Field defaults were rejected: the CLR always creates structs zeroed, so `Player{}`, new array slots and new `List` slots would ignore them, and "zero value" and "default value" would mean different things.
 
 **`&` rules** (the CLR only allows `ref` on the stack)
@@ -183,14 +205,47 @@ Move :: proc(p: &Point, dx: f32)
 	p.X += dx
 ;
 
-player := new Player()   // ^Player
+player := new Player{}   // ^Player
 Move(&player.Pos, 5)
 ```
+
+**Built-in types**
+
+- `i8 i16 i32 i64`, `u8 u16 u32 u64`, `f32 f64`, `bool`, `string`, and `rune` (a Unicode character, .NET's `Rune`).
+- **`int` is `i32` and `uint` is `u32`, matching .NET**, where every API (`list.Count`, `s.Length`, indexes) uses 32-bit integers, so calls to .NET need no conversions. Use `i64` explicitly for large values (file sizes, timestamps, money in cents). Go code that relied on a 64-bit `int` needs those spots changed to `i64`.
+- **No silent conversions between number types**, as in Go and Odin: `i64(x)` is required to add an `i32` to an `i64`. Untyped literals (`5`, `3.14`) fit whatever type is needed.
+- .NET's `char` (one UTF-16 unit) appears in Nido as `u16`, since a `char` is not always a whole character.
+
+**Enums**
+
+```odin
+Color :: enum
+	Red
+	Green
+	Blue
+;
+
+c: Color = .Red
+SetColor(.Green)
+```
+
+- Block style, one name per line, like structs. They compile to real .NET enums, and printing shows the name.
+- Values count up from 0 unless set (`Red = 1`); a smaller number type can be chosen (`Color :: enum u8`). Converting to and from numbers is explicit: `int(c)`, `Color(2)`. Imported .NET enums work the same way.
+- **The short `.Red`** (Odin's implicit selector) works wherever the type is already known: assignments, arguments, `case .Red:`. A line starting with `.Red` is never a valid statement, so it doesn't conflict with leading-`.` line continuation.
+- **A `switch` on an enum must cover every value or have `else:`**, so adding a value later points to every switch that forgot it.
+- Bit sets (Odin's `bit_set`) may come later.
+
+**Slices, maps and fixed arrays**
+
+- **Slices `[]T` work like Go's.** A slice is a small handle (backing array, start, length, capacity) compiled to a Nido struct. `append(s, x)` grows it, `s[1:3]` is a view of the same memory, and copying a slice copies the handle, so both see the same elements. As in Go, two slices share memory until one grows. `&s[3]` and `s[3].Heal(5)` work on the real element.
+- **Maps are built in, with Go's syntax and behavior**, compiled to .NET's `Dictionary`: `ages := map[string]int{"tausy" = 30}`, `ages["sam"] = 25`, a missing key gives zero, `a, ok := ages["sam"]`, `delete(ages, "sam")`, `for name, age in ages`. A map is a handle, so copying it shares the data. `ages["x"].hp = 5` on a map of structs is an error, as in Go (see "A struct from a .NET call is a copy"). The compiler generates fast equality and hashing for Nido structs so they work as keys.
+- **Fixed arrays `[N]T`** are plain values, like structs: `a := b` copies every element, `::` freezes them, and `==` compares elements. They are stored inline, with no separate heap object, using .NET's inline arrays (.NET 8+). Indexing is bounds-checked, and a constant out-of-range index is a compile error. `&a[2]` and `a[2].Heal(5)` work on the real element. **Slicing a fixed array (`a[:]`) is a compile error**, because a slice points into a heap array and could only be a copy, which Go code wouldn't expect; `slice_of(a)` makes the copy explicitly.
 
 **Distinct types**
 
 - `Meters :: distinct f64` makes a new type with the same representation as `f64` that can't be mixed with it, or with another distinct type like `Seconds`, without an explicit conversion (`f64(d)`).
-- It compiles to the plain underlying type, so it costs nothing at runtime.
+- It always compiles to a struct with one field of the underlying type. The .NET optimizer treats such a struct almost exactly like the field itself, and an array of `Meters` takes the same memory as an array of `f64`, so it costs essentially nothing at runtime.
+- Because it is a real type, a distinct type can have methods and satisfy interfaces, as in Go's `type Celsius float64` with a `String()` method: `Celsius.String :: func() -> string => ...`. (.NET can't attach methods to a built-in type such as `double`.)
 - Typical uses: units, and IDs of different kinds (`PlayerId` vs `ItemId`).
 
 **Not included:** Odin's `using`. Nested fields are always written in full (`e.pos.X`).
@@ -202,10 +257,10 @@ Move(&player.Pos, 5)
 **`func` vs `proc`** (the same model as Nim)
 
 - `proc`: anything goes, with or without a return value.
-- `func`: no side effects. It can call only other `func`s, cannot write through `self`, `&T` or `^T`, and can read only constant globals and immutable globals of plain value types (see Declarations). `new T()` is allowed for Nido types only: a .NET constructor is arbitrary code, so `new Uri(...)` in a `func` is a compile error, like any other .NET call.
+- `func`: no side effects. It can call only other `func`s, cannot write through `self`, `&T` or `^T`, and can read only constant globals and immutable globals of plain value types (see Declarations). `new T{}` is allowed for Nido types only: a .NET constructor is arbitrary code, so `new system.Uri(...)` in a `func` is a compile error, like any other .NET call.
 - Built-ins such as `len` are part of the language, not .NET calls, so they are allowed in `func`s however they compile (`len(s)` reads `String.Length`).
 - .NET methods count as `proc` with no exceptions, and so do .NET properties. Pure versions of common operations (math, text) are provided as real funcs by Nido's standard library, which ships with the compiler and is the only code allowed to wrap .NET calls in a func.
-- Benefit: pure calls can be cached, reordered, run in parallel, and tested easily. The compiler only caches a `func` whose result is a plain value (no `^T` anywhere inside), because each `new` gives a distinct object and `==` on `^T` compares identity.
+- Benefit: a `func` is guaranteed by the compiler never to change anything, so it is safe to call anywhere and easy to test and reason about. The first version does not cache, reorder or parallelize `func` calls; see "Possible future features."
 
 **One-line bodies**
 
@@ -224,6 +279,19 @@ Move(&player.Pos, 5)
 - `self` is implicit and is a `&T`, so changes stick whether called on a value or through a `^T`. `self` is a reserved keyword.
 - Static methods: `Type.Name :: static proc(...)`, with no `self`; using `self` there is a compile error.
 - Methods must be in the same package as the type, and a method can't share a name with a field.
+
+**Proc values and closures**
+
+- Proc types: `Compare :: proc(a, b: int) -> bool`, or `func(...)` for pure callbacks; a `func`-typed value holds only `func`s.
+- Unnamed procs can be written inline: `slices.Sort(nums, proc(a, b: int) -> bool => a > b)`.
+- **Closures share the variables they use, as in Go.** In `count := 0; button.OnClick(proc() => count += 1)`, clicks change the outer `count`. The compiler moves captured variables into a small hidden heap object, as .NET does. A `func` closure can read captured variables but not change them. `&` parameters can't be captured.
+- A proc value passed to .NET converts automatically to the delegate type the method expects, wrapped in the crash catch-all (see Error handling).
+
+**`defer`**
+
+- **`defer` runs at the end of the block it's written in**, as in Odin, not at the end of the function as in Go. In a loop, each pass's cleanup runs at the end of that pass. It compiles to `try`/`finally` with no extra cost.
+- **The deferred statement runs later exactly as written**, using values at cleanup time (Odin's behavior; Go evaluates the arguments when the `defer` line runs).
+- **The compiler warns when a `defer` is the last statement of its block**, since it then runs immediately. That is almost always a mistake, often in ported Go code such as `if needLock { mu.Lock(); defer mu.Unlock() }`.
 
 **Procedure groups**
 
@@ -244,11 +312,13 @@ Circle.Unit :: static func() -> Circle => Circle{Radius = 1}
 
 Interfaces are implicit: a type satisfies one just by having the matching methods, which makes Go code easy to port.
 
-- **Compiles to ordinary CLR interfaces.** For types in your own assembly, the compiler adds the `: Interface` declaration to the generated type wherever a conversion is seen.
+- **Compiles to ordinary CLR interfaces.** For types in your own assembly, the compiler adds a `: Interface` declaration to each type for every interface in the program that the type matches. Every build is the whole program, so this is checked once per build, and runtime checks ("is this a `Shape`?") always give the right answer.
 - **Foreign types** (from other assemblies) get a generated adapter class that forwards calls.
 - **Purity can be required:** if an interface declares `Area :: func() -> f64`, implementations must be `func`s.
 - **Values vs references:** with CLR boxing, a `^T` already *is* an interface object, so `s: Shape = p` reuses the same box and changes are shared. Putting a plain `T` into an interface stores a copy.
+- **`==` on interface values means "same object."** This covers `err == nil`, sentinel errors (`err == EndOfFile`, one shared `^T` error) and two interface values holding the same `^T`. A plain value put into two interface values makes two separate copies, which are not equal; to compare contents, take the values out and compare them directly. Unlike Go, which compares contents here, Nido can't tell at runtime whether a box came from `new T{}` or from a plain value. When an adapter wraps a .NET object, `==` compares the wrapped objects, so wrapping the same object twice still counts as equal.
 - Interface methods use the same `Name :: func/proc(...)` form, without a body.
+- **Type switches and checks** use Odin's spelling. `switch e in err` with `case ^FileError:` gives `e` that type in each branch, and `fe, ok := err.(^FileError)` checks a single type (without `ok`, a failed check crashes). Nido can't tell whether a value went into an interface as `^Circle` or as a plain `Circle` copy, so both cases match any circle: `case ^Circle:` gives a reference to the value inside the interface, `case Circle:` gives a copy, and listing both is a compile error.
 
 ```odin
 Shape :: interface
@@ -256,7 +326,7 @@ Shape :: interface
 	Name :: func() -> string
 ;
 
-c := new Circle()
+c := new Circle{}
 s: Shape = c        // no "implements" needed
 ```
 
@@ -264,7 +334,7 @@ s: Shape = c        // no "implements" needed
 
 The first version lets you use .NET's generic types but not write your own, the way Go worked before 1.18. Writing generics is under "Possible future features."
 
-- **Using .NET generics:** `new List(string)()`, `Dictionary(string, int)`. The compiler substitutes the type arguments into signatures from the metadata cache.
+- **Using .NET generics:** `new coll.List(string)()`, `coll.Dictionary(string, int)` (with `import coll "dotnet:System.Collections.Generic"`). The compiler substitutes the type arguments into signatures from the metadata cache.
 - **Instead of writing generic procs**, write one per type and join them with a procedure group: `Max :: proc{MaxInt, MaxF64}`, so callers still write `Max(a, b)`.
 - **`$` and `where` are reserved** so that writing generics can be added later without breaking existing code.
 
@@ -276,6 +346,7 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 - **`len(s)`** counts UTF-16 units, and the docs say so plainly.
 - **Byte-level work** uses `[]u8` with a `utf8` package built on .NET's UTF-8 encoder, and `u8"..."` literals for UTF-8 byte data.
 - Ported Go code that slices strings by byte position needs to move to `[]u8` or rune loops.
+- **A string is never `nil`.** `string` is a plain value, so `s == nil` is a compile error; check for empty with `s == ""`, `s == zero` or `len(s) == 0`. Underneath, a .NET string can be `null`: zeroed memory (`Player{}`, new arrays, `new Player{}`) leaves string fields `null`, and .NET methods such as `Console.ReadLine()` can return it. Nido treats that hidden `null` exactly as `""`: `len` gives 0, `==` treats them as equal, and concatenation, rune loops and printing all work. Calls to .NET string methods (`s.ToUpper()`) swap in `""` first. Strings passed to .NET are passed as is.
 
 ## Error handling
 
@@ -297,8 +368,9 @@ if err != nil
 - **`or_return`** propagates: `age := ParseAge(s) or_return` returns early with the error and unwraps the value.
 - **`or_else`** supplies a fallback: `age := ParseAge(s) or_else 0`.
 - **CIL mapping:** tuple returns compile to `ValueTuple`, so there's no allocation.
-- **`try` wraps a .NET exception:** `text, err := try File.ReadAllText(path)` catches any exception from that one call and returns it as an `Error`, so it works with `or_return` and `or_else`. The `Error` keeps the original exception for inspection. `try` is only allowed on .NET calls, since Nido code never throws.
+- **`try` wraps a .NET exception:** `text, err := try io.File.ReadAllText(path)` catches any exception from that one call and returns it as an `Error`, so it works with `or_return` and `or_else`. The `Error` keeps the original exception for inspection. `try` is only allowed on .NET calls, since Nido code never throws.
 - **Unwrapped exceptions act as a panic:** they travel up and crash the program with a message, and every `defer` along the way still runs (`defer` compiles to `finally`).
+- **Nido always provides the catcher.** If nothing catches an exception, .NET usually ends the process without running `finally` blocks, and an exception inside a `Task.Run` task that nobody checks vanishes silently. So the compiler wraps every place Nido code starts running in a hidden catch-all: the generated entry point (around all `__init()`s and `Main`) and every Nido proc handed to .NET as a callback (threads, tasks, event handlers). With a catcher present, .NET runs every `finally`, and so every `defer`, on the way up. The catcher then prints the error and stack trace and exits with code 2, as Go does. A `try` region costs nothing until something throws, and the catch-all lives in a separate wrapper so the procs themselves stay fully optimizable.
 - `try` covers a single call; there is no `try` block, because Nido does not use exceptions for control flow.
 
 ## Compiler architecture
@@ -307,7 +379,7 @@ The language targets .NET only. The compiler's stages stay separate to keep it m
 
 1. **Lexer and parser:** produce the AST.
 2. **Semantic analysis:** name resolution, type checking, `func` purity checks, `&` escape rules, interface matching.
-3. **Lowering and emitting:** IL text is emitted directly from the typed AST. `defer` becomes `try/finally` (exited with `leave`), `=>` bodies become returns, methods become CLR methods, `new T()` becomes a box. Information needed before emitting (interface declarations, global initialization order, the full `.locals` list per method) comes from analysis passes, not a separate IR. An IR can be added later if optimizations need one.
+3. **Lowering and emitting:** IL text is emitted directly from the typed AST. `defer` becomes `try/finally` (exited with `leave`), `=>` bodies become returns, methods become CLR methods, `new T{}` becomes a box. Information needed before emitting (interface declarations, global initialization order, the full `.locals` list per method) comes from analysis passes, not a separate IR. An IR can be added later if optimizations need one.
 4. **Assembling:** `ilasm` turns the IL text into a `.dll`/`.exe`. Writing PE files directly is possible later.
 
 Because .NET is the only target, CLR features are part of the language rather than backend details: `dotnet:` imports, CLR boxing for `^T`, managed `ref` for `&`, CLR interfaces.
@@ -319,6 +391,7 @@ Because .NET is the only target, CLR features are part of the language rather th
 - **No runtime library:** built-in types such as `Error` and the exception wrapper are emitted directly into each compiled program. Every build compiles the program, the Nido libraries it imports and the parts of the standard library it uses from source into a single assembly, so there is exactly one copy of each built-in type. Nido libraries are shared as source, not as precompiled DLLs.
 - **Metadata plan:** a small C# helper reads the .NET reference assemblies with `System.Reflection.Metadata` and dumps their types and signatures to a file the Odin frontend loads. A native ECMA-335 reader in Odin is planned for later. The frontend defines its own metadata structures, so the helper is just one loader and the Odin reader can replace it without touching the type checker.
 - **Metadata cache:** each assembly is dumped once and cached, keyed by its MVID (the GUID every .NET module carries), so the helper runs only on a cache miss and never on a normal build. The cache is a binary file: a header (format version, MVID), one interned string table, and flat arrays of fixed-size records (types, fields, methods, parameters) that refer to each other by index. The Odin frontend loads it by reading the file into memory and slicing it, with no parsing. Types are sorted by full name for binary search, and signatures are pre-decoded into Nido's own compact type encoding. The helper processes every assembly in one run and can be built with NativeAOT for fast startup.
+- **Target:** .NET 10 (the current long-term-support release, supported until November 2028) is the minimum. It has everything the design uses, including inline arrays and the generic-math interfaces. Nido can move up when .NET 12 arrives.
 - **Distribution:** an install is the compiler, the metadata helper (built with NativeAOT) and `ilasm`. For now these ship as per-platform release archives on Codeberg and GitHub with a one-line install script. A `dotnet tool` launcher (using the reserved NuGet name) and OS package managers may follow later.
 
 ## .NET interop and CIL mapping
@@ -328,7 +401,7 @@ The CLR's rules are binding; interop is one-way, so Nido code is lowered however
 | Language feature | CIL mapping |
 | --- | --- |
 | Struct | Value type |
-| `^T` / `new T()` | CLR boxing; `unbox` for method calls |
+| `^T` / `new T{}` | CLR boxing; `unbox` for method calls |
 | `&x` | Managed `ref` |
 | Method, implicit `self` | Instance method, `this` |
 | `static proc` | Static method on the type |
@@ -340,11 +413,13 @@ The CLR's rules are binding; interop is one-way, so Nido code is lowered however
 
 **Using .NET**
 
-- Import namespaces with `import "dotnet:System.Text"`.
-- .NET classes are always `^T`: `sb := new StringBuilder()`.
-- Generic types use Odin-style parameters: `new List(string)()`.
+- Import namespaces with `import "dotnet:System.Text"`. **.NET names are prefixed like Nido packages**, with the last part of the namespace lowercased: `text.StringBuilder`, `io.File.ReadAllText(path)`. Names never clash, and you can always see where one comes from. Awkward namespaces take an alias: `import coll "dotnet:System.Collections.Generic"`, then `coll.Dictionary(string, int)`.
+- **Third-party .NET libraries:** put their `.dll` files in `<root>/lib/dotnet/`, and `import "dotnet:Newtonsoft.Json"` finds them there. The compiler reads their metadata and copies them next to the program. Real NuGet support (packages listed in a project file and downloaded) may come later, with the package manager.
+- .NET classes are always `^T`: `sb := new text.StringBuilder()` (after `import "dotnet:System.Text"`).
+- Generic types use Odin-style parameters: `new coll.List(string)()`.
 - .NET types can satisfy your interfaces through generated adapters. Nido types do not implement .NET interfaces or expose properties; .NET APIs that need a comparer or callback are given a Nido proc converted to a delegate.
 - **.NET properties use field syntax:** `n := list.Count` and `window.Title = "Nido"` compile to the hidden `get_`/`set_` methods. Indexers work the same way (`dict["key"]` calls `get_Item`), and `list.Capacity += 10` becomes a get, then a set. Because a property is really a method call, a `func` can never read one, and `&list.Count` is an error.
+- **A struct from a .NET call is a copy.** `players[0]` on a `List(Player)`, `dict["key"]` and `window.Size` all call hidden methods that return copies. Like a `::` value, such a copy can be read and can call `func` methods, but assigning a field or calling a `proc` method on it is a compile error, since the change would be silently lost: "`players[0]` is a copy from .NET; copy it into a variable, change it and write it back." Either do that (`p := players[0]; p.Heal(5); players[0] = p`) or store references (`List(^Player)`), where `players[0].Heal(5)` changes the shared player. Nido's own arrays don't have this problem, because the compiler can reference an array slot directly.
 - **`^T` is `object` to .NET.** A boxed Nido struct has no named CLR type, so `^Player` compiles to `object` in fields, parameters and type arguments: `List(^Player)` is `List<object>` underneath. Inside Nido this never matters, because the compiler always knows the real type. It matters only when a .NET library has to create values of your type itself, such as reading JSON into a `List(^Player)`: the library sees `object` and can't make players. For those calls use plain `T` (`List(Player)`), which .NET sees as a real type. The compiler warns when a `^` Nido type is passed as a type argument to a .NET generic method. How `^T` compiles is not promised and may change later (for example, to a generated wrapper class per struct) without affecting Nido code.
 
 ## Full example
@@ -372,7 +447,7 @@ Circle.Unit :: static func() -> Circle => Circle{Radius = 1}
 add :: func(x, y: int) => x + y
 
 Main :: proc()
-	c := new Circle()
+	c := new Circle{}
 	c.Radius = 2
 	c.Hit()
 
@@ -401,11 +476,18 @@ Main :: proc()
   Max :: func(a, b: $T) -> T where T: Comparable => a > b ? a : b
   ```
   - Generic bodies are checked once, for every possible `T`. Without constraints, `T` can only be stored, passed and returned. It can't be compared to `nil`, since most types can never be nil.
-  - `T{}` is the zero value of a generic `T` (CIL `initobj`). Containers report "nothing there" with an `ok` flag, as in Go: `item, ok := stack.Pop()`.
+  - `zero` (or `T{}`) is the zero value of a generic `T` (CIL `initobj`). Containers report "nothing there" with an `ok` flag, as in Go: `item, ok := stack.Pop()`.
   - Operations on `T` need a `where` constraint, which compiles to a CLR constraint. Constraints are interfaces. Built-in names such as `Number` and `Comparable` map to .NET's generic-math interfaces (e.g. `INumber<T>`).
   - Still to decide when this is added: the CLR only accepts a type for a constraint if it formally declares the interface. Nido's own types need the compiler to declare it (for example, every interface a type matches). Foreign types, which only satisfy Nido interfaces through adapters, can't meet such a constraint at all; making that a compile error is the likely answer.
 
-- **Tagged unions:** a closed set of types fixed where the union is defined, e.g. `Token :: union { Number, Identifier, Symbol }`, with a `switch` the compiler checks for missing cases. Values are stored inline with no boxing. They would compile to a generated struct with a tag plus one field per member. Interfaces cover the open-set case today.
+- **Tagged unions:** a closed set of types fixed where the union is defined, with the syntax locked in now so they slot in later: block style like enums, `switch v in x` (the type-switch spelling), and a `switch` must cover every member or have `else:`. Values are stored inline with no boxing; the zero value holds nothing (`nil`), and `==` compares the tag, then the contents. They would compile to a generated struct with a tag plus one field per member. .NET forbids overlapping fields that hold references, so unlike Odin a union is as big as all its members together, not the largest; hold `^T` members when they are large. Interfaces cover the open-set case today.
+  ```odin
+  Shape :: union
+  	Circle
+  	Square
+  ;
+  ```
+- **Optimizing `func` calls:** caching, reordering or parallelizing `func` calls, applied only where it can't change behavior: when every input (arguments and `self`) is a plain value all the way down (no `^T`, interfaces, `&` or .NET objects; strings are fine), and only caching results that are plain values. A `func` may read through `^T`, so with such inputs a `proc` could change what it reads between calls. Done correctly, this is invisible, so adding it later changes no code's meaning.
 - **Guaranteed tail calls:** an explicit form such as `return tail Count(n - 1)` that emits the CIL `tail.` prefix, and is a compile error where the CLR forbids it (inside a pending `defer`, or when passing `&` to a local). Today calls are emitted normally, and the .NET JIT makes tail calls on its own when it's safe, without guaranteeing them, as in Go and Odin.
 
 ## Open questions
