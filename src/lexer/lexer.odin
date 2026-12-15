@@ -199,8 +199,9 @@ note_newline :: proc(l: ^Lexer) {
 	}
 }
 
-// flush_newline emits the pending line break, if any, as a Newline token,
-// just before a token of kind `next` is added.
+// flush_newline decides whether the pending line break, if any, becomes a
+// Newline token, just before a token of kind `next` is added. The rules are
+// in GRAMMAR.md, "Newlines".
 flush_newline :: proc(l: ^Lexer, next: Token_Kind) {
 	if !l.newline_pending {
 		return
@@ -212,7 +213,39 @@ flush_newline :: proc(l: ^Lexer, next: Token_Kind) {
 		return
 	}
 
+	// The end of the file always ends the last statement, even after an
+	// operator; the parser reports the missing operand.
+	if next != .EOF {
+		// The line continues after an operator, comma, open bracket and so on...
+		if continues_line(l.tokens[len(l.tokens) - 1].kind) {
+			return
+		}
+		// ...and before a line that starts with `.`, `..<` or `..=`.
+		if next == .Period || next == .Range_Half || next == .Range_Full {
+			return
+		}
+	}
+
 	append(l.tokens, Token{kind = .Newline, pos = l.newline_pos})
+}
+
+// continues_line reports whether a line ending in a token of this kind carries
+// on to the next line. `^` is deliberately not included: a postfix dereference
+// can end a statement (`snapshot := player^`).
+continues_line :: proc(kind: Token_Kind) -> bool {
+	#partial switch kind {
+	case .Add, .Sub, .Mul, .Quo, .Mod,
+	     .And, .Or, .Xor, .And_Not, .Shl, .Shr,
+	     .Cmp_Eq, .Not_Eq, .Lt, .Lt_Eq, .Gt, .Gt_Eq,
+	     .Cmp_And, .Cmp_Or,
+	     .Eq, .Add_Eq, .Sub_Eq, .Mul_Eq, .Quo_Eq, .Mod_Eq,
+	     .And_Eq, .Or_Eq, .Xor_Eq, .And_Not_Eq, .Shl_Eq, .Shr_Eq,
+	     .Colon, .Double_Colon, .Colon_Eq,
+	     .Comma, .Period, .Open_Paren, .Open_Bracket, .Open_Brace,
+	     .Arrow, .Fat_Arrow, .Question, .Range_Half, .Range_Full:
+		return true
+	}
+	return false
 }
 
 // finish ends the token stream: a final Newline if the last line didn't end
