@@ -42,6 +42,10 @@ tokenize :: proc(src: string, allocator := context.allocator) -> (tokens: [dynam
 		tokens = &tokens,
 		errors = &errors,
 	}
+	// A byte-order mark at the very start is not part of the source.
+	if len(src) >= 3 && src[:3] == "\uFEFF" {
+		l.offset = 3
+	}
 	read_char(&l)
 
 	for {
@@ -105,12 +109,14 @@ is_digit :: proc(r: rune) -> bool {
 
 // --- Whitespace and newlines ------------------------------------------------
 
-// skip_whitespace skips spaces, tabs and line breaks. A line break is only
+// skip_whitespace skips spaces, tabs, carriage returns and line breaks.
+// Carriage returns are plain whitespace, so Windows line endings (\r\n)
+// behave like \n. A line break is only
 // remembered here; flush_newline decides later whether it becomes a token.
 skip_whitespace :: proc(l: ^Lexer) {
 	for {
 		switch l.ch {
-		case ' ', '\t':
+		case ' ', '\t', '\r':
 			advance(l)
 		case '\n':
 			note_newline(l)
