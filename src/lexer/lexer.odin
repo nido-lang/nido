@@ -58,6 +58,8 @@ tokenize :: proc(src: string, allocator := context.allocator) -> (tokens: [dynam
 		switch {
 		case is_letter(l.ch):
 			scan_identifier(&l, start)
+		case '0' <= l.ch && l.ch <= '9':
+			scan_number(&l, start)
 		case scan_operator(&l, start):
 			// done
 		case:
@@ -362,4 +364,130 @@ scan_operator :: proc(l: ^Lexer, start: Pos) -> bool {
 	}
 	emit(l, kind, start)
 	return true
+}
+
+// --- Numbers ----------------------------------------------------------------
+
+// scan_number scans an integer or float literal. Integers may use a `0x`,
+// `0b` or `0o` prefix; floats are decimal only. A single `_` may separate
+// digits. A float needs digits on both sides of the `.`, so `1..<10` is an
+// integer followed by a range.
+scan_number :: proc(l: ^Lexer, start: Pos) {
+	if l.ch == '0' {
+		base := 0
+		switch peek(l, 1) {
+		case 'x', 'X': base = 16
+		case 'b', 'B': base = 2
+		case 'o', 'O': base = 8
+		}
+		if base != 0 {
+			advance(l)
+			advance(l)
+			scan_prefixed_int(l, start, base)
+			return
+		}
+	}
+
+	kind := Token_Kind.Int
+	scan_digits(l, start, 10)
+
+	// Fraction: only when a digit follows the `.`.
+	if l.ch == '.' && is_ascii_digit(rune(peek(l, 1))) {
+		kind = .Float
+		advance(l)
+		scan_digits(l, start, 10)
+	}
+
+	// Exponent.
+	if l.ch == 'e' || l.ch == 'E' {
+		kind = .Float
+		advance(l)
+		if l.ch == '+' || l.ch == '-' {
+			advance(l)
+		}
+		if scan_digits(l, start, 10) == 0 {
+			error_at(l, start, "exponent has no digits")
+		}
+	}
+
+	reject_number_suffix(l)
+	emit(l, kind, start)
+}
+
+// scan_prefixed_int scans the digits after `0x`, `0b` or `0o`.
+scan_prefixed_int :: proc(l: ^Lexer, start: Pos, base: int) {
+	count := scan_digits(l, start, base)
+	switch {
+	case is_ascii_digit(l.ch):
+		// A decimal digit that's too big for the base, as in `0b102`.
+		error_at(l, here(l), "digit is not valid for this number base")
+		skip_alphanumeric(l)
+	case count == 0:
+		error_at(l, start, "number has no digits after its prefix")
+		reject_number_suffix(l)
+	case:
+		reject_number_suffix(l)
+	}
+	emit(l, .Int, start)
+}
+
+// scan_digits consumes digits of the given base, with single `_` separators
+// between them, and returns how many digits it read. A misplaced `_` (leading,
+// doubled or trailing) is reported at the start of the number.
+scan_digits :: proc(l: ^Lexer, start: Pos, base: int) -> (count: int) {
+	last_was_underscore := false
+	bad_underscore := false
+	for {
+		if l.ch == '_' {
+			if count == 0 || last_was_underscore {
+				bad_underscore = true
+			}
+			last_was_underscore = true
+			advance(l)
+			continue
+		}
+		if digit_value(l.ch) >= base {
+			break
+		}
+		count += 1
+		last_was_underscore = false
+		advance(l)
+	}
+	if last_was_underscore {
+		bad_underscore = true
+	}
+	if bad_underscore {
+		error_at(l, start, "`_` may only appear between digits")
+	}
+	return
+}
+
+// reject_number_suffix reports letters or digits stuck to the end of a
+// number, as in `12abc`, and skips them so they don't become an identifier.
+reject_number_suffix :: proc(l: ^Lexer) {
+	if is_letter(l.ch) || is_digit(l.ch) {
+		error_at(l, here(l), "unexpected character in number")
+		skip_alphanumeric(l)
+	}
+}
+
+skip_alphanumeric :: proc(l: ^Lexer) {
+	for is_letter(l.ch) || is_digit(l.ch) {
+		advance(l)
+	}
+}
+
+is_ascii_digit :: proc(r: rune) -> bool {
+	return '0' <= r && r <= '9'
+}
+
+// digit_value returns the value of a hex digit, or 16 for anything else,
+// which is too large for every base.
+digit_value :: proc(r: rune) -> int {
+	switch r {
+	case '0' ..= '9': return int(r - '0')
+	case 'a' ..= 'f': return int(r - 'a' + 10)
+	case 'A' ..= 'F': return int(r - 'A' + 10)
+	}
+	return 16
 }
