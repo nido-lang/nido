@@ -60,6 +60,12 @@ tokenize :: proc(src: string, allocator := context.allocator) -> (tokens: [dynam
 			scan_identifier(&l, start)
 		case '0' <= l.ch && l.ch <= '9':
 			scan_number(&l, start)
+		case l.ch == '\'':
+			scan_rune(&l, start)
+		case l.ch == '"':
+			scan_string(&l, start, .String)
+		case l.ch == '`':
+			scan_raw_string(&l, start)
 		case scan_operator(&l, start):
 			// done
 		case:
@@ -241,6 +247,12 @@ scan_identifier :: proc(l: ^Lexer, start: Pos) {
 		advance(l)
 	}
 	text := l.src[start.offset:l.offset]
+
+	// `u8` immediately followed by `"` starts a UTF-8 byte string.
+	if text == "u8" && l.ch == '"' {
+		scan_string(l, start, .UTF8_String)
+		return
+	}
 
 	if kind, ok := keyword_kind(text); ok {
 		emit(l, kind, start)
@@ -490,4 +502,118 @@ digit_value :: proc(r: rune) -> int {
 	case 'A' ..= 'F': return int(r - 'A' + 10)
 	}
 	return 16
+}
+
+// --- Runes and strings ------------------------------------------------------
+//
+// These scanners check that literals are well formed but keep their text as
+// written; turning escapes into values is a later step. Even a malformed
+// literal produces a token, so the parser can carry on.
+
+// scan_rune scans a rune literal such as 'A' or '\n', which must hold
+// exactly one code point.
+scan_rune :: proc(l: ^Lexer, start: Pos) {
+	advance(l) // opening '
+	count := 0
+	loop: for {
+		switch l.ch {
+		case '\'':
+			advance(l)
+			break loop
+		case '\n', EOF_RUNE:
+			error_at(l, start, "rune literal is not closed")
+			emit(l, .Rune, start)
+			return
+		case '\\':
+			scan_escape(l)
+			count += 1
+		case:
+			advance(l)
+			count += 1
+		}
+	}
+	switch {
+	case count == 0: error_at(l, start, "rune literal is empty")
+	case count > 1:  error_at(l, start, "rune literal must hold exactly one character")
+	}
+	emit(l, .Rune, start)
+}
+
+// scan_string scans an interpreted string "..." (the current character is
+// the opening quote; for a u8"..." string, `start` is at the `u`). It can't
+// contain a raw line break.
+scan_string :: proc(l: ^Lexer, start: Pos, kind: Token_Kind) {
+	advance(l) // opening "
+	for {
+		switch l.ch {
+		case '"':
+			advance(l)
+			emit(l, kind, start)
+			return
+		case '\n', EOF_RUNE:
+			error_at(l, start, "string literal is not closed before the end of the line")
+			emit(l, kind, start)
+			return
+		case '\\':
+			scan_escape(l)
+		case:
+			advance(l)
+		}
+	}
+}
+
+// scan_raw_string scans a raw string `...`, which has no escapes and may
+// span lines.
+scan_raw_string :: proc(l: ^Lexer, start: Pos) {
+	advance(l) // opening `
+	for l.ch != '`' {
+		if l.ch == EOF_RUNE {
+			error_at(l, start, "raw string literal is not closed")
+			emit(l, .Raw_String, start)
+			return
+		}
+		advance(l)
+	}
+	advance(l) // closing `
+	emit(l, .Raw_String, start)
+}
+
+// scan_escape checks one escape sequence, starting at its backslash. Errors
+// are reported at the backslash.
+scan_escape :: proc(l: ^Lexer) {
+	pos := here(l)
+	advance(l) // backslash
+
+	hex_digits := 0
+	switch l.ch {
+	case '0', 'a', 'b', 'f', 'n', 'r', 't', 'v', '\\', '\'', '"':
+		advance(l)
+		return
+	case 'x': hex_digits = 2
+	case 'u': hex_digits = 4
+	case 'U': hex_digits = 8
+	case '\n', EOF_RUNE:
+		error_at(l, pos, "unknown escape sequence")
+		return
+	case:
+		error_at(l, pos, "unknown escape sequence")
+		advance(l)
+		return
+	}
+	is_code_point := l.ch != 'x'
+	advance(l) // x, u or U
+
+	value := 0
+	for _ in 0 ..< hex_digits {
+		d := digit_value(l.ch)
+		if d >= 16 {
+			error_at(l, pos, "escape sequence has too few hex digits")
+			return
+		}
+		value = value * 16 + d
+		advance(l)
+	}
+	if is_code_point && ((0xD800 <= value && value <= 0xDFFF) || value > 0x10FFFF) {
+		error_at(l, pos, "escape sequence is not a valid Unicode code point")
+	}
 }
