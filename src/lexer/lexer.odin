@@ -1,6 +1,31 @@
 package lexer
 
-// tokenize turns Nido source text into tokens, following GRAMMAR.md Part 1.
+import "core:unicode"
+import "core:unicode/utf8"
+
+// The lexer turns Nido source text into tokens, following GRAMMAR.md Part 1.
+
+EOF_RUNE :: -1
+
+Lexer :: struct {
+	src:    string,
+	offset: int,  // byte offset of `ch`
+	ch:     rune, // current character, or EOF_RUNE at the end of the source
+	width:  int,  // byte width of `ch`
+	line:   int,  // line of `ch`, from 1
+	column: int,  // column of `ch`, from 1, counted in code points
+
+	tokens: ^[dynamic]Token,
+	errors: ^[dynamic]Error,
+
+	// A line break seen since the last token but not yet emitted. Whether it
+	// becomes a Newline token depends on the tokens on either side of it, so
+	// the decision waits until the next token (or the end of the file).
+	newline_pending: bool,
+	newline_pos:     Pos, // position of the first line break in the run
+}
+
+// tokenize turns Nido source text into tokens.
 //
 // The result always ends with an EOF token. Errors are collected rather than
 // stopping the lexer, so one run reports every problem it finds. Token text
@@ -10,7 +35,144 @@ tokenize :: proc(src: string, allocator := context.allocator) -> (tokens: [dynam
 	tokens = make([dynamic]Token, allocator)
 	errors = make([dynamic]Error, allocator)
 
-	// TODO: implement GRAMMAR.md Part 1. Run `odin test src/lexer` to check.
+	l := Lexer {
+		src    = src,
+		line   = 1,
+		column = 1,
+		tokens = &tokens,
+		errors = &errors,
+	}
+	read_char(&l)
 
+	for {
+		skip_whitespace(&l)
+		if l.ch == EOF_RUNE {
+			break
+		}
+
+		start := here(&l)
+		switch {
+		case is_letter(l.ch):
+			scan_identifier(&l, start)
+		case:
+			error_at(&l, start, "unexpected character")
+			advance(&l)
+		}
+	}
+
+	finish(&l)
 	return
+}
+
+// --- Reading characters -----------------------------------------------------
+
+// read_char decodes the character at `offset` into `ch` and `width`.
+read_char :: proc(l: ^Lexer) {
+	if l.offset >= len(l.src) {
+		l.ch = EOF_RUNE
+		l.width = 0
+		return
+	}
+	l.ch, l.width = utf8.decode_rune_in_string(l.src[l.offset:])
+}
+
+// advance moves past the current character, keeping line and column up to date.
+advance :: proc(l: ^Lexer) {
+	if l.ch == EOF_RUNE {
+		return
+	}
+	if l.ch == '\n' {
+		l.line += 1
+		l.column = 1
+	} else {
+		l.column += 1
+	}
+	l.offset += l.width
+	read_char(l)
+}
+
+here :: proc(l: ^Lexer) -> Pos {
+	return Pos{offset = l.offset, line = l.line, column = l.column}
+}
+
+is_letter :: proc(r: rune) -> bool {
+	return r == '_' || (r >= 0 && unicode.is_letter(r))
+}
+
+is_digit :: proc(r: rune) -> bool {
+	return r >= 0 && unicode.is_digit(r)
+}
+
+// --- Whitespace and newlines ------------------------------------------------
+
+// skip_whitespace skips spaces, tabs and line breaks. A line break is only
+// remembered here; flush_newline decides later whether it becomes a token.
+skip_whitespace :: proc(l: ^Lexer) {
+	for {
+		switch l.ch {
+		case ' ', '\t':
+			advance(l)
+		case '\n':
+			note_newline(l)
+			advance(l)
+		case:
+			return
+		}
+	}
+}
+
+// note_newline records a line break at the current position. Only the first
+// break in a run is kept, so blank lines collapse into one Newline.
+note_newline :: proc(l: ^Lexer) {
+	if !l.newline_pending {
+		l.newline_pending = true
+		l.newline_pos = here(l)
+	}
+}
+
+// flush_newline emits the pending line break, if any, as a Newline token,
+// just before a token of kind `next` is added.
+flush_newline :: proc(l: ^Lexer, next: Token_Kind) {
+	if !l.newline_pending {
+		return
+	}
+	l.newline_pending = false
+
+	// Nothing to end before the first token.
+	if len(l.tokens) == 0 {
+		return
+	}
+
+	append(l.tokens, Token{kind = .Newline, pos = l.newline_pos})
+}
+
+// finish ends the token stream: a final Newline if the last line didn't end
+// with one, then EOF.
+finish :: proc(l: ^Lexer) {
+	if len(l.tokens) > 0 && !l.newline_pending {
+		note_newline(l)
+	}
+	flush_newline(l, .EOF)
+	append(l.tokens, Token{kind = .EOF, pos = here(l)})
+}
+
+// --- Emitting tokens and errors ---------------------------------------------
+
+// emit adds a token running from `start` to the current position.
+emit :: proc(l: ^Lexer, kind: Token_Kind, start: Pos) {
+	flush_newline(l, kind)
+	append(l.tokens, Token{kind = kind, text = l.src[start.offset:l.offset], pos = start})
+}
+
+error_at :: proc(l: ^Lexer, pos: Pos, message: string) {
+	append(l.errors, Error{pos = pos, message = message})
+}
+
+// --- Identifiers ------------------------------------------------------------
+
+scan_identifier :: proc(l: ^Lexer, start: Pos) {
+	for is_letter(l.ch) || is_digit(l.ch) {
+		advance(l)
+	}
+	emit(l, .Ident, start)
 }
