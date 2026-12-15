@@ -4,7 +4,10 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:unicode"
+import "../assembler"
+import "../emitter"
 import "../lexer"
+import "../parser"
 
 // The driver runs the compiler's stages in order (COMPILER_DESIGN.md):
 // lexer and parser, then the emitter, then the assembler. The `nido`
@@ -91,13 +94,104 @@ format_diagnostic :: proc(d: Diagnostic, allocator := context.allocator) -> stri
 
 // check runs every stage except assembling, and writes no files.
 check :: proc(dir: string, allocator := context.allocator) -> (diagnostics: [dynamic]Diagnostic) {
-	// TODO: step 3
+	_, _, diagnostics = compile(dir, allocator)
 	return
 }
 
 // build compiles the program in `dir` into `dir/build/`: Name.il,
 // Name.runtimeconfig.json and, if there were no errors, Name.dll.
 build :: proc(dir: string, allocator := context.allocator) -> (result: Build_Result) {
-	// TODO: step 3
+	il: string
+	result.name, il, result.diagnostics = compile(dir, allocator)
+	if len(result.diagnostics) > 0 {
+		return
+	}
+
+	report :: proc(result: ^Build_Result, path, message: string) {
+		append(&result.diagnostics, Diagnostic{path = path, message = message})
+	}
+
+	// Write the IL and the runtimeconfig into `build/`.
+	out_dir := strings.concatenate({strings.trim_right(dir, "/"), "/build"}, allocator)
+	if !os.exists(out_dir) {
+		if err := os.make_directory(out_dir); err != nil {
+			report(&result, out_dir, fmt.aprintf("can't create the build folder: %v", err, allocator = allocator))
+			return
+		}
+	}
+	base := strings.concatenate({out_dir, "/", result.name}, allocator)
+	il_path := strings.concatenate({base, ".il"}, allocator)
+	dll_path := strings.concatenate({base, ".dll"}, allocator)
+	config_path := strings.concatenate({base, ".runtimeconfig.json"}, allocator)
+	for file in ([][2]string{{il_path, il}, {config_path, assembler.RUNTIMECONFIG}}) {
+		if err := os.write_entire_file(file[0], file[1]); err != nil {
+			report(&result, file[0], fmt.aprintf("can't write the file: %v", err, allocator = allocator))
+			return
+		}
+	}
+
+	// Assemble it into the .dll.
+	ilasm, found := assembler.find_ilasm(allocator)
+	if !found {
+		report(&result, dir, "can't find Microsoft's ilasm; install it (see README.md) or set NIDO_ILASM to its path")
+		return
+	}
+	if ok, output := assembler.assemble(ilasm, il_path, dll_path, allocator); !ok {
+		report(&result, il_path, strings.concatenate({"ilasm failed:\n", output}, allocator))
+		return
+	}
+	result.dll_path = dll_path
+	return
+}
+
+// compile runs the stages up to the emitter: it works out the program's
+// name, finds and reads its source file, parses it and emits IL. If parsing
+// fails, the emitter isn't run, so one syntax error doesn't cause a cascade.
+@(private)
+compile :: proc(dir: string, allocator := context.allocator) -> (name: string, il: string, diagnostics: [dynamic]Diagnostic) {
+	diagnostics = make([dynamic]Diagnostic, allocator)
+	report :: proc(diagnostics: ^[dynamic]Diagnostic, path: string, pos: lexer.Pos, message: string) {
+		append(diagnostics, Diagnostic{path = path, pos = pos, message = message})
+	}
+
+	// The program's name comes from the folder's real name, so `nido build .`
+	// works too.
+	absolute, err := os.get_absolute_path(dir, allocator)
+	if err != nil {
+		report(&diagnostics, dir, {}, fmt.aprintf("can't find the folder: %v", err, allocator = allocator))
+		return
+	}
+	folder := os.base(strings.trim_right(absolute, "/"))
+	ok: bool
+	name, ok = program_name(folder, allocator)
+	if !ok {
+		report(&diagnostics, dir, {}, fmt.aprintf("the folder name `%s` can't be made into a program name; rename the folder so it starts with a letter and has only letters, digits, dashes and spaces", folder, allocator = allocator))
+		return
+	}
+
+	src_path, problem := find_source_file(dir, allocator)
+	if problem != "" {
+		report(&diagnostics, dir, {}, problem)
+		return
+	}
+	data, read_err := os.read_entire_file(src_path, allocator)
+	if read_err != nil {
+		report(&diagnostics, src_path, {}, fmt.aprintf("can't read the file: %v", read_err, allocator = allocator))
+		return
+	}
+
+	file, parse_errors := parser.parse_file(string(data), allocator)
+	for e in parse_errors {
+		report(&diagnostics, src_path, e.pos, e.message)
+	}
+	if len(parse_errors) > 0 {
+		return
+	}
+
+	emit_errors: [dynamic]emitter.Error
+	il, emit_errors = emitter.emit_file(file, name, allocator)
+	for e in emit_errors {
+		report(&diagnostics, src_path, e.pos, e.message)
+	}
 	return
 }
