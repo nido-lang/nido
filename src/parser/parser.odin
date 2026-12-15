@@ -59,6 +59,12 @@ next :: proc(p: ^Parser) {
 	p.tok = p.tokens[p.index]
 }
 
+// peek_kind returns the kind of the token `n` places ahead, or EOF.
+peek_kind :: proc(p: ^Parser, n: int) -> lexer.Token_Kind {
+	i := min(p.index + n, len(p.tokens) - 1)
+	return p.tokens[i].kind
+}
+
 // skip_newlines skips any Newline tokens.
 skip_newlines :: proc(p: ^Parser) {
 	for p.tok.kind == .Newline {
@@ -73,6 +79,36 @@ skip_line :: proc(p: ^Parser) {
 		next(p)
 	}
 	skip_newlines(p)
+}
+
+// skip_statement recovers from an error inside a block by skipping to the
+// start of the next line. It stops before a `;`, which belongs to the block,
+// so a broken last statement doesn't also swallow the block's end.
+skip_statement :: proc(p: ^Parser) {
+	for p.tok.kind != .Newline && p.tok.kind != .EOF && p.tok.kind != .Semicolon {
+		next(p)
+	}
+	skip_newlines(p)
+}
+
+// skip_broken_decl recovers from an error in a top-level declaration. It
+// skips the rest of the line, then any body lines up to and including the
+// `;` that closes them, so a broken header produces one error rather than
+// one per body line. It stops early at anything that starts a new top-level
+// declaration (`name ::` or `import` at the start of a line).
+skip_broken_decl :: proc(p: ^Parser) {
+	skip_line(p)
+	for p.tok.kind != .EOF {
+		switch {
+		case p.tok.kind == .Import,
+		     p.tok.kind == .Ident && peek_kind(p, 1) == .Double_Colon:
+			return
+		case p.tok.kind == .Semicolon:
+			skip_line(p)
+			return
+		}
+		skip_line(p)
+	}
 }
 
 // expect consumes a token of the given kind, or reports an error naming
@@ -155,7 +191,7 @@ parse_source_file :: proc(p: ^Parser) -> ^ast.File {
 			append(&file.decls, decl)
 			expect_line_end(p, "the declaration")
 		} else {
-			skip_line(p)
+			skip_broken_decl(p)
 		}
 	}
 	return file
@@ -224,7 +260,7 @@ parse_block :: proc(p: ^Parser) -> ^ast.Block {
 			append(&b.stmts, stmt)
 			expect_line_end(p, "the statement")
 		} else {
-			skip_line(p)
+			skip_statement(p)
 		}
 	}
 
