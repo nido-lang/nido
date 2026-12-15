@@ -15,8 +15,8 @@ The compiler is a native Odin program. Each part is its own Odin package, listed
 | 5 | **Metadata** | Loads the .NET metadata cache and answers questions such as "what methods does `text.StringBuilder` have?" | cache files → .NET type information |
 | 6 | **Checker** | Name resolution, type checking, overload resolution, interface matching, `func` purity, `&` and `::` rules, copy-from-.NET errors, global initialization order | AST + metadata → typed program |
 | 7 | **Emitter** | Writes IL text, including the generated pieces: entry point, `__init()`s, crash catch-all wrappers, the built-in `Error` | typed program → `.il` file |
-| 8 | **Assembler** | Runs `ilasm`, writes `.runtimeconfig.json`, copies `.dll`s from `lib/dotnet/` | `.il` → runnable program |
-| 9 | **Driver** | The `nido` command (`build`, `check`); runs the stages in order | command line → all of the above |
+| 8 | **Assembler** | Finds Microsoft's `ilasm` and runs it; provides the `.runtimeconfig.json`; later copies `.dll`s from `lib/dotnet/` | `.il` → runnable program |
+| 9 | **Driver** | Runs the stages in order (`check`, `emit`, `build`); the `nido` command (`build`, `run`, `check`, `emit`) is a thin wrapper around it | command line → all of the above |
 
 - **The lexer and parser are separate** so each can be tested on its own.
 - **The AST has its own package** because every later stage reads it; it doesn't belong to the parser.
@@ -29,7 +29,7 @@ The compiler is a native Odin program. Each part is its own Odin package, listed
 
 - **Metadata helper (C#):** reads .NET assemblies with `System.Reflection.Metadata` and writes the cache that part 5 loads. The cache format is the contract between the two, so it is defined in one place. Built with NativeAOT.
 - **Standard library (`core:`):** written in Nido and compiled from source together with the user's program.
-- **Tests:** per stage (lexer, parser, checker, emitter), plus end-to-end tests that compile a `.nido` program, run it and compare its output.
+- **Tests:** per stage (lexer, parser, checker, emitter), plus end-to-end tests that compile a `.nido` program, run it and compare its output. Every folder in `examples/` is such a test: its `expected.txt` holds exactly what it prints, and the driver's tests build, run and compare each one.
 
 ## Build order
 
@@ -44,6 +44,36 @@ The compiler is a native Odin program. Each part is its own Odin package, listed
 ## Where the code is
 
 Each part is a package under `src/`: `lexer`, `parser`, `ast`, `emitter`, `assembler`, `driver`, and `nido` (the command). Milestone 1 has no loader, metadata or checker yet; the emitter does the few checks milestone 1 needs. Each package has its tests next to it, run with `odin test src/<package>`.
+
+## Milestone 1: how it works today
+
+What milestone 1 can build, and the shortcuts it takes until later stages replace them.
+
+**Programs**
+
+- A program is a folder holding exactly one `.nido` file. Error positions don't carry a file name past the parser yet, so merging several files would lose which file an error is in; the loader (part 4) lifts this.
+- The program's name comes from the folder name (`hello-world` → `HelloWorld`, NIDO_DESIGN.md "Packages"), and its output goes to `folder/build/`: `Name.il`, `Name.runtimeconfig.json` and `Name.dll`.
+- `nido check` stops after syntax errors without running the emitter, so one typo doesn't cause a cascade.
+
+**The emitter stands in for the checker**
+
+- There is no checker yet, so the emitter makes the few checks milestone 1 needs: a `Main` proc exists, proc names are unique, a statement is a call, called procs exist and take no arguments, and only `core:fmt` is imported.
+- **`fmt.Println` is built into the emitter.** `import "core:fmt"` only allows the name `fmt` (or its alias); no `core:fmt` package exists. `fmt.Println`'s arguments must be string literals, which the emitter joins with spaces at compile time and prints with one `Console.WriteLine`. Once the loader, procs with parameters and `dotnet:` imports exist, `core:fmt` becomes an ordinary Nido package and the special case is removed; programs don't change.
+
+**IL conventions**
+
+- Each proc becomes a static method on one class named after the program; uppercase names are `public`, the rest `assembly`. `Main` is the entry point directly; the generated entry point with the crash catch-all comes with the first feature that can crash.
+- **Every name from Nido code or the program name is single-quoted** (`'Main'`, `'Hello'::'Greet'`), because a bare name that is also an IL keyword, such as a proc named `add`, is a syntax error for ilasm.
+- **String literals** are written plainly when they are printable ASCII without `"` or `\`, and otherwise as their UTF-16 bytes (`ldstr bytearray (E9 00)`), so no character can be misread as an escape.
+- The IL references `System.Runtime` and `System.Console` version 10.0.0.0, with .NET's public key token `B0 3F 5F 7F 11 D5 0A 3A`.
+
+**Finding ilasm**
+
+Microsoft's ilasm ships as a NuGet package, not with the SDK. The assembler looks for it in this order: the `NIDO_ILASM` environment variable; `ilasm` on `PATH`, but only if `ilasm -?` reports ".NET IL Assembler" (Mono's older ilasm is skipped); then the newest version in the NuGet cache (`~/.nuget/packages`, or `NUGET_PACKAGES`). README.md explains how to download it.
+
+**Parser error recovery**
+
+After an error the parser skips ahead and continues, so one mistake gives one message: a broken statement skips to the next line but never past the block's `;`, and a broken top-level declaration skips its whole body, up to its `;` or the next `name ::` or `import`.
 
 ## Open decisions
 

@@ -148,7 +148,7 @@ big_u_value    = `\` "U" hex_digit hex_digit hex_digit hex_digit
 escaped_char   = `\` ( "0" | "a" | "b" | "f" | "n" | "r" | "t" | "v" | `\` | "'" | `"` ) .
 ```
 
-A rune literal holds exactly one Unicode code point and has type `rune`.
+A rune literal holds exactly one Unicode code point and has type `rune`. `\xHH` stands for the code point U+00HH.
 
 ### String literals
 
@@ -159,9 +159,9 @@ raw_string_lit         = "`" { unicode_char | newline } "`" .
 utf8_string_lit        = "u8" interpreted_string_lit .
 ```
 
-- An **interpreted string** processes escapes and can't contain a raw newline.
+- An **interpreted string** processes escapes and can't contain a raw newline. `\xHH` stands for the character U+00HH, not a raw byte, since a `string` holds characters (`"\xe9"` is `"é"`).
 - A **raw string** (in backticks) has no escapes and may span lines. Carriage returns inside it are removed, so a file saved with Windows line endings gives the same string.
-- A **UTF-8 byte string** `u8"..."` has type `[]u8`. It is recognized only when `u8` is followed immediately by `"`, with no space; `u8(x)` is an ordinary conversion.
+- A **UTF-8 byte string** `u8"..."` has type `[]u8`, and in it `\xHH` is a byte. It is recognized only when `u8` is followed immediately by `"`, with no space; `u8(x)` is an ordinary conversion.
 
 ## Newlines
 
@@ -304,6 +304,8 @@ A trailing comma is allowed in argument lists, which matters once arguments span
 
 - There is no checker yet, so the emitter recognizes `fmt.Println` with string arguments directly and emits a call to `System.Console.WriteLine`. Once `core:fmt` exists it is an ordinary package.
 - The root package must declare `Main`; without it, building is an error.
+- Only `core:fmt` can be imported, under any alias; any other import is an error at the `import`.
+- Because a line starting with `.` continues the line before (see "Newlines"), a block's first line can't start with `.`: it would join the proc's header line. No statement can start with `.`, so this only affects invalid code, but the error then points at the header.
 
 ## Planned sections
 

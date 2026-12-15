@@ -1,6 +1,6 @@
 # Nido — language design
 
-Design as of Dec 14, 2026. Author: Tausy.
+Design as of Dec 15, 2026. Author: Tausy.
 
 ## Context for Claude
 
@@ -9,7 +9,7 @@ Design as of Dec 14, 2026. Author: Tausy.
 - **The compiler is written in Odin.** A small C# helper reads .NET metadata (see Compiler architecture). There is no runtime library.
 - **Everything below is decided** unless it appears under "Possible future features" or "Open questions." Don't reintroduce rejected options: braces for blocks, `Result` types or exceptions for Nido errors, `using`, tagged unions (deferred), writing your own generics (deferred; using .NET generics is in), C#-facing exports (deferred), or a retargetable backend.
 - **Companion docs:** [GRAMMAR.md](GRAMMAR.md) is the formal grammar (full lexical grammar, syntax growing per milestone); [COMPILER_DESIGN.md](COMPILER_DESIGN.md) is how the compiler is split and built.
-- **Suggested first milestone:** an Odin lexer and parser for a tiny subset (`Main :: proc()` plus a `fmt.Println` call) that emits a `.il` file, which `ilasm` assembles into a program that runs. Prove the pipeline end to end before the type checker and metadata helper. To run on .NET 10, the output needs a `<name>.runtimeconfig.json` next to it (naming the `Microsoft.NETCore.App` framework and version) and the IL must reference the right .NET assemblies (`.assembly extern System.Runtime`, plus `System.Console` for console output); it is then run with `dotnet <name>.dll`.
+- **Status:** milestone 1 is done: the pipeline runs end to end (lexer, parser, emitter, `ilasm`, `dotnet`) for a tiny subset, imports of `core:fmt`, procs without parameters and calls to `fmt.Println` with string literals or to other procs. What it can do, its temporary shortcuts and the next stages are in [COMPILER_DESIGN.md](COMPILER_DESIGN.md); [README.md](README.md) covers building and using it, and [examples/](examples/) holds tested example programs. The next stage is expressions and locals.
 
 ## Overview
 
@@ -374,6 +374,7 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 - **Rune loops:** `for r in s` iterates real characters (runes), decoded using .NET's built-in `Rune` type.
 - **`len(s)`** counts UTF-16 units, and the docs say so plainly. `len` is the official way to get a length, for strings, slices, maps and fixed arrays alike; it works inside `func`s and treats the hidden `null` string as empty. A string's .NET members, such as `s.Length` and `s.ToUpper()`, stay reachable because a Nido string is a .NET string, but `s.Length` is a .NET property and so can't be used in a `func`. There is no lowercase `.length`.
 - **Byte-level work** uses `[]u8` with a `utf8` package built on .NET's UTF-8 encoder, and `u8"..."` literals for UTF-8 byte data.
+- **`\xHH` in a string literal is the character U+00HH**, not a raw byte, because a Nido `string` holds characters (`"\xe9"` is `"é"`). In a `u8"..."` literal it is a byte.
 - Ported Go code that slices strings by byte position needs to move to `[]u8` or rune loops.
 - **A string is never `nil`.** `string` is a plain value, so `s == nil` is a compile error; check for empty with `s == ""`, `s == zero` or `len(s) == 0`. Underneath, a .NET string can be `null`: zeroed memory (`Player{}`, new arrays, `new Player{}`) leaves string fields `null`, and .NET methods such as `Console.ReadLine()` can return it. Nido treats that hidden `null` exactly as `""`: `len` gives 0, `==` treats them as equal, and concatenation, rune loops and printing all work. Calls to .NET string methods (`s.ToUpper()`) swap in `""` first. Strings passed to .NET are passed as is.
 
@@ -411,7 +412,7 @@ The language targets .NET only. The compiler's stages stay separate to keep it m
 1. **Lexer and parser:** produce the AST.
 2. **Semantic analysis:** name resolution, type checking, `func` purity checks, `&` escape rules, interface matching.
 3. **Lowering and emitting:** IL text is emitted directly from the typed AST. `defer` becomes `try/finally` (exited with `leave`), `=>` bodies become returns, methods become CLR methods, `new T{}` becomes a box. Information needed before emitting (interface declarations, global initialization order, the full `.locals` list per method) comes from analysis passes, not a separate IR. An IR can be added later if optimizations need one.
-4. **Assembling:** `ilasm` turns the IL text into a `.dll`/`.exe`. Writing PE files directly is possible later.
+4. **Assembling:** `ilasm` turns the IL text into a `.dll`, written next to a `.runtimeconfig.json` and run with `dotnet` (a native launcher can be added later). Writing PE files directly is possible later.
 
 Because .NET is the only target, CLR features are part of the language rather than backend details: `dotnet:` imports, CLR boxing for `^T`, managed `ref` for `&`, CLR interfaces.
 
