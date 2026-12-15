@@ -220,9 +220,12 @@ parse_block :: proc(p: ^Parser) -> ^ast.Block {
 	skip_newlines(p)
 
 	for p.tok.kind != .Semicolon && p.tok.kind != .EOF {
-		// Statements arrive in step 3.
-		error_here(p, fmt.aprintf("expected a statement, got %s", describe(p, p.tok), allocator = p.allocator))
-		skip_line(p)
+		if stmt := parse_statement(p); stmt != nil {
+			append(&b.stmts, stmt)
+			expect_line_end(p, "the statement")
+		} else {
+			skip_line(p)
+		}
 	}
 
 	if p.tok.kind == .EOF {
@@ -256,7 +259,107 @@ parse_import :: proc(p: ^Parser) -> ^ast.Import {
 	return nil
 }
 
+// --- Statements -------------------------------------------------------------
+
+// Statement = ExprStmt .
+// ExprStmt  = Expr .
+// Returns nil after reporting an error.
+parse_statement :: proc(p: ^Parser) -> ast.Stmt {
+	expr := parse_expr(p)
+	if expr == nil {
+		return nil
+	}
+	s := new_node(p, ast.Expr_Stmt)
+	s.expr = expr
+	return s
+}
+
 // --- Expressions ------------------------------------------------------------
+
+// Expr = PrimaryExpr .
+// Returns nil after reporting an error.
+parse_expr :: proc(p: ^Parser) -> ast.Expr {
+	return parse_primary_expr(p)
+}
+
+// PrimaryExpr = Operand { Selector | Arguments } .
+// Operand     = identifier | string_lit .
+// Selector    = "." identifier .
+parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
+	expr: ast.Expr
+	#partial switch p.tok.kind {
+	case .Ident:
+		expr = parse_ident(p)
+	case .String, .Raw_String, .UTF8_String:
+		expr = parse_basic_lit(p)
+	case:
+		error_here(p, fmt.aprintf("expected an expression, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+
+	// Selectors and calls apply left to right: a.b(c).d
+	for {
+		#partial switch p.tok.kind {
+		case .Period:
+			next(p)
+			if p.tok.kind != .Ident {
+				error_here(p, fmt.aprintf("expected a name after `.`, got %s", describe(p, p.tok), allocator = p.allocator))
+				return nil
+			}
+			sel := new_node(p, ast.Selector_Expr)
+			sel.pos = ast.expr_pos(expr)
+			sel.expr = expr
+			sel.field = parse_ident(p)
+			expr = sel
+		case .Open_Paren:
+			call := parse_call(p, expr)
+			if call == nil {
+				return nil
+			}
+			expr = call
+		case:
+			return expr
+		}
+	}
+}
+
+// Arguments = "(" [ ExprList [ "," ] ] ")" .
+// ExprList  = Expr { "," Expr } .
+//
+// Newlines inside the parentheses are skipped (GRAMMAR.md, "Inside
+// brackets"), so arguments can be spread over several lines.
+parse_call :: proc(p: ^Parser, callee: ast.Expr) -> ^ast.Call_Expr {
+	call := new_node(p, ast.Call_Expr)
+	call.pos = ast.expr_pos(callee)
+	call.callee = callee
+	call.args = make([dynamic]ast.Expr, p.allocator)
+	call.open = p.tok.pos
+	next(p) // (
+	skip_newlines(p)
+
+	for p.tok.kind != .Close_Paren {
+		arg := parse_expr(p)
+		if arg == nil {
+			return nil
+		}
+		append(&call.args, arg)
+		skip_newlines(p)
+
+		if p.tok.kind == .Comma {
+			next(p)
+			skip_newlines(p)
+			continue
+		}
+		if p.tok.kind != .Close_Paren {
+			error_here(p, fmt.aprintf("expected `,` or `)` in the argument list, got %s", describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+	}
+
+	call.close = p.tok.pos
+	next(p) // )
+	return call
+}
 
 // parse_ident parses the current Ident token.
 parse_ident :: proc(p: ^Parser) -> ^ast.Ident {
