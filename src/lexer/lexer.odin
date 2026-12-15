@@ -121,7 +121,8 @@ is_digit :: proc(r: rune) -> bool {
 
 // --- Whitespace and newlines ------------------------------------------------
 
-// skip_whitespace skips spaces, tabs, carriage returns and line breaks.
+// skip_whitespace skips spaces, tabs, carriage returns, line breaks and
+// comments.
 // Carriage returns are plain whitespace, so Windows line endings (\r\n)
 // behave like \n. A line break is only
 // remembered here; flush_newline decides later whether it becomes a token.
@@ -133,10 +134,52 @@ skip_whitespace :: proc(l: ^Lexer) {
 		case '\n':
 			note_newline(l)
 			advance(l)
+		case '/':
+			switch peek(l, 1) {
+			case '/': skip_line_comment(l)
+			case '*': skip_block_comment(l)
+			case:     return // a `/` operator
+			}
 		case:
 			return
 		}
 	}
+}
+
+// skip_line_comment skips from `//` up to, but not including, the end of the
+// line, so the line break is still seen by skip_whitespace.
+skip_line_comment :: proc(l: ^Lexer) {
+	for l.ch != '\n' && l.ch != EOF_RUNE {
+		advance(l)
+	}
+}
+
+// skip_block_comment skips a `/* */` comment, which may nest. A comment that
+// spans lines counts as a line break; one on a single line counts as a space.
+skip_block_comment :: proc(l: ^Lexer) {
+	start := here(l)
+	depth := 0
+	for l.ch != EOF_RUNE {
+		switch {
+		case l.ch == '/' && peek(l, 1) == '*':
+			depth += 1
+			advance(l)
+			advance(l)
+		case l.ch == '*' && peek(l, 1) == '/':
+			depth -= 1
+			advance(l)
+			advance(l)
+			if depth == 0 {
+				return
+			}
+		case l.ch == '\n':
+			note_newline(l)
+			advance(l)
+		case:
+			advance(l)
+		}
+	}
+	error_at(l, start, "block comment is not closed; missing `*/`")
 }
 
 // note_newline records a line break at the current position. Only the first
