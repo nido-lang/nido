@@ -26,6 +26,7 @@ Emitter :: struct {
 	allocator: mem.Allocator,
 	name:      string,                        // the program's name: assembly and class
 	procs:     map[string]^ast.Proc_Decl, // every proc in the file, by name
+	fmt_names: map[string]bool,           // names core:fmt is imported as ("fmt" or an alias)
 }
 
 // emit_file writes IL for a whole program. `name` is the program's
@@ -42,8 +43,10 @@ emit_file :: proc(file: ^ast.File, name: string, allocator := context.allocator)
 		allocator = allocator,
 		name      = name,
 		procs     = make(map[string]^ast.Proc_Decl, allocator),
+		fmt_names = make(map[string]bool, allocator),
 	}
 
+	collect_imports(&e, file)
 	collect_procs(&e, file)
 	check_main(&e)
 
@@ -73,6 +76,24 @@ error_at :: proc(e: ^Emitter, pos: lexer.Pos, message: string) {
 }
 
 // --- Declarations -----------------------------------------------------------
+
+// collect_imports records the names core:fmt is imported under. In
+// milestone 1 it is the only package that exists, so any other import is
+// an error rather than being silently ignored.
+collect_imports :: proc(e: ^Emitter, file: ^ast.File) {
+	for imp in file.imports {
+		path, ok := lexer.unquote_string(imp.path.text, e.allocator)
+		if !ok || path != "core:fmt" {
+			error_at(e, imp.pos, "only `core:fmt` can be imported in this version of Nido")
+			continue
+		}
+		name := "fmt"
+		if imp.alias != nil {
+			name = imp.alias.name
+		}
+		e.fmt_names[name] = true
+	}
+}
 
 // collect_procs records every proc by name, reporting duplicates.
 collect_procs :: proc(e: ^Emitter, file: ^ast.File) {
@@ -169,13 +190,101 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 
 // --- Statements -------------------------------------------------------------
 
+WRITE_LINE_STRING :: "    call void [System.Console]System.Console::WriteLine(string)\n"
+WRITE_LINE_EMPTY :: "    call void [System.Console]System.Console::WriteLine()\n"
+
+// write_statement writes one statement. In milestone 1 a statement must be a
+// call to another proc in the file or to fmt.Println.
 write_statement :: proc(e: ^Emitter, stmt: ast.Stmt) {
-	// Statements arrive in step 3.
-	pos: lexer.Pos
-	if s, ok := stmt.(^ast.Expr_Stmt); ok {
-		pos = ast.expr_pos(s.expr)
+	s, is_expr := stmt.(^ast.Expr_Stmt)
+	if !is_expr {
+		return
 	}
-	error_at(e, pos, "statements are not supported yet")
+	call, is_call := s.expr.(^ast.Call_Expr)
+	if !is_call {
+		error_at(e, ast.expr_pos(s.expr), "only calls can be used as statements")
+		return
+	}
+
+	#partial switch callee in call.callee {
+	case ^ast.Ident:
+		write_proc_call(e, call, callee)
+	case ^ast.Selector_Expr:
+		write_package_call(e, call, callee)
+	case:
+		error_at(e, call.pos, "only calls to procs and to fmt.Println are supported in this version of Nido")
+	}
+}
+
+// write_proc_call writes a call to another proc in the file: `Greet()`.
+write_proc_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, callee: ^ast.Ident) {
+	if !(callee.name in e.procs) {
+		error_at(e, callee.pos, fmt.aprintf("unknown proc `%s`", callee.name, allocator = e.allocator))
+		return
+	}
+	if len(call.args) > 0 {
+		error_at(e, ast.expr_pos(call.args[0]), "procs can't take arguments yet")
+		return
+	}
+	strings.write_string(&e.b, "    call void ")
+	write_name(e, e.name)
+	strings.write_string(&e.b, "::")
+	write_name(e, callee.name)
+	strings.write_string(&e.b, "()\n")
+}
+
+// write_package_call writes a call such as `fmt.Println(...)`. Only
+// Println from core:fmt exists in milestone 1.
+write_package_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr) {
+	pkg, is_ident := callee.expr.(^ast.Ident)
+	if !is_ident {
+		error_at(e, callee.pos, "only calls to procs and to fmt.Println are supported in this version of Nido")
+		return
+	}
+	if !(pkg.name in e.fmt_names) {
+		if pkg.name == "fmt" {
+			error_at(e, pkg.pos, "`fmt` is not imported; add `import \"core:fmt\"`")
+		} else {
+			error_at(e, pkg.pos, fmt.aprintf("`%s` is not an imported package", pkg.name, allocator = e.allocator))
+		}
+		return
+	}
+	if callee.field.name != "Println" {
+		error_at(e, callee.pos, "only `Println` from core:fmt is supported in this version of Nido")
+		return
+	}
+	write_println(e, call)
+}
+
+// write_println writes fmt.Println. Its arguments must be string literals,
+// so they are joined with spaces at compile time, as Go's Println does, and
+// printed with a single Console.WriteLine.
+write_println :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
+	if len(call.args) == 0 {
+		strings.write_string(&e.b, WRITE_LINE_EMPTY)
+		return
+	}
+
+	parts := make([dynamic]string, 0, len(call.args), e.allocator)
+	for arg in call.args {
+		lit, is_lit := arg.(^ast.Basic_Lit)
+		if !is_lit || (lit.kind != .String && lit.kind != .Raw_String) {
+			error_at(e, ast.expr_pos(arg), "in this version of Nido, fmt.Println only takes string literals")
+			return
+		}
+		value, ok := lexer.unquote_string(lit.text, e.allocator)
+		if !ok {
+			error_at(e, lit.pos, "malformed string literal")
+			return
+		}
+		append(&parts, value)
+	}
+
+	joined := strings.join(parts[:], " ", e.allocator)
+	strings.write_string(&e.b, "    ldstr ")
+	strings.write_string(&e.b, il_string_literal(joined, e.allocator))
+	strings.write_byte(&e.b, '\n')
+	strings.write_string(&e.b, WRITE_LINE_STRING)
 }
 
 // --- String literals --------------------------------------------------------

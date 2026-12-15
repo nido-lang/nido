@@ -272,6 +272,15 @@ calls_to_other_procs :: proc(t: ^testing.T) {
 }
 
 @(test)
+unsupported_imports :: proc(t: ^testing.T) {
+	// Only core:fmt exists in milestone 1; anything else is an error at the
+	// import, rather than being silently ignored.
+	expect_emit_error(t, "import con \"dotnet:System.Console\"\nMain :: proc()\n;", 1, 1)
+	expect_emit_error(t, "import \"combat\"\nMain :: proc()\n;", 1, 1)
+	expect_emit_error(t, "import \"core:strings\"\nMain :: proc()\n;", 1, 1)
+}
+
+@(test)
 statement_errors :: proc(t: ^testing.T) {
 	// fmt used without importing it.
 	expect_emit_error(t, "Main :: proc()\n\tfmt.Println(\"x\")\n;", 2, 2)
