@@ -1,0 +1,205 @@
+package driver
+
+// Tests for the driver. Run with: odin test src/driver
+//
+// Most tests build small project folders in the system's temp directory.
+// The end-to-end tests skip themselves (with a log message) when ilasm or
+// dotnet can't be found.
+
+import "core:log"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "../assembler"
+
+// --- Helpers ----------------------------------------------------------------
+
+File :: struct {
+	name, text: string,
+}
+
+// make_project creates `<temp>/<folder>/` holding the given files and
+// returns its path. Remove it with os.remove_all(parent).
+make_project :: proc(t: ^testing.T, folder: string, files: []File) -> (dir, parent: string) {
+	err: os.Error
+	parent, err = os.make_directory_temp("", "nido-driver-*", context.temp_allocator)
+	testing.expectf(t, err == nil, "temp dir: %v", err)
+	dir = strings.concatenate({parent, "/", folder}, context.temp_allocator)
+	testing.expect(t, os.make_directory(dir) == nil, "make project dir")
+	for f in files {
+		path := strings.concatenate({dir, "/", f.name}, context.temp_allocator)
+		testing.expect(t, os.write_entire_file(path, f.text) == nil, "write file")
+	}
+	return
+}
+
+HELLO :: "import \"core:fmt\"\n\nMain :: proc()\n\tfmt.Println(\"Hello!\")\n;\n"
+
+// --- Step 1: helpers --------------------------------------------------------
+
+@(test)
+program_names :: proc(t: ^testing.T) {
+	check :: proc(t: ^testing.T, folder, want: string, want_ok: bool, loc := #caller_location) {
+		got, ok := program_name(folder, context.temp_allocator)
+		testing.expectf(t, ok == want_ok && got == want, "folder %q: got %q (%v), want %q (%v)", folder, got, ok, want, want_ok, loc = loc)
+	}
+	defer free_all(context.temp_allocator)
+
+	check(t, "game", "Game", true)
+	check(t, "Hello", "Hello", true)
+	check(t, "nido-game", "NidoGame", true)
+	check(t, "my game", "MyGame", true)
+	check(t, "my-cool game", "MyCoolGame", true)
+	check(t, "hello_world", "Hello_world", true) // underscores are kept
+	check(t, "café", "Café", true)
+	check(t, "2d-shooter", "", false) // starts with a digit
+	check(t, "a.b", "", false)        // `.` can't be in a name
+	check(t, "", "", false)
+	check(t, "--", "", false)
+}
+
+@(test)
+diagnostic_format :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	d := Diagnostic{path = "hello/hello.nido", pos = {line = 3, column = 2}, message = "unknown proc `foo`"}
+	got := format_diagnostic(d, context.temp_allocator)
+	testing.expectf(t, got == "hello/hello.nido:3:2: error: unknown proc `foo`", "got %q", got)
+
+	d = Diagnostic{path = "hello", message = "no .nido file in this folder"}
+	got = format_diagnostic(d, context.temp_allocator)
+	testing.expectf(t, got == "hello: error: no .nido file in this folder", "got %q", got)
+}
+
+@(test)
+finds_the_source_file :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	// Other files and folders are ignored.
+	dir, parent := make_project(t, "hello", {{"hello.nido", HELLO}, {"notes.txt", "hi"}})
+	defer os.remove_all(parent)
+	os.make_directory(strings.concatenate({dir, "/build"}, context.temp_allocator))
+
+	path, problem := find_source_file(dir, context.temp_allocator)
+	testing.expectf(t, problem == "", "unexpected problem: %s", problem)
+	testing.expectf(t, strings.has_suffix(path, "/hello.nido"), "got %q", path)
+}
+
+@(test)
+source_file_problems :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	none, p1 := make_project(t, "none", {{"readme.txt", "hi"}})
+	defer os.remove_all(p1)
+	_, problem := find_source_file(none, context.temp_allocator)
+	testing.expect(t, problem != "", "want a problem when there is no .nido file")
+
+	two, p2 := make_project(t, "two", {{"a.nido", HELLO}, {"b.nido", HELLO}})
+	defer os.remove_all(p2)
+	_, problem = find_source_file(two, context.temp_allocator)
+	testing.expect(t, problem != "", "want a problem when there are two .nido files")
+
+	_, problem = find_source_file("/no/such/folder/anywhere", context.temp_allocator)
+	testing.expect(t, problem != "", "want a problem when the folder doesn't exist")
+}
+
+// --- Step 3: check and build ------------------------------------------------
+
+@(test)
+check_accepts_a_good_program :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	dir, parent := make_project(t, "hello", {{"hello.nido", HELLO}})
+	defer os.remove_all(parent)
+
+	diags := check(dir, context.temp_allocator)
+	testing.expectf(t, len(diags) == 0, "unexpected diagnostics: %v", diags[:])
+	testing.expect(t, !os.exists(strings.concatenate({dir, "/build"}, context.temp_allocator)), "check must not write files")
+}
+
+@(test)
+check_reports_errors_with_their_file :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	dir, parent := make_project(t, "hello", {{"hello.nido", "Main :: proc()\n\tfoo()\n;\n"}})
+	defer os.remove_all(parent)
+
+	diags := check(dir, context.temp_allocator)
+	if !testing.expectf(t, len(diags) == 1, "want one diagnostic, got %v", diags[:]) {
+		return
+	}
+	d := diags[0]
+	testing.expectf(t, strings.has_suffix(d.path, "/hello.nido"), "path %q", d.path)
+	testing.expectf(t, d.pos.line == 2 && d.pos.column == 2, "pos %d:%d", d.pos.line, d.pos.column)
+}
+
+@(test)
+check_stops_after_syntax_errors :: proc(t: ^testing.T) {
+	// With a syntax error the emitter isn't run, so the broken `Main` doesn't
+	// also produce "the program needs a `Main` proc".
+	defer free_all(context.temp_allocator)
+	dir, parent := make_project(t, "hello", {{"hello.nido", "Main proc()\n;\n"}})
+	defer os.remove_all(parent)
+
+	diags := check(dir, context.temp_allocator)
+	if !testing.expectf(t, len(diags) == 1, "want one diagnostic, got %v", diags[:]) {
+		return
+	}
+	testing.expectf(t, diags[0].pos.line == 1 && diags[0].pos.column == 6, "pos %d:%d", diags[0].pos.line, diags[0].pos.column)
+}
+
+@(test)
+check_reports_project_problems :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	empty, p1 := make_project(t, "empty", {})
+	defer os.remove_all(p1)
+	diags := check(empty, context.temp_allocator)
+	testing.expectf(t, len(diags) == 1 && diags[0].pos.line == 0, "want one project-level diagnostic, got %v", diags[:])
+
+	bad_name, p2 := make_project(t, "2d-game", {{"game.nido", HELLO}})
+	defer os.remove_all(p2)
+	diags = check(bad_name, context.temp_allocator)
+	testing.expectf(t, len(diags) == 1 && diags[0].pos.line == 0, "want one project-level diagnostic, got %v", diags[:])
+}
+
+@(test)
+build_does_not_assemble_a_broken_program :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	dir, parent := make_project(t, "hello", {{"hello.nido", "Main :: proc()\n\tfoo()\n;\n"}})
+	defer os.remove_all(parent)
+
+	result := build(dir, context.temp_allocator)
+	testing.expect(t, len(result.diagnostics) > 0, "want diagnostics")
+	testing.expect(t, result.dll_path == "", "want no .dll path")
+	testing.expect(t, !os.exists(strings.concatenate({dir, "/build/Hello.dll"}, context.temp_allocator)), "want no .dll file")
+}
+
+@(test)
+build_and_run_hello_world :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	if _, found := assembler.find_ilasm(context.temp_allocator); !found {
+		log.warn("skipped: Microsoft's ilasm was not found")
+		return
+	}
+
+	dir, parent := make_project(t, "hello", {{"hello.nido", HELLO}})
+	defer os.remove_all(parent)
+
+	result := build(dir, context.temp_allocator)
+	for d in result.diagnostics {
+		testing.expectf(t, false, "unexpected: %s", format_diagnostic(d, context.temp_allocator))
+	}
+	testing.expectf(t, result.name == "Hello", "name %q", result.name)
+	testing.expectf(t, strings.has_suffix(result.dll_path, "/build/Hello.dll"), "dll path %q", result.dll_path)
+	for name in ([]string{"Hello.il", "Hello.dll", "Hello.runtimeconfig.json"}) {
+		path := strings.concatenate({dir, "/build/", name}, context.temp_allocator)
+		testing.expectf(t, os.exists(path), "want %s", name)
+	}
+
+	state, stdout, stderr, err := os.process_exec({command = {"dotnet", result.dll_path}}, context.temp_allocator)
+	if err != nil {
+		log.warnf("skipped running: dotnet could not be started: %v", err)
+		return
+	}
+	testing.expectf(t, state.exit_code == 0, "exit code %d, stderr: %s", state.exit_code, string(stderr))
+	testing.expectf(t, string(stdout) == "Hello!\n", "output %q", string(stdout))
+}

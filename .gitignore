@@ -2,6 +2,8 @@
 /lexer
 /parser
 /emitter
+/assembler
+/driver
 /nido
 *.exe
 *.pdb
