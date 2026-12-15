@@ -1,6 +1,7 @@
 # Build output
 /lexer
 /parser
+/emitter
 /nido
 *.exe
 *.pdb
