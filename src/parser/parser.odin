@@ -1,13 +1,27 @@
 package parser
 
+import "core:fmt"
+import "core:mem"
 import "../ast"
 import "../lexer"
 
 // The parser turns tokens into a syntax tree, following GRAMMAR.md Part 2.
+// It is a hand-written recursive-descent parser: roughly one procedure per
+// grammar production.
 
 Error :: struct {
 	pos:     lexer.Pos,
 	message: string,
+}
+
+Parser :: struct {
+	tokens:    []lexer.Token,
+	index:     int,         // index of `tok` in `tokens`
+	tok:       lexer.Token, // the current token
+	errors:    ^[dynamic]Error,
+	allocator: mem.Allocator,
+
+	seen_decl: bool, // a non-import declaration has been parsed
 }
 
 // parse_file lexes and parses a whole source file.
@@ -17,10 +31,160 @@ Error :: struct {
 // nodes and error messages are allocated with `allocator`; use an arena and
 // free it all at once.
 parse_file :: proc(src: string, allocator := context.allocator) -> (file: ^ast.File, errors: [dynamic]Error) {
-	file = new(ast.File, allocator)
 	errors = make([dynamic]Error, allocator)
 
-	// TODO: implement GRAMMAR.md Part 2, milestone 1. Run `odin test src/parser` to check.
+	tokens, lex_errors := lexer.tokenize(src, allocator)
+	for e in lex_errors {
+		append(&errors, Error{pos = e.pos, message = e.message})
+	}
 
+	p := Parser {
+		tokens    = tokens[:],
+		errors    = &errors,
+		allocator = allocator,
+	}
+	p.tok = p.tokens[0]
+
+	file = parse_source_file(&p)
 	return
+}
+
+// --- Token cursor -----------------------------------------------------------
+
+// next moves to the next token. It never moves past EOF.
+next :: proc(p: ^Parser) {
+	if p.index < len(p.tokens) - 1 {
+		p.index += 1
+	}
+	p.tok = p.tokens[p.index]
+}
+
+// skip_newlines skips any Newline tokens.
+skip_newlines :: proc(p: ^Parser) {
+	for p.tok.kind == .Newline {
+		next(p)
+	}
+}
+
+// skip_line skips to the start of the next line. Used to recover after an
+// error, so one mistake produces one error message.
+skip_line :: proc(p: ^Parser) {
+	for p.tok.kind != .Newline && p.tok.kind != .EOF {
+		next(p)
+	}
+	skip_newlines(p)
+}
+
+// expect_line_end requires the current line to end here: a Newline (which
+// is consumed) or the end of the file. Otherwise it reports an error and
+// skips the rest of the line.
+expect_line_end :: proc(p: ^Parser, after: string) {
+	#partial switch p.tok.kind {
+	case .Newline:
+		skip_newlines(p)
+	case .EOF:
+		// fine
+	case:
+		error_here(p, fmt.aprintf("expected a new line after %s, got %s", after, describe(p, p.tok), allocator = p.allocator))
+		skip_line(p)
+	}
+}
+
+// --- Errors -----------------------------------------------------------------
+
+error_at :: proc(p: ^Parser, pos: lexer.Pos, message: string) {
+	append(p.errors, Error{pos = pos, message = message})
+}
+
+error_here :: proc(p: ^Parser, message: string) {
+	error_at(p, p.tok.pos, message)
+}
+
+// describe names a token for an error message: "`foo`", "a new line" or
+// "the end of the file".
+describe :: proc(p: ^Parser, tok: lexer.Token) -> string {
+	#partial switch tok.kind {
+	case .Newline: return "a new line"
+	case .EOF:     return "the end of the file"
+	}
+	return fmt.aprintf("`%s`", tok.text, allocator = p.allocator)
+}
+
+// --- Nodes ------------------------------------------------------------------
+
+new_node :: proc(p: ^Parser, $T: typeid) -> ^T {
+	return new(T, p.allocator)
+}
+
+// --- Source file ------------------------------------------------------------
+
+// SourceFile = [ NL ] { ImportDecl NL } { TopLevelDecl ( NL | EOF ) } .
+parse_source_file :: proc(p: ^Parser) -> ^ast.File {
+	file := new_node(p, ast.File)
+	file.imports = make([dynamic]^ast.Import, p.allocator)
+	file.decls = make([dynamic]ast.Decl, p.allocator)
+
+	skip_newlines(p)
+	for p.tok.kind != .EOF {
+		if p.tok.kind == .Import {
+			if p.seen_decl {
+				error_here(p, "imports must come before all other declarations")
+			}
+			if imp := parse_import(p); imp != nil {
+				append(&file.imports, imp)
+				expect_line_end(p, "the import")
+			} else {
+				skip_line(p)
+			}
+			continue
+		}
+
+		p.seen_decl = true
+		error_here(p, fmt.aprintf("expected a declaration, got %s", describe(p, p.tok), allocator = p.allocator))
+		skip_line(p)
+	}
+	return file
+}
+
+// --- Imports ----------------------------------------------------------------
+
+// ImportDecl = "import" [ identifier ] string_lit .
+// Returns nil after reporting an error.
+parse_import :: proc(p: ^Parser) -> ^ast.Import {
+	imp := new_node(p, ast.Import)
+	imp.pos = p.tok.pos
+	next(p) // import
+
+	if p.tok.kind == .Ident {
+		imp.alias = parse_ident(p)
+	}
+
+	#partial switch p.tok.kind {
+	case .String, .Raw_String:
+		imp.path = parse_basic_lit(p)
+		return imp
+	}
+	error_here(p, fmt.aprintf("expected an import path such as \"core:fmt\", got %s", describe(p, p.tok), allocator = p.allocator))
+	return nil
+}
+
+// --- Expressions ------------------------------------------------------------
+
+// parse_ident parses the current Ident token.
+parse_ident :: proc(p: ^Parser) -> ^ast.Ident {
+	id := new_node(p, ast.Ident)
+	id.pos = p.tok.pos
+	id.name = p.tok.text
+	next(p)
+	return id
+}
+
+// parse_basic_lit parses the current literal token.
+parse_basic_lit :: proc(p: ^Parser) -> ^ast.Basic_Lit {
+	lit := new_node(p, ast.Basic_Lit)
+	lit.pos = p.tok.pos
+	lit.kind = p.tok.kind
+	lit.text = p.tok.text
+	next(p)
+	return lit
 }
