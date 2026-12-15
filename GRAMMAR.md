@@ -1,0 +1,320 @@
+# Nido — grammar
+
+The formal grammar of Nido. The language's meaning is specified in [NIDO_DESIGN.md](NIDO_DESIGN.md), and the order features get built in is in [COMPILER_DESIGN.md](COMPILER_DESIGN.md).
+
+**Status:**
+
+- **Part 1, lexical grammar:** complete for the whole language as designed. It is settled up front because keywords, tokens and newline rules are global and painful to change later.
+- **Part 2, syntax:** covers only what has been built. It currently covers the first milestone and grows feature by feature, in the build order.
+
+## Notation
+
+Productions use EBNF in the style of Go's language specification:
+
+```
+Production  = name "=" [ Expression ] "." .
+Expression  = Term { "|" Term } .
+Term        = Factor { Factor } .
+Factor      = name | token [ "…" token ] | Group | Option | Repetition .
+Group       = "(" Expression ")" .
+Option      = "[" Expression "]" .
+Repetition  = "{" Expression "}" .
+```
+
+- `|` separates alternatives, `( )` groups, `[ ]` means optional (0 or 1 times), and `{ }` means repeated (0 or more times).
+- Quoted text such as `"proc"` is a literal token, and `a … b` is a range of characters.
+- Lexical productions (Part 1) have lowercase names, and syntax productions (Part 2) have PascalCase names.
+- Rules about precedence and newlines are given in prose and tables where that is clearer than a production.
+
+---
+
+# Part 1: Lexical grammar
+
+## Source text
+
+Source files are UTF-8, with the extension `.nido`. A byte-order mark at the start of a file is ignored.
+
+```
+newline        = /* U+000A */ .
+unicode_char   = /* any Unicode code point except newline */ .
+unicode_letter = /* a Unicode code point in category L */ .
+unicode_digit  = /* a Unicode code point in category Nd */ .
+
+letter         = unicode_letter | "_" .
+decimal_digit  = "0" … "9" .
+binary_digit   = "0" | "1" .
+octal_digit    = "0" … "7" .
+hex_digit      = "0" … "9" | "A" … "F" | "a" … "f" .
+```
+
+## Whitespace and comments
+
+- Spaces (U+0020), tabs (U+0009) and carriage returns (U+000D) separate tokens and are otherwise ignored.
+- **Newlines are significant.** They end statements; see "Newlines" below.
+- A **line comment** runs from `//` to the end of the line. The newline that ends it still counts.
+- A **block comment** starts with `/*` and ends with the matching `*/`. **Block comments nest**: `/* a /* b */ c */` is one comment. A block comment that contains a newline counts as a newline; one on a single line counts as a space.
+- Comments do not start inside string or rune literals.
+
+## Identifiers
+
+```
+identifier = letter { letter | unicode_digit } .
+```
+
+- Identifiers that are keywords (below) can't be used as names.
+- Identifiers starting with `__` are reserved for the compiler and are an error in source code.
+- Visibility comes from the first character (uppercase Latin letter = public); this is a semantic rule, not part of the grammar.
+
+## Keywords
+
+All keywords are reserved from the start, including those for features not yet built, so programs written early never break when a feature arrives.
+
+```
+again        break        case         const        defer
+distinct     do           else         enum         fallthrough
+false        for          func         if           import
+in           interface    map          new          nil
+or_else      or_return    proc         return       self
+static       step         struct       switch       true
+try          typeid       union        where        zero
+```
+
+- `typeid`, `where` and the `$` token are reserved for writing generics later. `union` is reserved for tagged unions.
+- `true` and `false` are keywords, so they can't be shadowed (Go lets them be).
+- **Bitwise operators follow Odin** (`~` for xor and bitwise not, `&~` for and-not), since `^` already means pointer and dereference.
+
+**Predeclared identifiers** are not keywords. They name built-in types and procedures and are resolved like any other name, so they can be shadowed, as in Go and Odin: `len := 3` is fine. Shadowing a built-in type name (`int := 5`) is allowed but gets a warning, since a later `x: int` in that block would then fail confusingly.
+
+```
+Types:     int  uint  i8  i16  i32  i64  u8  u16  u32  u64  f32  f64  bool  string  rune
+Built-ins: len  append  delete  slice_of  min  max
+```
+
+## Operators and punctuation
+
+```
++    -    *    /    %          arithmetic
+&    |    ~    &~   <<   >>   bitwise (~ is xor as a binary operator, bitwise not as a unary one)
+==   !=   <    <=   >    >=   comparison
+&&   ||   !                   logical
+=    +=   -=   *=   /=   %=   &=   |=   ~=   &~=   <<=   >>=      assignment
+:    ::   :=                  declaration
+->   =>                       return type, expression body
+..<  ..=                      ranges
+?                             conditional expression
+^                             pointer type (prefix), dereference (postfix)
+.    ,    ;                   selector, separator, end of block
+(    )    [    ]    {    }    grouping, indexing, literals
+$                             reserved (generics)
+```
+
+- The lexer always takes the longest operator it can: `..<` is one token, not `..` and `<`.
+- `&` is address-of when prefix and bitwise-and when binary. `~` is bitwise-not when prefix and xor when binary. `^` is a pointer type when prefix and a dereference when postfix.
+
+## Literals
+
+### Integer literals
+
+```
+int_lit        = decimal_lit | binary_lit | octal_lit | hex_lit .
+decimal_lit    = decimal_digit { [ "_" ] decimal_digit } .
+binary_lit     = "0b" binary_digit { [ "_" ] binary_digit } .
+octal_lit      = "0o" octal_digit { [ "_" ] octal_digit } .
+hex_lit        = "0x" hex_digit { [ "_" ] hex_digit } .
+```
+
+`_` may separate digits for readability: `1_000_000`. A leading `0` does not mean octal; `0o` does.
+
+### Float literals
+
+```
+float_lit      = decimals "." decimals [ exponent ]
+               | decimals exponent .
+decimals       = decimal_digit { [ "_" ] decimal_digit } .
+exponent       = ( "e" | "E" ) [ "+" | "-" ] decimals .
+```
+
+A float needs digits on both sides of the `.`, so `1..<10` lexes as `1`, `..<`, `10`, and `1.` is not a float.
+
+### Rune literals
+
+```
+rune_lit       = "'" ( unicode_value | byte_value ) "'" .
+unicode_value  = unicode_char | little_u_value | big_u_value | escaped_char .
+byte_value     = `\` "x" hex_digit hex_digit .
+little_u_value = `\` "u" hex_digit hex_digit hex_digit hex_digit .
+big_u_value    = `\` "U" hex_digit hex_digit hex_digit hex_digit
+                         hex_digit hex_digit hex_digit hex_digit .
+escaped_char   = `\` ( "0" | "a" | "b" | "f" | "n" | "r" | "t" | "v" | `\` | "'" | `"` ) .
+```
+
+A rune literal holds exactly one Unicode code point and has type `rune`.
+
+### String literals
+
+```
+string_lit             = interpreted_string_lit | raw_string_lit | utf8_string_lit .
+interpreted_string_lit = `"` { unicode_value | byte_value } `"` .
+raw_string_lit         = "`" { unicode_char | newline } "`" .
+utf8_string_lit        = "u8" interpreted_string_lit .
+```
+
+- An **interpreted string** processes escapes and can't contain a raw newline.
+- A **raw string** (in backticks) has no escapes and may span lines. Carriage returns inside it are removed, so a file saved with Windows line endings gives the same string.
+- A **UTF-8 byte string** `u8"..."` has type `[]u8`. It is recognized only when `u8` is followed immediately by `"`, with no space; `u8(x)` is an ordinary conversion.
+
+## Newlines
+
+Nido has no statement separator: **a newline ends a statement**, and `;` only ends a block. The lexer turns line breaks into `NEWLINE` tokens, following these rules:
+
+1. **Collapsing:** several line breaks in a row, including blank lines and comment-only lines, produce a single `NEWLINE`.
+2. **Continuation after a token:** no `NEWLINE` is produced when the last token on the line is one of:
+   ```
+   binary operators:  +  -  *  /  %  &  |  ~  &~  <<  >>  ==  !=  <  <=  >  >=  &&  ||
+   assignment:        =  +=  -=  *=  /=  %=  &=  |=  ~=  &~=  <<=  >>=
+   declaration:       :  ::  :=
+   other:             ,  .  (  [  {  ->  =>  ?  ..<  ..=
+   ```
+   `^` is deliberately **not** in this list, because a postfix dereference can end a statement (`snapshot := player^`).
+3. **Continuation before a leading dot:** no `NEWLINE` is produced when the first token on the next line is `.`, `..<` or `..=`. This allows .NET's chained style:
+   ```odin
+   names := query
+   	.Where(...)
+   	.OrderBy(...)
+   ```
+   No statement can start with `.`, so this never joins two real statements.
+4. **End of file** produces a final `NEWLINE` if the last line didn't end with one.
+
+**Inside brackets.** Within a bracketed list (call arguments, index expressions, and the elements of a composite literal), the **parser** skips `NEWLINE` tokens between elements and before the closing bracket. This is done by the parser rather than the lexer so that a block inside the brackets, such as a multi-line proc literal passed as an argument, still has its statements ended by newlines:
+
+```odin
+button.OnClick(proc()
+	count += 1
+	Log("clicked")
+;)
+```
+
+Anything else, such as `x := a` followed by a line `+ b`, is a syntax error rather than a silent split.
+
+## Operator precedence
+
+Binary operators, from lowest to highest precedence. Operators on the same row are left-associative except where noted.
+
+| Precedence | Operators | Notes |
+| --- | --- | --- |
+| 1 | `? :` | Conditional expression; right-associative: `a ? b : c ? d : e` is `a ? b : (c ? d : e)` |
+| 2 | `or_else` | `ParseAge(s) or_else 0` |
+| 3 | `\|\|` | |
+| 4 | `&&` | |
+| 5 | `==` `!=` `<` `<=` `>` `>=` | |
+| 6 | `+` `-` `\|` `~` | `~` is xor here |
+| 7 | `*` `/` `%` `<<` `>>` `&` `&~` | |
+
+**Unary prefix operators** bind tighter than any binary operator: `-` `+` `!` `~` (bitwise not) and `&` (address-of). `try` is also a prefix, and its operand must be a call to a .NET method.
+
+**Postfix forms** bind tightest of all and apply left to right:
+
+| Form | Meaning |
+| --- | --- |
+| `x.name` | Field, method or package member |
+| `x(args)` | Call |
+| `x[i]` | Index |
+| `x[a:b]` | Slice |
+| `x^` | Dereference |
+| `x.(T)` | Type check |
+| `x or_return` | Return early on error |
+
+Assignment (`=`, `+=`, …) and declaration (`:=`, `::`) are statements, not expressions, so they have no precedence. Ranges (`..<`, `..=`) appear only in `for … in` headers and are not general expressions.
+
+---
+
+# Part 2: Syntax
+
+Part 2 grows with the compiler. Each section says which milestone it belongs to. In productions, `NL` stands for one `NEWLINE` token, and `EOF` for the end of the file.
+
+## Milestone 1: Hello, world
+
+Enough to parse:
+
+```odin
+import "core:fmt"
+
+Main :: proc()
+	fmt.Println("Hello!")
+;
+```
+
+### Source file
+
+```
+SourceFile   = [ NL ] { ImportDecl NL } { TopLevelDecl ( NL | EOF ) } .
+```
+
+Imports come before all other declarations.
+
+### Imports
+
+```
+ImportDecl   = "import" [ identifier ] string_lit .
+```
+
+The optional identifier is an alias (`import netutils "net/utils"`). The string is an import path such as `"core:fmt"`, `"dotnet:System.Text"`, `"lib:physics"` or a project path such as `"combat"`.
+
+### Declarations
+
+```
+TopLevelDecl = ProcDecl .
+ProcDecl     = identifier "::" "proc" Signature Block .
+Signature    = "(" ")" .
+```
+
+Milestone 1 only has procedures with no parameters and no return type. Parameters and return types arrive with "Procs and structs."
+
+### Blocks
+
+```
+Block        = NL { Statement NL } ";" .
+```
+
+A block starts on the line after its header, holds one statement per line and ends with `;`.
+
+### Statements
+
+```
+Statement    = ExprStmt .
+ExprStmt     = Expr .
+```
+
+An expression statement must be a call; this is checked by the checker, not the grammar.
+
+### Expressions
+
+```
+Expr         = PrimaryExpr .
+PrimaryExpr  = Operand { Selector | Arguments } .
+Operand      = identifier | string_lit .
+Selector     = "." identifier .
+Arguments    = "(" [ ExprList [ "," ] ] ")" .
+ExprList     = Expr { "," Expr } .
+```
+
+A trailing comma is allowed in argument lists, which matters once arguments span several lines.
+
+### Milestone 1 notes
+
+- There is no checker yet, so the emitter recognizes `fmt.Println` with string arguments directly and emits a call to `System.Console.WriteLine`. Once `core:fmt` exists it is an ordinary package.
+- The root package must declare `Main`; without it, building is an error.
+
+## Planned sections
+
+Added in the build order from [COMPILER_DESIGN.md](COMPILER_DESIGN.md):
+
+1. **Expressions and locals:** all literals, unary and binary operators, the conditional expression, `:=`, `=`, `::`, `const`, typed declarations, `if`/`else if`/`else`, `for` (ranges with `step`, `for cond`, bare `for`), `break`, `again`, labels, one-line `do` forms.
+2. **Procs and structs:** parameters and return types, `=>` bodies, `return`, multiple returns, methods (`Type.Name`), `static`, `self`, struct declarations, struct literals, `new`, `^T`, `&`, `defer`, `zero`, `distinct`.
+3. **Types in general:** slice, map and fixed-array types and literals, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`.
+4. **Interfaces and errors:** interface declarations, type switches (`switch v in x`), `x.(T)`, `or_return`, `or_else`, `try`.
+5. **Procedure values:** proc types, proc literals and closures, procedure groups (`proc{A, B}`).
+
+## Open questions
+
+None right now.

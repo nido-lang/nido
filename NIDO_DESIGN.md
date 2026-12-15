@@ -8,6 +8,7 @@ Design as of Dec 14, 2026. Author: Tausy.
 - **Source file extension:** `.nido`. Planned repos: `codeberg.org/nido-lang/nido` (main), mirrored to `github.com/nido-lang/nido`.
 - **The compiler is written in Odin.** A small C# helper reads .NET metadata (see Compiler architecture). There is no runtime library.
 - **Everything below is decided** unless it appears under "Possible future features" or "Open questions." Don't reintroduce rejected options: braces for blocks, `Result` types or exceptions for Nido errors, `using`, tagged unions (deferred), writing your own generics (deferred; using .NET generics is in), C#-facing exports (deferred), or a retargetable backend.
+- **Companion docs:** [GRAMMAR.md](GRAMMAR.md) is the formal grammar (full lexical grammar, syntax growing per milestone); [COMPILER_DESIGN.md](COMPILER_DESIGN.md) is how the compiler is split and built.
 - **Suggested first milestone:** an Odin lexer and parser for a tiny subset (`Main :: proc()` plus a `fmt.Println` call) that emits a `.il` file, which `ilasm` assembles into a program that runs. Prove the pipeline end to end before the type checker and metadata helper. To run on .NET 10, the output needs a `<name>.runtimeconfig.json` next to it (naming the `Microsoft.NETCore.App` framework and version) and the IL must reference the right .NET assemblies (`.assembly extern System.Runtime`, plus `System.Console` for console output); it is then run with `dotnet <name>.dll`.
 
 ## Overview
