@@ -178,6 +178,25 @@ duplicate_procs :: proc(t: ^testing.T) {
 // --- Step 2: string literals ------------------------------------------------
 
 @(test)
+il_string_literals :: proc(t: ^testing.T) {
+	// Tested directly, so step 2 can be checked before statements exist.
+	check :: proc(t: ^testing.T, value, want: string, loc := #caller_location) {
+		got := il_string_literal(value, context.temp_allocator)
+		testing.expectf(t, got == want, "value %q: got %s, want %s", value, got, want, loc = loc)
+	}
+	defer free_all(context.temp_allocator)
+
+	check(t, "Hello!", `"Hello!"`)
+	check(t, "", `""`)
+	check(t, "a b c", `"a b c"`)
+	check(t, `say "hi"`, "bytearray (73 00 61 00 79 00 20 00 22 00 68 00 69 00 22 00)")
+	check(t, `C:\dir`, "bytearray (43 00 3A 00 5C 00 64 00 69 00 72 00)")
+	check(t, "a\tb", "bytearray (61 00 09 00 62 00)")
+	check(t, "é", "bytearray (E9 00)")
+	check(t, "😀", "bytearray (3D D8 00 DE)")
+}
+
+@(test)
 plain_strings :: proc(t: ^testing.T) {
 	expect_il(t, with_fmt(`fmt.Println("Hello!")`), class_with(main_method(println(`"Hello!"`))))
 	expect_il(t, with_fmt(`fmt.Println("")`), class_with(main_method(println(`""`))))

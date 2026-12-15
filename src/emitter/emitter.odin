@@ -177,3 +177,49 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt) {
 	}
 	error_at(e, pos, "statements are not supported yet")
 }
+
+// --- String literals --------------------------------------------------------
+
+// il_string_literal returns a string as an IL string literal for `ldstr`.
+// Plain printable ASCII (other than `"` and `\`) is written in quotes, as is
+// readable. Anything else is written as its UTF-16 (little-endian) bytes,
+// `bytearray (48 00 ...)`, which ilasm takes exactly as given, so no
+// character can be misread as an escape.
+il_string_literal :: proc(value: string, allocator := context.allocator) -> string {
+	plain := true
+	for i in 0 ..< len(value) {
+		c := value[i]
+		if c < 0x20 || c > 0x7E || c == '"' || c == '\\' {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return strings.concatenate({`"`, value, `"`}, allocator)
+	}
+
+	b := strings.builder_make(allocator)
+	strings.write_string(&b, "bytearray (")
+	first := true
+	unit :: proc(b: ^strings.Builder, u: u16, first: ^bool) {
+		for byte_value in ([2]u16{u & 0xFF, u >> 8}) {
+			if !first^ {
+				strings.write_byte(b, ' ')
+			}
+			first^ = false
+			fmt.sbprintf(b, "%02X", byte_value)
+		}
+	}
+	for r in value {
+		if r < 0x10000 {
+			unit(&b, u16(r), &first)
+		} else {
+			// Outside the Basic Multilingual Plane: a surrogate pair.
+			v := u32(r) - 0x10000
+			unit(&b, u16(0xD800 + (v >> 10)), &first)
+			unit(&b, u16(0xDC00 + (v & 0x3FF)), &first)
+		}
+	}
+	strings.write_byte(&b, ')')
+	return strings.to_string(b)
+}

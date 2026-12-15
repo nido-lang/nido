@@ -1,5 +1,7 @@
 package lexer
 
+import "core:strings"
+
 // unquote_string turns the text of a String or Raw_String token into the
 // string it stands for: quotes removed and escapes processed. The lexer has
 // already checked the escapes, so this only fails on text it didn't check.
@@ -10,6 +12,91 @@ package lexer
 //
 // The result is allocated with `allocator`.
 unquote_string :: proc(text: string, allocator := context.allocator) -> (value: string, ok: bool) {
-	// TODO: implement. Run `odin test src/lexer` to check.
+	if len(text) < 2 || text[len(text) - 1] != text[0] {
+		return "", false
+	}
+	body := text[1:len(text) - 1]
+
+	switch text[0] {
+	case '`':
+		return unquote_raw(body, allocator), true
+	case '"':
+		return unquote_interpreted(body, allocator)
+	}
 	return "", false
+}
+
+// unquote_raw returns a raw string's body without carriage returns.
+@(private)
+unquote_raw :: proc(body: string, allocator := context.allocator) -> string {
+	b := strings.builder_make(0, len(body), allocator)
+	for i in 0 ..< len(body) {
+		if body[i] != '\r' {
+			strings.write_byte(&b, body[i])
+		}
+	}
+	return strings.to_string(b)
+}
+
+// unquote_interpreted processes the escapes in an interpreted string's body.
+// Text between escapes is copied byte for byte, so UTF-8 stays intact.
+@(private)
+unquote_interpreted :: proc(body: string, allocator := context.allocator) -> (value: string, ok: bool) {
+	b := strings.builder_make(0, len(body), allocator)
+	i := 0
+	for i < len(body) {
+		if body[i] != '\\' {
+			strings.write_byte(&b, body[i])
+			i += 1
+			continue
+		}
+		i += 1 // backslash
+		if i >= len(body) {
+			return "", false
+		}
+		c := body[i]
+		i += 1
+
+		hex_digits := 0
+		switch c {
+		case 'n':  strings.write_byte(&b, '\n')
+		case 'r':  strings.write_byte(&b, '\r')
+		case 't':  strings.write_byte(&b, '\t')
+		case 'v':  strings.write_byte(&b, '\v')
+		case 'a':  strings.write_byte(&b, '\a')
+		case 'b':  strings.write_byte(&b, '\b')
+		case 'f':  strings.write_byte(&b, '\f')
+		case '0':  strings.write_byte(&b, 0)
+		case '\\': strings.write_byte(&b, '\\')
+		case '\'': strings.write_byte(&b, '\'')
+		case '"':  strings.write_byte(&b, '"')
+		case 'x':  hex_digits = 2
+		case 'u':  hex_digits = 4
+		case 'U':  hex_digits = 8
+		case:
+			return "", false
+		}
+		if hex_digits == 0 {
+			continue
+		}
+
+		// \x, \u or \U: a code point written in hex.
+		if i + hex_digits > len(body) {
+			return "", false
+		}
+		code := 0
+		for j in 0 ..< hex_digits {
+			d := digit_value(rune(body[i + j]))
+			if d >= 16 {
+				return "", false
+			}
+			code = code * 16 + d
+		}
+		i += hex_digits
+		if (0xD800 <= code && code <= 0xDFFF) || code > 0x10FFFF {
+			return "", false
+		}
+		strings.write_rune(&b, rune(code))
+	}
+	return strings.to_string(b), true
 }
