@@ -9,4 +9,4 @@
 *.pdb
 
 # Example output
-examples/*/build
+examples/*/build/
