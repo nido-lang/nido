@@ -1,0 +1,291 @@
+package parser
+
+// Tests for the parser, covering GRAMMAR.md Part 2, milestone 1.
+// Run with: odin test src/parser
+//
+// Most tests compare the tree printed by ast.print_file, for example:
+//	(file (import "core:fmt") (proc Main (call (. fmt Println) "Hello!")))
+
+import "core:strings"
+import "core:testing"
+import "../ast"
+
+// expect_ast parses `src`, expects no errors, and compares the printed tree.
+expect_ast :: proc(t: ^testing.T, src, want: string, loc := #caller_location) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	file, errors := parse_file(src)
+	for e in errors {
+		testing.expectf(t, false, "src %q: unexpected error at %d:%d: %s", src, e.pos.line, e.pos.column, e.message, loc = loc)
+	}
+	got := ast.print_file(file)
+	testing.expectf(t, got == want, "src %q\n  got:  %s\n  want: %s", src, got, want, loc = loc)
+}
+
+// expect_error parses `src` and expects at least one error at line:column.
+expect_error :: proc(t: ^testing.T, src: string, line, column: int, loc := #caller_location) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	_, errors := parse_file(src)
+	for e in errors {
+		if e.pos.line == line && e.pos.column == column {
+			return
+		}
+	}
+	testing.expectf(t, false, "src %q: want an error at %d:%d, got %v", src, line, column, errors[:], loc = loc)
+}
+
+// expect_recovery parses `src` and expects exactly the errors at `want_errors`
+// (line, column), plus the given tree for everything that could be parsed.
+expect_recovery :: proc(t: ^testing.T, src, want_tree: string, want_errors: [][2]int, loc := #caller_location) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	file, errors := parse_file(src)
+	ok := len(errors) == len(want_errors)
+	if ok {
+		for e, i in errors {
+			if e.pos.line != want_errors[i][0] || e.pos.column != want_errors[i][1] {
+				ok = false
+			}
+		}
+	}
+	testing.expectf(t, ok, "src %q: want errors at %v, got %v", src, want_errors, errors[:], loc = loc)
+
+	got := ast.print_file(file)
+	testing.expectf(t, got == want_tree, "src %q\n  got:  %s\n  want: %s", src, got, want_tree, loc = loc)
+}
+
+// in_main wraps one statement in a Main proc, on line 2 after a tab, so the
+// statement starts at 2:2.
+in_main :: proc(stmt: string) -> string {
+	return strings.concatenate({"Main :: proc()\n\t", stmt, "\n;"}, context.temp_allocator)
+}
+
+// main_tree wraps printed statements the same way.
+main_tree :: proc(stmts: string) -> string {
+	return strings.concatenate({"(file (proc Main ", stmts, "))"}, context.temp_allocator)
+}
+
+// --- Step 1: files and imports ----------------------------------------------
+
+@(test)
+empty_file :: proc(t: ^testing.T) {
+	expect_ast(t, "", "(file)")
+	expect_ast(t, "\n\n// only a comment\n", "(file)")
+}
+
+@(test)
+single_import :: proc(t: ^testing.T) {
+	expect_ast(t, `import "core:fmt"`, `(file (import "core:fmt"))`)
+}
+
+@(test)
+import_alias :: proc(t: ^testing.T) {
+	expect_ast(t, `import f "core:fmt"`, `(file (import f "core:fmt"))`)
+}
+
+@(test)
+several_imports :: proc(t: ^testing.T) {
+	expect_ast(t, "import \"core:fmt\"\nimport \"combat\"\n", `(file (import "core:fmt") (import "combat"))`)
+}
+
+@(test)
+import_errors :: proc(t: ^testing.T) {
+	expect_error(t, "import", 1, 7)          // no path
+	expect_error(t, "import 5", 1, 8)        // path isn't a string
+	expect_error(t, "import f", 1, 9)        // alias but no path
+	expect_error(t, `import "a" "b"`, 1, 12) // extra token after the path
+}
+
+@(test)
+lexer_errors_are_reported :: proc(t: ^testing.T) {
+	expect_error(t, `import "abc`, 1, 8) // unterminated string
+}
+
+@(test)
+imports_must_come_first :: proc(t: ^testing.T) {
+	expect_error(t, "Main :: proc()\n;\nimport \"core:fmt\"", 3, 1)
+}
+
+// --- Step 2: proc declarations ----------------------------------------------
+
+@(test)
+empty_proc :: proc(t: ^testing.T) {
+	expect_ast(t, "Main :: proc()\n;", "(file (proc Main))")
+}
+
+@(test)
+several_procs :: proc(t: ^testing.T) {
+	expect_ast(t, "A :: proc()\n;\n\nB :: proc()\n;\n", "(file (proc A) (proc B))")
+}
+
+@(test)
+imports_then_procs :: proc(t: ^testing.T) {
+	expect_ast(t, "import \"core:fmt\"\n\nMain :: proc()\n;", `(file (import "core:fmt") (proc Main))`)
+}
+
+@(test)
+proc_errors :: proc(t: ^testing.T) {
+	expect_error(t, "Main :: proc()", 1, 15)    // block never closed with `;`
+	expect_error(t, "Main proc()\n;", 1, 6)     // missing `::`
+	expect_error(t, "Main :: proc(\n;", 2, 1)   // missing `)`
+	expect_error(t, "Main :: proc() ;", 1, 16)  // block must start on a new line
+	expect_error(t, "Main :: 5\n;", 1, 9)       // expected `proc`
+	expect_error(t, "5", 1, 1)                  // not a declaration
+}
+
+// --- Step 3: expressions and statements -------------------------------------
+
+@(test)
+identifier_statement :: proc(t: ^testing.T) {
+	// The grammar accepts it; the checker will require a call.
+	expect_ast(t, in_main("foo"), main_tree("foo"))
+}
+
+@(test)
+call_without_arguments :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("f()"), main_tree("(call f)"))
+}
+
+@(test)
+call_with_arguments :: proc(t: ^testing.T) {
+	expect_ast(t, in_main(`f("a", "b")`), main_tree(`(call f "a" "b")`))
+}
+
+@(test)
+selector_call :: proc(t: ^testing.T) {
+	expect_ast(t, in_main(`fmt.Println("Hello!")`), main_tree(`(call (. fmt Println) "Hello!")`))
+}
+
+@(test)
+selector_chain :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("a.b.c()"), main_tree("(call (. (. a b) c))"))
+}
+
+@(test)
+nested_calls :: proc(t: ^testing.T) {
+	expect_ast(t, in_main(`f(g("x"))`), main_tree(`(call f (call g "x"))`))
+}
+
+@(test)
+call_then_selector :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("f().g()"), main_tree("(call (. (call f) g))"))
+}
+
+@(test)
+trailing_comma :: proc(t: ^testing.T) {
+	expect_ast(t, in_main(`f("a",)`), main_tree(`(call f "a")`))
+}
+
+@(test)
+multi_line_arguments :: proc(t: ^testing.T) {
+	// The parser skips newlines inside the brackets.
+	expect_ast(t, in_main("f(\n\t\t\"a\"\n\t)"), main_tree(`(call f "a")`))
+	expect_ast(t, in_main("f(\"a\"\n\t\t, \"b\")"), main_tree(`(call f "a" "b")`))
+	expect_ast(t, in_main("f(\n\t\t\"a\",\n\t\t\"b\",\n\t)"), main_tree(`(call f "a" "b")`))
+}
+
+@(test)
+several_statements :: proc(t: ^testing.T) {
+	expect_ast(t, "Main :: proc()\n\tf()\n\n\t// note\n\tg()\n;", "(file (proc Main (call f) (call g)))")
+}
+
+@(test)
+expression_errors :: proc(t: ^testing.T) {
+	expect_error(t, "Main :: proc()\n\tf(\n;", 3, 1)  // call never closed
+	expect_error(t, in_main(`f("a" "b")`), 2, 8)       // missing comma
+	expect_error(t, in_main(".x"), 2, 2)               // not an expression
+	expect_error(t, "Main :: proc()\n\tfmt.\n;", 3, 1) // no name after `.`
+	expect_error(t, in_main("f() g()"), 2, 6)          // two statements on one line
+}
+
+// --- Step 4: error recovery -------------------------------------------------
+
+@(test)
+several_errors_in_a_block :: proc(t: ^testing.T) {
+	expect_recovery(t, "Main :: proc()\n\t)\n\tf()\n\t)\n;", "(file (proc Main (call f)))", {{2, 2}, {4, 2}})
+}
+
+@(test)
+parsing_continues_after_a_bad_proc :: proc(t: ^testing.T) {
+	expect_recovery(t, "A :: proc()\n\t)\n;\nB :: proc()\n\tf()\n;", "(file (proc A) (proc B (call f)))", {{2, 2}})
+}
+
+@(test)
+parsing_continues_after_bad_top_level :: proc(t: ^testing.T) {
+	expect_recovery(t, "5\nMain :: proc()\n;", "(file (proc Main))", {{1, 1}})
+}
+
+@(test)
+parsing_continues_after_a_bad_import :: proc(t: ^testing.T) {
+	expect_recovery(t, "import 5\nimport \"core:fmt\"", `(file (import "core:fmt"))`, {{1, 8}})
+}
+
+// --- Step 5: positions and whole programs -----------------------------------
+
+@(test)
+hello_world :: proc(t: ^testing.T) {
+	src := `import "core:fmt"
+
+Main :: proc()
+	fmt.Println("Hello!")
+;
+`
+	expect_ast(t, src, `(file (import "core:fmt") (proc Main (call (. fmt Println) "Hello!")))`)
+}
+
+@(test)
+node_positions :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	src := "import \"core:fmt\"\n\nMain :: proc()\n\tfmt.Println(\"Hello!\")\n;\n"
+	file, errors := parse_file(src)
+	if !testing.expectf(t, len(errors) == 0, "unexpected errors: %v", errors[:]) {
+		return
+	}
+	if !testing.expect(t, len(file.imports) == 1 && len(file.decls) == 1, "want one import and one decl") {
+		return
+	}
+
+	at :: proc(t: ^testing.T, what: string, got: ast.Pos, line, column: int, loc := #caller_location) {
+		testing.expectf(t, got.line == line && got.column == column,
+			"%s: got %d:%d, want %d:%d", what, got.line, got.column, line, column, loc = loc)
+	}
+
+	imp := file.imports[0]
+	at(t, "import", imp.pos, 1, 1)
+	at(t, "import path", imp.path.pos, 1, 8)
+
+	p, is_proc := file.decls[0].(^ast.Proc_Decl)
+	if !testing.expect(t, is_proc && p.body != nil && len(p.body.stmts) == 1, "want a proc with one statement") {
+		return
+	}
+	at(t, "proc", p.pos, 3, 1)
+	at(t, "proc name", p.name.pos, 3, 1)
+	at(t, "block start", p.body.pos, 3, 15)
+	at(t, "block end", p.body.end, 5, 1)
+
+	stmt, is_expr := p.body.stmts[0].(^ast.Expr_Stmt)
+	if !testing.expect(t, is_expr, "want an expression statement") {
+		return
+	}
+	call, is_call := stmt.expr.(^ast.Call_Expr)
+	if !testing.expect(t, is_call && len(call.args) == 1, "want a call with one argument") {
+		return
+	}
+	at(t, "call", call.pos, 4, 2)
+	at(t, "call (", call.open, 4, 13)
+	at(t, "call )", call.close, 4, 22)
+	at(t, "argument", ast.expr_pos(call.args[0]), 4, 14)
+
+	sel, is_sel := call.callee.(^ast.Selector_Expr)
+	if !testing.expect(t, is_sel, "want a selector as the callee") {
+		return
+	}
+	at(t, "selector", sel.pos, 4, 2)
+	at(t, "selector field", sel.field.pos, 4, 6)
+}
