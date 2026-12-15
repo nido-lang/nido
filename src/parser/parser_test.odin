@@ -254,6 +254,14 @@ broken_statement_before_semicolon :: proc(t: ^testing.T) {
 }
 
 @(test)
+statement_and_semicolon_on_one_line :: proc(t: ^testing.T) {
+	// `;` must be on its own line, but the error shouldn't also swallow the
+	// `;`, or the block would never close and the next proc would be lost.
+	expect_recovery(t, "Main :: proc()\n\tf() ;", "(file (proc Main (call f)))", {{2, 6}})
+	expect_recovery(t, "A :: proc()\n\tf() ;\nB :: proc()\n;", "(file (proc A (call f)) (proc B))", {{2, 6}})
+}
+
+@(test)
 broken_proc_header_skips_its_body :: proc(t: ^testing.T) {
 	// One error for the header, none for the body, and the next proc parses.
 	src := "Main proc()\n\tf()\n;\n\nB :: proc()\n\tg()\n;"

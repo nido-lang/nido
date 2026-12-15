@@ -124,8 +124,9 @@ expect :: proc(p: ^Parser, kind: lexer.Token_Kind, what: string) -> bool {
 
 // expect_line_end requires the current line to end here: a Newline (which
 // is consumed) or the end of the file. Otherwise it reports an error and
-// skips the rest of the line.
-expect_line_end :: proc(p: ^Parser, after: string) {
+// skips the rest of the line; inside a block, it stops before a `;` so the
+// block can still close.
+expect_line_end :: proc(p: ^Parser, after: string, in_block := false) {
 	#partial switch p.tok.kind {
 	case .Newline:
 		skip_newlines(p)
@@ -133,7 +134,11 @@ expect_line_end :: proc(p: ^Parser, after: string) {
 		// fine
 	case:
 		error_here(p, fmt.aprintf("expected a new line after %s, got %s", after, describe(p, p.tok), allocator = p.allocator))
-		skip_line(p)
+		if in_block {
+			skip_statement(p)
+		} else {
+			skip_line(p)
+		}
 	}
 }
 
@@ -258,7 +263,7 @@ parse_block :: proc(p: ^Parser) -> ^ast.Block {
 	for p.tok.kind != .Semicolon && p.tok.kind != .EOF {
 		if stmt := parse_statement(p); stmt != nil {
 			append(&b.stmts, stmt)
-			expect_line_end(p, "the statement")
+			expect_line_end(p, "the statement", in_block = true)
 		} else {
 			skip_statement(p)
 		}
