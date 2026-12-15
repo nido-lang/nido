@@ -33,13 +33,17 @@ The compiler is a native Odin program. Each part is its own Odin package, listed
 
 ## Build order
 
-1. **First milestone:** parts 1, 2, 3, 7, 8 and 9 only, with a tiny emitter and no loader, metadata or checker: `Main :: proc()` plus a `fmt.Println` call, emitted as IL, assembled and run with `dotnet` on .NET 10.
+1. **First milestone (done):** parts 1, 2, 3, 7, 8 and 9 only, with a tiny emitter and no loader, metadata or checker: `Main :: proc()` plus a `fmt.Println` call, emitted as IL, assembled and run with `dotnet` on .NET 10.
 2. **Expressions and locals:** numbers, strings, `:=`, `if`, `for`, still without a type checker.
 3. **Procs and structs:** calls, returns, methods, `new Player{}`.
 4. **Checker (part 6)**, once there is enough code to check.
 5. **Metadata helper, metadata (part 5) and `dotnet:` imports**, the largest single piece.
 6. **Loader (part 4)** and multiple packages.
 7. **The rest:** interfaces, slices, maps, closures, errors.
+
+## Where the code is
+
+Each part is a package under `src/`: `lexer`, `parser`, `ast`, `emitter`, `assembler`, `driver`, and `nido` (the command). Milestone 1 has no loader, metadata or checker yet; the emitter does the few checks milestone 1 needs. Each package has its tests next to it, run with `odin test src/<package>`.
 
 ## Open decisions
 
