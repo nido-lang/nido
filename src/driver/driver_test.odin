@@ -248,3 +248,88 @@ build_and_run_hello_world :: proc(t: ^testing.T) {
 	testing.expectf(t, state.exit_code == 0, "exit code %d, stderr: %s", state.exit_code, string(stderr))
 	testing.expectf(t, string(stdout) == "Hello!\n", "output %q", string(stdout))
 }
+
+// --- Examples ---------------------------------------------------------------
+//
+// Every folder in examples/ is a program with an expected.txt holding exactly
+// what it should print. Each one is copied to a temp folder, built with
+// `build`, run with dotnet, and its output compared, so the examples can't
+// quietly stop working as the compiler changes. Adding an example needs no
+// test code: just a folder with its .nido file and expected.txt.
+
+EXAMPLES_DIR :: #directory + "/../../examples"
+
+@(test)
+examples_produce_their_expected_output :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	if _, found := assembler.find_ilasm(context.temp_allocator); !found {
+		log.warn("skipped: Microsoft's ilasm was not found")
+		return
+	}
+
+	entries, err := os.read_all_directory_by_path(EXAMPLES_DIR, context.temp_allocator)
+	if !testing.expectf(t, err == nil, "can't read %s: %v", EXAMPLES_DIR, err) {
+		return
+	}
+	count := 0
+	for entry in entries {
+		if entry.type == .Directory {
+			count += 1
+			check_example(t, entry.name, entry.fullpath)
+		}
+	}
+	testing.expect(t, count > 0, "want at least one example")
+}
+
+// check_example builds and runs one example and compares its output.
+check_example :: proc(t: ^testing.T, name, path: string) {
+	expected_data, err := os.read_entire_file(strings.concatenate({path, "/expected.txt"}, context.temp_allocator), context.temp_allocator)
+	if err != nil {
+		testing.expectf(t, false, "example %s: add expected.txt holding the output it should print", name)
+		return
+	}
+	expected := without_carriage_returns(string(expected_data))
+
+	// Copy the example's .nido files to a temp folder of the same name (the
+	// program's name comes from the folder), so building writes nothing into
+	// examples/.
+	parent, temp_err := os.make_directory_temp("", "nido-example-*", context.temp_allocator)
+	if !testing.expectf(t, temp_err == nil, "example %s: temp dir: %v", name, temp_err) {
+		return
+	}
+	defer os.remove_all(parent)
+	dir := strings.concatenate({parent, "/", name}, context.temp_allocator)
+	testing.expect(t, os.make_directory(dir) == nil, "make example dir")
+	files, _ := os.read_all_directory_by_path(path, context.temp_allocator)
+	for f in files {
+		if f.type == .Regular && strings.has_suffix(f.name, ".nido") {
+			data, _ := os.read_entire_file(f.fullpath, context.temp_allocator)
+			copy_path := strings.concatenate({dir, "/", f.name}, context.temp_allocator)
+			testing.expect(t, os.write_entire_file(copy_path, data) == nil, "copy example file")
+		}
+	}
+
+	result := build(dir, context.temp_allocator)
+	for d in result.diagnostics {
+		testing.expectf(t, false, "example %s: %s", name, format_diagnostic(d, context.temp_allocator))
+	}
+	if len(result.diagnostics) > 0 {
+		return
+	}
+
+	state, stdout, stderr, run_err := os.process_exec({command = {"dotnet", result.dll_path}}, context.temp_allocator)
+	if run_err != nil {
+		log.warnf("skipped running example %s: dotnet could not be started: %v", name, run_err)
+		return
+	}
+	testing.expectf(t, state.exit_code == 0, "example %s: exit code %d, stderr: %s", name, state.exit_code, string(stderr))
+	got := without_carriage_returns(string(stdout))
+	testing.expectf(t, got == expected, "example %s: output differs\n--- got ---\n%s--- want ---\n%s", name, got, expected)
+}
+
+// without_carriage_returns removes \r, so expected.txt files saved with
+// Windows line endings still match.
+without_carriage_returns :: proc(s: string) -> string {
+	out, _ := strings.remove_all(s, "\r", context.temp_allocator)
+	return out
+}

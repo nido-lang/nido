@@ -74,6 +74,10 @@ A built program is a `.dll` plus a `.runtimeconfig.json`, run with `dotnet hello
 
 Errors are printed as `file:line:column: error: message`.
 
+## Examples
+
+[examples/](examples/) holds small programs showing what Nido can do so far, and is updated as the language grows. Each example is a folder with its `.nido` file and an `expected.txt` holding exactly what it prints. The driver's tests build and run every example and compare the output, so adding one needs no test code. An example without `expected.txt` fails the tests.
+
 ## Running the tests
 
 Each part of the compiler has its own tests:
