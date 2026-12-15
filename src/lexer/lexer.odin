@@ -58,6 +58,8 @@ tokenize :: proc(src: string, allocator := context.allocator) -> (tokens: [dynam
 		switch {
 		case is_letter(l.ch):
 			scan_identifier(&l, start)
+		case scan_operator(&l, start):
+			// done
 		case:
 			error_at(&l, start, "unexpected character")
 			advance(&l)
@@ -93,6 +95,16 @@ advance :: proc(l: ^Lexer) {
 	}
 	l.offset += l.width
 	read_char(l)
+}
+
+// peek returns the byte `n` bytes after the start of the current character,
+// or 0 past the end. Only used where the current character is ASCII.
+peek :: proc(l: ^Lexer, n: int) -> u8 {
+	i := l.offset + n
+	if i < len(l.src) {
+		return l.src[i]
+	}
+	return 0
 }
 
 here :: proc(l: ^Lexer) -> Pos {
@@ -193,4 +205,118 @@ scan_identifier :: proc(l: ^Lexer, start: Pos) {
 		error_at(l, start, "names starting with `__` are reserved for the compiler")
 	}
 	emit(l, .Ident, start)
+}
+
+// --- Operators and punctuation ----------------------------------------------
+
+// scan_operator scans an operator or punctuation token, always taking the
+// longest one that matches. It returns false, consuming nothing, if the
+// current character doesn't start one.
+scan_operator :: proc(l: ^Lexer, start: Pos) -> bool {
+	kind: Token_Kind
+	size := 1
+	next := peek(l, 1)
+
+	switch l.ch {
+	case '+':
+		kind = .Add
+		if next == '=' { kind, size = .Add_Eq, 2 }
+	case '-':
+		kind = .Sub
+		switch next {
+		case '=': kind, size = .Sub_Eq, 2
+		case '>': kind, size = .Arrow, 2
+		}
+	case '*':
+		kind = .Mul
+		if next == '=' { kind, size = .Mul_Eq, 2 }
+	case '/':
+		kind = .Quo
+		if next == '=' { kind, size = .Quo_Eq, 2 }
+	case '%':
+		kind = .Mod
+		if next == '=' { kind, size = .Mod_Eq, 2 }
+	case '&':
+		kind = .And
+		switch next {
+		case '&': kind, size = .Cmp_And, 2
+		case '=': kind, size = .And_Eq, 2
+		case '~':
+			kind, size = .And_Not, 2
+			if peek(l, 2) == '=' { kind, size = .And_Not_Eq, 3 }
+		}
+	case '|':
+		kind = .Or
+		switch next {
+		case '|': kind, size = .Cmp_Or, 2
+		case '=': kind, size = .Or_Eq, 2
+		}
+	case '~':
+		kind = .Xor
+		if next == '=' { kind, size = .Xor_Eq, 2 }
+	case '<':
+		kind = .Lt
+		switch next {
+		case '=': kind, size = .Lt_Eq, 2
+		case '<':
+			kind, size = .Shl, 2
+			if peek(l, 2) == '=' { kind, size = .Shl_Eq, 3 }
+		}
+	case '>':
+		kind = .Gt
+		switch next {
+		case '=': kind, size = .Gt_Eq, 2
+		case '>':
+			kind, size = .Shr, 2
+			if peek(l, 2) == '=' { kind, size = .Shr_Eq, 3 }
+		}
+	case '=':
+		kind = .Eq
+		switch next {
+		case '=': kind, size = .Cmp_Eq, 2
+		case '>': kind, size = .Fat_Arrow, 2
+		}
+	case '!':
+		kind = .Not
+		if next == '=' { kind, size = .Not_Eq, 2 }
+	case ':':
+		kind = .Colon
+		switch next {
+		case ':': kind, size = .Double_Colon, 2
+		case '=': kind, size = .Colon_Eq, 2
+		}
+	case '.':
+		kind = .Period
+		if next == '.' {
+			switch peek(l, 2) {
+			case '<': kind, size = .Range_Half, 3
+			case '=': kind, size = .Range_Full, 3
+			case:
+				// `..` alone is not a token. Skip it so lexing can go on.
+				error_at(l, start, "`..` is not an operator; use `..<` or `..=`")
+				advance(l)
+				advance(l)
+				return true
+			}
+		}
+	case '?': kind = .Question
+	case '^': kind = .Caret
+	case ',': kind = .Comma
+	case ';': kind = .Semicolon
+	case '(': kind = .Open_Paren
+	case ')': kind = .Close_Paren
+	case '[': kind = .Open_Bracket
+	case ']': kind = .Close_Bracket
+	case '{': kind = .Open_Brace
+	case '}': kind = .Close_Brace
+	case '$': kind = .Dollar
+	case:
+		return false
+	}
+
+	for _ in 0 ..< size {
+		advance(l)
+	}
+	emit(l, kind, start)
+	return true
 }
