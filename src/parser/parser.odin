@@ -75,6 +75,17 @@ skip_line :: proc(p: ^Parser) {
 	skip_newlines(p)
 }
 
+// expect consumes a token of the given kind, or reports an error naming
+// `what` (such as "`::`") and returns false without consuming anything.
+expect :: proc(p: ^Parser, kind: lexer.Token_Kind, what: string) -> bool {
+	if p.tok.kind == kind {
+		next(p)
+		return true
+	}
+	error_here(p, fmt.aprintf("expected %s, got %s", what, describe(p, p.tok), allocator = p.allocator))
+	return false
+}
+
 // expect_line_end requires the current line to end here: a Newline (which
 // is consumed) or the end of the file. Otherwise it reports an error and
 // skips the rest of the line.
@@ -140,10 +151,87 @@ parse_source_file :: proc(p: ^Parser) -> ^ast.File {
 		}
 
 		p.seen_decl = true
-		error_here(p, fmt.aprintf("expected a declaration, got %s", describe(p, p.tok), allocator = p.allocator))
-		skip_line(p)
+		if decl := parse_top_level_decl(p); decl != nil {
+			append(&file.decls, decl)
+			expect_line_end(p, "the declaration")
+		} else {
+			skip_line(p)
+		}
 	}
 	return file
+}
+
+// --- Declarations -----------------------------------------------------------
+
+// TopLevelDecl = ProcDecl .
+// Returns nil after reporting an error.
+parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
+	if p.tok.kind == .Ident {
+		if d := parse_proc_decl(p); d != nil {
+			return d
+		}
+		return nil
+	}
+	error_here(p, fmt.aprintf("expected a declaration, got %s", describe(p, p.tok), allocator = p.allocator))
+	return nil
+}
+
+// ProcDecl  = identifier "::" "proc" Signature Block .
+// Signature = "(" ")" .
+// Returns nil after reporting an error in the header. An error inside the
+// block still returns the declaration, with as much of the block as parsed.
+parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
+	d := new_node(p, ast.Proc_Decl)
+	d.pos = p.tok.pos
+	d.name = parse_ident(p)
+
+	if !expect(p, .Double_Colon, "`::`") {
+		return nil
+	}
+	if !expect(p, .Proc, "`proc`") {
+		return nil
+	}
+	if !expect(p, .Open_Paren, "`(`") {
+		return nil
+	}
+	if !expect(p, .Close_Paren, "`)`") {
+		return nil
+	}
+
+	d.body = parse_block(p)
+	if d.body == nil {
+		return nil
+	}
+	return d
+}
+
+// --- Blocks -----------------------------------------------------------------
+
+// Block = NL { Statement NL } ";" .
+// Returns nil if the block doesn't start on a new line.
+parse_block :: proc(p: ^Parser) -> ^ast.Block {
+	if p.tok.kind != .Newline {
+		error_here(p, fmt.aprintf("expected the block to start on a new line, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	b := new_node(p, ast.Block)
+	b.pos = p.tok.pos
+	b.stmts = make([dynamic]ast.Stmt, p.allocator)
+	skip_newlines(p)
+
+	for p.tok.kind != .Semicolon && p.tok.kind != .EOF {
+		// Statements arrive in step 3.
+		error_here(p, fmt.aprintf("expected a statement, got %s", describe(p, p.tok), allocator = p.allocator))
+		skip_line(p)
+	}
+
+	if p.tok.kind == .EOF {
+		error_here(p, "expected `;` to close the block, got the end of the file")
+		return b
+	}
+	b.end = p.tok.pos
+	next(p) // ;
+	return b
 }
 
 // --- Imports ----------------------------------------------------------------
