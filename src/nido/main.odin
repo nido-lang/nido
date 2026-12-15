@@ -2,12 +2,14 @@ package main
 
 // The `nido` command: a thin wrapper around the driver.
 //
-//	nido build [folder]   compile the program into folder/build/
-//	nido run   [folder]   build it, then run it with dotnet
-//	nido check [folder]   report errors without writing any files
+//	nido build [folder]           compile the program into folder/build/
+//	nido run   [folder]           build it, then run it with dotnet
+//	nido check [folder]           report errors without writing any files
+//	nido emit  [--print] [folder] write the IL and runtimeconfig, without ilasm
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "../driver"
 
 Command :: enum {
@@ -15,6 +17,13 @@ Command :: enum {
 	Build,
 	Run,
 	Check,
+	Emit,
+}
+
+Args :: struct {
+	cmd:   Command,
+	dir:   string, // the program's folder
+	print: bool,   // emit --print: print the IL instead of writing files
 }
 
 USAGE :: `Usage: nido <command> [folder]
@@ -23,19 +32,22 @@ Commands:
   build   compile the program in the folder into folder/build/
   run     build the program, then run it with dotnet
   check   report errors without writing any files
+  emit    write the IL and runtimeconfig to folder/build/ without running
+          ilasm; with --print, print the IL instead of writing files
   help    show this message
 
 The folder defaults to the current one.
 `
 
 main :: proc() {
-	cmd, dir, ok := parse_args(os.args[1:])
+	args, ok := parse_args(os.args[1:])
 	if !ok {
 		fmt.eprint(USAGE)
 		os.exit(2)
 	}
+	dir := args.dir
 
-	switch cmd {
+	switch args.cmd {
 	case .Help:
 		fmt.print(USAGE)
 
@@ -59,32 +71,54 @@ main :: proc() {
 			os.exit(1)
 		}
 		os.exit(run_program(result.dll_path))
+
+	case .Emit:
+		result := driver.emit(dir, write = !args.print)
+		if report(result.diagnostics[:]) {
+			os.exit(1)
+		}
+		if args.print {
+			fmt.print(result.il)
+		} else {
+			fmt.printfln("wrote %s", result.il_path)
+			fmt.printfln("wrote %s", result.config_path)
+		}
 	}
 }
 
-// parse_args reads the command and the optional folder. With no arguments,
-// it shows the help.
-parse_args :: proc(args: []string) -> (cmd: Command, dir: string, ok: bool) {
+// parse_args reads the command, the optional folder and, for emit, the
+// optional --print flag. With no arguments, it shows the help.
+parse_args :: proc(args: []string) -> (result: Args, ok: bool) {
 	if len(args) == 0 {
-		return .Help, "", true
+		return {cmd = .Help}, true
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
-		return .Help, "", len(args) == 1
-	case "build":
-		cmd = .Build
-	case "run":
-		cmd = .Run
-	case "check":
-		cmd = .Check
+		return {cmd = .Help}, len(args) == 1
+	case "build": result.cmd = .Build
+	case "run":   result.cmd = .Run
+	case "check": result.cmd = .Check
+	case "emit":  result.cmd = .Emit
 	case:
-		return .Help, "", false
+		return {}, false
 	}
-	switch len(args) {
-	case 1: return cmd, ".", true
-	case 2: return cmd, args[1], true
+
+	for arg in args[1:] {
+		switch {
+		case arg == "--print" && result.cmd == .Emit && !result.print:
+			result.print = true
+		case strings.has_prefix(arg, "-"):
+			return {}, false // an unknown or repeated flag
+		case result.dir == "":
+			result.dir = arg
+		case:
+			return {}, false // more than one folder
+		}
 	}
-	return .Help, "", false
+	if result.dir == "" {
+		result.dir = "."
+	}
+	return result, true
 }
 
 // report prints each problem to stderr and returns whether there were any.

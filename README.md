@@ -66,6 +66,8 @@ A program is a folder holding one `.nido` file with a `Main` proc. The program t
 ./nido run hello-world     # build, then run with dotnet
 ./nido build hello-world   # writes hello-world/build/HelloWorld.dll
 ./nido check hello-world   # report errors only; writes nothing
+./nido emit hello-world    # writes the .il and .runtimeconfig.json, without ilasm
+./nido emit --print hello-world   # prints the IL instead of writing files
 ```
 
 A built program is a `.dll` plus a `.runtimeconfig.json`, run with `dotnet hello-world/build/HelloWorld.dll`.

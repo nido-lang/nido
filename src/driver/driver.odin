@@ -21,6 +21,14 @@ Diagnostic :: struct {
 	message: string,
 }
 
+Emit_Result :: struct {
+	name:        string, // the program's name, such as "Hello"
+	il:          string, // the IL, empty if there were errors
+	il_path:     string, // where the IL was written, if it was
+	config_path: string, // where the runtimeconfig was written, if it was
+	diagnostics: [dynamic]Diagnostic,
+}
+
 Build_Result :: struct {
 	name:        string, // the program's name, such as "Hello"
 	dll_path:    string, // the built program, empty if the build failed
@@ -98,50 +106,65 @@ check :: proc(dir: string, allocator := context.allocator) -> (diagnostics: [dyn
 	return
 }
 
-// build compiles the program in `dir` into `dir/build/`: Name.il,
-// Name.runtimeconfig.json and, if there were no errors, Name.dll.
-build :: proc(dir: string, allocator := context.allocator) -> (result: Build_Result) {
-	il: string
-	result.name, il, result.diagnostics = compile(dir, allocator)
-	if len(result.diagnostics) > 0 {
+// emit compiles the program in `dir` as far as IL, and writes `dir/build/`
+// Name.il and Name.runtimeconfig.json, without running ilasm. With
+// `write = false` it writes nothing and only returns the IL (for
+// `nido emit --print`). Nothing is written if there are errors.
+emit :: proc(dir: string, write := true, allocator := context.allocator) -> (result: Emit_Result) {
+	result.name, result.il, result.diagnostics = compile(dir, allocator)
+	if len(result.diagnostics) > 0 || !write {
 		return
 	}
 
-	report :: proc(result: ^Build_Result, path, message: string) {
-		append(&result.diagnostics, Diagnostic{path = path, message = message})
-	}
-
-	// Write the IL and the runtimeconfig into `build/`.
 	out_dir := strings.concatenate({strings.trim_right(dir, "/"), "/build"}, allocator)
 	if !os.exists(out_dir) {
 		if err := os.make_directory(out_dir); err != nil {
-			report(&result, out_dir, fmt.aprintf("can't create the build folder: %v", err, allocator = allocator))
+			report_at(&result.diagnostics, out_dir, fmt.aprintf("can't create the build folder: %v", err, allocator = allocator))
 			return
 		}
 	}
 	base := strings.concatenate({out_dir, "/", result.name}, allocator)
 	il_path := strings.concatenate({base, ".il"}, allocator)
-	dll_path := strings.concatenate({base, ".dll"}, allocator)
 	config_path := strings.concatenate({base, ".runtimeconfig.json"}, allocator)
-	for file in ([][2]string{{il_path, il}, {config_path, assembler.RUNTIMECONFIG}}) {
+	for file in ([][2]string{{il_path, result.il}, {config_path, assembler.RUNTIMECONFIG}}) {
 		if err := os.write_entire_file(file[0], file[1]); err != nil {
-			report(&result, file[0], fmt.aprintf("can't write the file: %v", err, allocator = allocator))
+			report_at(&result.diagnostics, file[0], fmt.aprintf("can't write the file: %v", err, allocator = allocator))
 			return
 		}
 	}
+	result.il_path = il_path
+	result.config_path = config_path
+	return
+}
 
-	// Assemble it into the .dll.
-	ilasm, found := assembler.find_ilasm(allocator)
-	if !found {
-		report(&result, dir, "can't find Microsoft's ilasm; install it (see README.md) or set NIDO_ILASM to its path")
+// build compiles the program in `dir` into `dir/build/`: Name.il,
+// Name.runtimeconfig.json and, if there were no errors, Name.dll.
+build :: proc(dir: string, allocator := context.allocator) -> (result: Build_Result) {
+	emitted := emit(dir, allocator = allocator)
+	result.name = emitted.name
+	result.diagnostics = emitted.diagnostics
+	if len(result.diagnostics) > 0 {
 		return
 	}
-	if ok, output := assembler.assemble(ilasm, il_path, dll_path, allocator); !ok {
-		report(&result, il_path, strings.concatenate({"ilasm failed:\n", output}, allocator))
+
+	ilasm, found := assembler.find_ilasm(allocator)
+	if !found {
+		report_at(&result.diagnostics, dir, "can't find Microsoft's ilasm; install it (see README.md) or set NIDO_ILASM to its path")
+		return
+	}
+	dll_path := strings.concatenate({strings.trim_suffix(emitted.il_path, ".il"), ".dll"}, allocator)
+	if ok, output := assembler.assemble(ilasm, emitted.il_path, dll_path, allocator); !ok {
+		report_at(&result.diagnostics, emitted.il_path, strings.concatenate({"ilasm failed:\n", output}, allocator))
 		return
 	}
 	result.dll_path = dll_path
 	return
+}
+
+// report_at adds a problem that isn't at a position in a source file.
+@(private)
+report_at :: proc(diagnostics: ^[dynamic]Diagnostic, path, message: string) {
+	append(diagnostics, Diagnostic{path = path, message = message})
 }
 
 // compile runs the stages up to the emitter: it works out the program's

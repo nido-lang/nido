@@ -162,6 +162,51 @@ check_reports_project_problems :: proc(t: ^testing.T) {
 }
 
 @(test)
+emit_writes_il_and_runtimeconfig_only :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	dir, parent := make_project(t, "hello", {{"hello.nido", HELLO}})
+	defer os.remove_all(parent)
+
+	result := emit(dir, allocator = context.temp_allocator)
+	testing.expectf(t, len(result.diagnostics) == 0, "unexpected diagnostics: %v", result.diagnostics[:])
+	testing.expectf(t, result.name == "Hello", "name %q", result.name)
+	testing.expect(t, strings.contains(result.il, ".entrypoint"), "want the IL in the result")
+	testing.expectf(t, strings.has_suffix(result.il_path, "/build/Hello.il"), "il path %q", result.il_path)
+
+	read :: proc(path: string) -> string {
+		data, err := os.read_entire_file(path, context.temp_allocator)
+		return string(data) if err == nil else ""
+	}
+	testing.expect(t, read(strings.concatenate({dir, "/build/Hello.il"}, context.temp_allocator)) == result.il, "want the IL written")
+	testing.expect(t, read(strings.concatenate({dir, "/build/Hello.runtimeconfig.json"}, context.temp_allocator)) == assembler.RUNTIMECONFIG, "want the runtimeconfig written")
+	testing.expect(t, !os.exists(strings.concatenate({dir, "/build/Hello.dll"}, context.temp_allocator)), "emit must not assemble")
+}
+
+@(test)
+emit_without_writing :: proc(t: ^testing.T) {
+	// For `nido emit --print`: the IL comes back, but nothing is written.
+	defer free_all(context.temp_allocator)
+	dir, parent := make_project(t, "hello", {{"hello.nido", HELLO}})
+	defer os.remove_all(parent)
+
+	result := emit(dir, write = false, allocator = context.temp_allocator)
+	testing.expectf(t, len(result.diagnostics) == 0, "unexpected diagnostics: %v", result.diagnostics[:])
+	testing.expect(t, strings.contains(result.il, ".entrypoint"), "want the IL in the result")
+	testing.expect(t, !os.exists(strings.concatenate({dir, "/build"}, context.temp_allocator)), "want no files written")
+}
+
+@(test)
+emit_writes_nothing_for_a_broken_program :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	dir, parent := make_project(t, "hello", {{"hello.nido", "Main :: proc()\n\tfoo()\n;\n"}})
+	defer os.remove_all(parent)
+
+	result := emit(dir, allocator = context.temp_allocator)
+	testing.expect(t, len(result.diagnostics) > 0, "want diagnostics")
+	testing.expect(t, !os.exists(strings.concatenate({dir, "/build"}, context.temp_allocator)), "want no files written")
+}
+
+@(test)
 build_does_not_assemble_a_broken_program :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	dir, parent := make_project(t, "hello", {{"hello.nido", "Main :: proc()\n\tfoo()\n;\n"}})
