@@ -170,9 +170,21 @@ error_at :: proc(l: ^Lexer, pos: Pos, message: string) {
 
 // --- Identifiers ------------------------------------------------------------
 
+// scan_identifier scans an identifier or keyword. Names starting with `__`
+// are reserved for the compiler: they are reported, but still produce an
+// identifier so the parser can carry on.
 scan_identifier :: proc(l: ^Lexer, start: Pos) {
 	for is_letter(l.ch) || is_digit(l.ch) {
 		advance(l)
+	}
+	text := l.src[start.offset:l.offset]
+
+	if kind, ok := keyword_kind(text); ok {
+		emit(l, kind, start)
+		return
+	}
+	if len(text) >= 2 && text[:2] == "__" {
+		error_at(l, start, "names starting with `__` are reserved for the compiler")
 	}
 	emit(l, .Ident, start)
 }
