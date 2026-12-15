@@ -39,7 +39,7 @@ Every block ends with `;`, and statements end at the newline.
 - **Loops** stay Odin-style: `for i in start..=end` (includes `end`), `for i in start..<end` (stops before it), `for value, index in items`.
 - **Parameters** that share a type can be grouped: `proc(x, y: int)`.
 - **`proc` is kept** as a keyword; a keyword-free form was considered and dropped.
-- **Imports** use Odin-style collections: `import "core:fmt"`, `import "dotnet:System.Text"`.
+- **Imports** use Odin-style collections: `import "core:fmt"`, `import "dotnet:System.Text"`, `import "lib:physics"`. Your own packages are imported by path from the project root: `import "combat"` (see Packages).
 
 ```odin
 count :: proc(start, end: int)
@@ -58,26 +58,89 @@ Planned: the compiler warns when indentation disagrees with where blocks actuall
 | Form | Meaning | Value known at | CIL (global) |
 | --- | --- | --- | --- |
 | `x := 10` / `x : int = 10` | Mutable variable | Runtime | `static` field |
-| `x :: 10` / `x : int : 10` | Immutable variable: can't be reassigned | Runtime (e.g. `x :: ReadLine()`) | `static initonly` field |
+| `x :: 10` / `x : int : 10` | Immutable variable: can't be reassigned | Runtime (e.g. `x :: ReadLine()`) | `static` field (compiler-enforced) |
 | `const x := 10` / `const x : int = 10` | Compile-time constant | Compile time | `literal` field, inlined at use sites |
 
 - Locals declared with `::` compile to ordinary CIL locals; the compiler rejects any reassignment.
+- Globals declared with `::` compile to ordinary static fields, not `initonly`, and the compiler rejects any reassignment the same way. They are set from the package's `__init()` rather than a static constructor, and the CLR expects `initonly` fields to be written only in a static constructor; the optimizing JIT may also treat a `static readonly` field's current value as a constant, which could bake in a zero seen during initialization.
 - Procs, structs and interfaces are declared with `::` (`Add :: proc(...)`, `Player :: struct`), so a name bound to a proc or type can't be rebound.
 - `const` initializers must be evaluable at compile time.
 - **Immutability is shallow:** `::` locks what the variable holds. For a `^T` that is the reference: `p :: new Player()` always points at the same player, but `p.hp = 0` and `p.Hit()` are allowed. For a plain struct the value is the whole struct, so `pt :: Point{1, 2}` can't have its fields changed, and calling a `proc` method on it (`pt.Move(1)`) is a compile error; `func` methods are fine. Deep immutability may be added later.
 - **No `&` on `::` values** for now. Read-only references (CIL `in` / `readonly ref`) are planned for later.
 - **`const` allows primitives and strings only**, matching what CIL `literal` fields support.
-- **Globals initialize in dependency order, not file order.** The compiler builds a graph of which globals each initializer reads (including through any procs or funcs it calls), sorts it, and emits one static initializer (`.cctor`) per module in that order. Declaration order never matters.
-- **Calls the compiler can't resolve are assumed to reach every possible target.** An interface call such as `shape.Area()` counts the reads of every matching method of every type that satisfies the interface, and a call through a proc value counts every proc ever used as a value. This can report a cycle that wouldn't happen at runtime; the fix is to move that setup into `Main`.
+- **Globals initialize in dependency order, not file order.** Packages are set up first to last in import order (see Packages). Within a package, the compiler builds a graph of which of its globals each initializer reads (including through any procs or funcs it calls), sorts it, and emits the package's `__init()` in that order. Reading another package's globals is always safe, because every imported package is already set up. Declaration order never matters.
+- **Calls the compiler can't resolve are assumed to reach every possible target** in the same package and the packages it imports, never in packages that import it, since their code hasn't run yet. An interface call such as `shape.Area()` counts the reads of every matching method of every such type that satisfies the interface, and a call through a proc value counts every such proc ever used as a value. This can report a cycle that wouldn't happen at runtime; the fix is to move that setup into `Main`.
 - **Initialization cycles are a compile error**, e.g. `initialization cycle: A -> B -> A`.
 - .NET code called from an initializer can't be traced; it could only reach your globals through a callback, which is documented as unsupported.
 - **`func` may read `const` globals and `::` globals of plain value types** (primitives, strings, and structs with no `^T` anywhere inside). `::` globals holding a `^T` are off-limits, because shallow immutability lets their contents change. Deeply immutable `^T` globals may be allowed later, once deep immutability exists.
+
+## Packages
+
+A package is a folder: its types live in a .NET namespace named after its path, and its free procs and globals live on a static class with that same full name (`combat` → namespace `Game.Combat` for its types, class `Game.Combat` for its procs and globals).
+
+- **No package line needed.** The package name comes from the folder name. A `package foo` line is optional and only overrides the name. Files in one folder that declare different names are an error.
+- **No `package main`.** Whether the program is an .exe or a library depends on the entry point. A `Main` proc in the root package gives an .exe; no `Main` gives a .dll.
+- **One assembly.** Every package compiles into the program's single assembly, in line with the build model under Compiler architecture.
+- **Folder names must be valid identifiers.** A folder such as `my-utils` or `2d` is a compile error.
+- **Import paths are relative to the project root**, as in Go: `import "ui"` always means `<root>/ui/` and `import "combat/effects"` always means `<root>/combat/effects/`, wherever the importing file is. The path matches the namespace (`"combat/effects"` ↔ `Game.Combat.Effects`), and moving a file never changes its imports. Other code comes in through collections (`core:`, `dotnet:`).
+- **Import cycles are a compile error**, e.g. `import cycle: combat -> ui -> combat`. Move the shared part into a third package. This guarantees a clear dependencies-first order for `__init()`.
+- **Third-party Nido libraries** are copied (or added as a git submodule) into `<root>/lib/` and imported through the `lib:` collection: `import "lib:physics"`, `import "lib:physics/world"`. They are committed with the project, so builds always reproduce. (Odin's `vendor:` means libraries bundled with the compiler, so that name is avoided.)
+  - A library's own imports are relative to its own root: inside `physics`, `import "math"` means `lib/physics/math/`, so a library works the same in every project.
+  - A library's compiled names start with its name: `physics/world` → `Physics.World`. Two libraries with the same name are a compile error.
+  - Named collections set in a project file or on the command line (Odin's `-collection:name=path`) may come later, and a package manager with URL imports much later.
+
+| Nido | CIL |
+| --- | --- |
+| folder `game/combat/` | namespace `Game.Combat` |
+| `Player :: struct` | type `Game.Combat.Player` |
+| `Player.Heal :: proc` | instance method on `Player` |
+| package-level proc or func | static method on the package class `Game.Combat` |
+| package-level global | static field on the package class |
+| package initialization | static `__init()` on the package class |
+| PascalCase / camelCase | `public` / `internal`; the compiler enforces package privacy |
+
+**Why a static class.** A CLR namespace is only a prefix on type names and cannot hold methods or fields. Global methods on `<Module>` would put every package's procs and globals in one flat bucket, so names from different packages would collide and need mangling, and stack traces and debuggers would show mangled names instead of `Game.Combat.NewPlayer`.
+
+**Why the class shares the namespace's name.** A type's full .NET name is just a dotted string. Naming the class `Game.Combat.Combat` would collide with a type `Combat` in that package, a pattern Go uses constantly (`time.Time`, `url.URL`, `config.Config`). As `Game.Combat`, the class sits beside the namespace instead, so `Combat :: struct` in `combat` is simply `Game.Combat.Combat`, and stack traces match the Nido source (`combat.NewPlayer` → `Game.Combat.NewPlayer`). C# forbids a class and namespace sharing a name, but that is C#'s rule, not the CLR's, and interop is one-way.
+
+**Name clash.** A type and a subpackage in the same folder can't share a name: if the root package `game` declares `Combat :: struct` and also has a `combat/` folder, both would be `Game.Combat`, so it is a compile error.
+
+**Reserved names.** Names starting with `__` are reserved for the compiler, so nothing can collide with generated members such as `__init()`.
+
+**Initialization order.** Static constructors run lazily, at times that are hard to predict, so they are not used. The generated entry point calls each package's `__init()` in import order, dependencies first, then calls `Main`.
+
+```odin
+// game/combat/combat.nido
+
+Player :: struct
+	Name: string
+	hp:   int
+;
+
+maxHp := 100
+
+Player.Heal :: proc(amount: int)
+	self.hp = min(self.hp + amount, maxHp)
+;
+
+NewPlayer :: proc(name: string) -> Player
+	return Player{Name = name, hp = maxHp}
+;
+
+// game/game.nido
+import "combat"
+
+Main :: proc()
+	p := combat.NewPlayer("Tausy")   // Game.Combat.NewPlayer
+	p.Heal(20)
+;
+```
 
 ## Naming and visibility
 
 The first letter of a name decides visibility, and casing follows C# conventions.
 
-- **Uppercase first letter = public.** Anything else (lowercase, `_`, non-Latin) is internal to the package/assembly, which compiles to CIL `assembly` (C#'s `internal`).
+- **Uppercase first letter = public.** Anything else (lowercase, `_`, non-Latin) is private to its package. It compiles to CIL `assembly` (C#'s `internal`); since every package shares one assembly, the compiler enforces the package boundary itself.
 - **No `protected`:** there is no inheritance, so it isn't needed.
 - **Casing:** `PascalCase` for public names, `camelCase` for private ones, C#-style acronyms (`HttpClient`, `userId`). This keeps code consistent with the .NET libraries it calls.
 - **The rule applies to your own declarations only.** Names imported from .NET keep their own casing.
@@ -107,7 +170,7 @@ Every type is a struct (a CLR value type); `^T` is for references you keep, and 
 - .NET classes (such as `HttpClient`) are always used as `^T`.
 - The CLR types a box as `object`, which doesn't matter: every Nido build is a single assembly, so the compiler always knows the real type.
 - **`new T(...)` is the only way to create heap objects.** `new Player()` makes a zeroed Nido struct on the heap; `new Uri("https://nido-lang.org")` calls a .NET constructor, chosen by matching argument types, the same way overloaded .NET methods are chosen.
-- **Nido structs have no constructors.** By convention a static `New` method builds a value, e.g. `Player.New :: static func(name: string) -> Player`.
+- **Nido structs have no constructors.** By convention a package-level `NewT` proc or func builds a value, as in Go: `NewPlayer :: proc(name: string) -> Player`, called as `combat.NewPlayer("Tausy")`. Values that are fine as all zeros (`Point{}`) need no builder. Field defaults were rejected: the CLR always creates structs zeroed, so `Player{}`, new array slots and new `List` slots would ignore them, and "zero value" and "default value" would mean different things.
 
 **`&` rules** (the CLR only allows `ref` on the stack)
 
@@ -160,7 +223,7 @@ Move(&player.Pos, 5)
 - Declared with a qualified name: `Type.Name :: proc(...)`.
 - `self` is implicit and is a `&T`, so changes stick whether called on a value or through a `^T`. `self` is a reserved keyword.
 - Static methods: `Type.Name :: static proc(...)`, with no `self`; using `self` there is a compile error.
-- Methods must be in the same package/assembly as the type, and a method can't share a name with a field.
+- Methods must be in the same package as the type, and a method can't share a name with a field.
 
 **Procedure groups**
 
@@ -269,11 +332,11 @@ The CLR's rules are binding; interop is one-way, so Nido code is lowered however
 | `&x` | Managed `ref` |
 | Method, implicit `self` | Instance method, `this` |
 | `static proc` | Static method on the type |
-| Top-level proc | Global function |
+| Top-level proc | Static method on the package class |
 | Interface | CLR interface, declarations added by the compiler |
 | Multiple returns | `ValueTuple` (nested past 7 values) |
 | `defer` | `finally` blocks |
-| Lowercase name | `assembly` (internal) visibility |
+| Lowercase name | `assembly` (internal) visibility; package privacy enforced by the compiler |
 
 **Using .NET**
 
