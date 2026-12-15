@@ -7,3 +7,6 @@
 /nido
 *.exe
 *.pdb
+
+# Example output
+examples/*/build
