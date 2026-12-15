@@ -37,6 +37,22 @@ expect_error :: proc(t: ^testing.T, src: string, line, column: int, loc := #call
 	testing.expectf(t, false, "src %q: want an error at %d:%d, got %v", src, line, column, errors[:], loc = loc)
 }
 
+// expect_message parses `src` and expects an error at line:column with
+// exactly the given message.
+expect_message :: proc(t: ^testing.T, src: string, line, column: int, message: string, loc := #caller_location) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	_, errors := parse_file(src)
+	for e in errors {
+		if e.pos.line == line && e.pos.column == column {
+			testing.expectf(t, e.message == message, "src %q at %d:%d\n  got:  %s\n  want: %s", src, line, column, e.message, message, loc = loc)
+			return
+		}
+	}
+	testing.expectf(t, false, "src %q: want an error at %d:%d, got %v", src, line, column, errors[:], loc = loc)
+}
+
 // expect_recovery parses `src` and expects exactly the errors at `want_errors`
 // (line, column), plus the given tree for everything that could be parsed.
 expect_recovery :: proc(t: ^testing.T, src, want_tree: string, want_errors: [][2]int, loc := #caller_location) {
@@ -197,7 +213,9 @@ several_statements :: proc(t: ^testing.T) {
 expression_errors :: proc(t: ^testing.T) {
 	expect_error(t, "Main :: proc()\n\tf(\n;", 3, 1)  // call never closed
 	expect_error(t, in_main(`f("a" "b")`), 2, 8)       // missing comma
-	expect_error(t, in_main(".x"), 2, 2)               // not an expression
+	expect_error(t, in_main("+ x"), 2, 2)              // not an expression
+	// (A body line starting with `.` would join the header line instead;
+	// see GRAMMAR.md, "Newlines".)
 	expect_error(t, "Main :: proc()\n\tfmt.\n;", 3, 1) // no name after `.`
 	expect_error(t, in_main("f() g()"), 2, 6)          // two statements on one line
 }
@@ -222,6 +240,59 @@ parsing_continues_after_bad_top_level :: proc(t: ^testing.T) {
 @(test)
 parsing_continues_after_a_bad_import :: proc(t: ^testing.T) {
 	expect_recovery(t, "import 5\nimport \"core:fmt\"", `(file (import "core:fmt"))`, {{1, 8}})
+}
+
+// --- Step 4, continued: recovery that keeps errors to one per mistake ------
+
+@(test)
+broken_statement_before_semicolon :: proc(t: ^testing.T) {
+	// The `(` continues the line, so the block's `;` is part of the broken
+	// statement. Recovery must leave it to close the block, so there is no
+	// second "missing `;`" error at the end of the file.
+	expect_recovery(t, "Main :: proc()\n\tf(\n;", "(file (proc Main))", {{3, 1}})
+	expect_recovery(t, "Main :: proc()\n\tf(\"a\"\n;", "(file (proc Main))", {{3, 1}})
+}
+
+@(test)
+broken_proc_header_skips_its_body :: proc(t: ^testing.T) {
+	// One error for the header, none for the body, and the next proc parses.
+	src := "Main proc()\n\tf()\n;\n\nB :: proc()\n\tg()\n;"
+	expect_recovery(t, src, "(file (proc B (call g)))", {{1, 6}})
+}
+
+@(test)
+several_broken_proc_headers :: proc(t: ^testing.T) {
+	src := "A proc()\n\tf()\n;\nB :: func()\n\tg()\n;\nC :: proc()\n\th()\n;"
+	expect_recovery(t, src, "(file (proc C (call h)))", {{1, 3}, {4, 6}})
+}
+
+@(test)
+lexer_error_inside_a_body :: proc(t: ^testing.T) {
+	// The unknown escape is reported by the lexer; the call still parses.
+	expect_recovery(t, in_main(`f("a\qb")`), main_tree(`(call f "a\qb")`), {{2, 6}})
+}
+
+@(test)
+other_string_literals :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("f(`raw`, u8\"bytes\")"), main_tree("(call f `raw` u8\"bytes\")"))
+	expect_ast(t, "import `core:fmt`", "(file (import `core:fmt`))")
+}
+
+@(test)
+keywords_are_not_names :: proc(t: ^testing.T) {
+	expect_error(t, `import proc "x"`, 1, 8)            // alias can't be a keyword
+	expect_error(t, "proc :: proc()\n;", 1, 1)          // nor a declaration's name
+	expect_error(t, in_main("fmt.proc()"), 2, 6)        // nor a selected name
+}
+
+@(test)
+error_messages :: proc(t: ^testing.T) {
+	expect_message(t, "Main proc()\n;", 1, 6, "expected `::`, got `proc`")
+	expect_message(t, in_main(`f("a" "b")`), 2, 8, "expected `,` or `)` in the argument list, got `\"b\"`")
+	expect_message(t, "Main :: proc()", 1, 15, "expected `;` to close the block, got the end of the file")
+	expect_message(t, `import "a" "b"`, 1, 12, "expected a new line after the import, got `\"b\"`")
+	expect_message(t, in_main("f() g()"), 2, 6, "expected a new line after the statement, got `g`")
+	expect_message(t, in_main("+ x"), 2, 2, "expected an expression, got `+`")
 }
 
 // --- Step 5: positions and whole programs -----------------------------------
