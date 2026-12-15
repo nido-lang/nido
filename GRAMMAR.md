@@ -108,7 +108,7 @@ Built-ins: len  append  delete  slice_of  min  max
 $                             reserved (generics)
 ```
 
-- The lexer always takes the longest operator it can: `..<` is one token, not `..` and `<`.
+- The lexer always takes the longest operator it can: `..<` is one token, not `..` and `<`. `..` on its own is not a token and is an error.
 - `&` is address-of when prefix and bitwise-and when binary. `~` is bitwise-not when prefix and xor when binary. `^` is a pointer type when prefix and a dereference when postfix.
 
 ## Literals
@@ -167,7 +167,7 @@ utf8_string_lit        = "u8" interpreted_string_lit .
 
 Nido has no statement separator: **a newline ends a statement**, and `;` only ends a block. The lexer turns line breaks into `NEWLINE` tokens, following these rules:
 
-1. **Collapsing:** several line breaks in a row, including blank lines and comment-only lines, produce a single `NEWLINE`.
+1. **Collapsing:** several line breaks in a row, including blank lines and comment-only lines, produce a single `NEWLINE`. No `NEWLINE` is produced before the first token of a file.
 2. **Continuation after a token:** no `NEWLINE` is produced when the last token on the line is one of:
    ```
    binary operators:  +  -  *  /  %  &  |  ~  &~  <<  >>  ==  !=  <  <=  >  >=  &&  ||
