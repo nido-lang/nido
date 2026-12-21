@@ -22,6 +22,11 @@ Parser :: struct {
 	allocator: mem.Allocator,
 
 	seen_decl: bool, // a non-import declaration has been parsed
+
+	// How many brackets (a call's parentheses or a parenthesized expression)
+	// the parser is inside. Inside brackets, newlines between the parts of an
+	// expression are skipped (GRAMMAR.md, "Inside brackets").
+	bracket_depth: int,
 }
 
 // parse_file lexes and parses a whole source file.
@@ -317,22 +322,95 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 
 // --- Expressions ------------------------------------------------------------
 
-// Expr = PrimaryExpr .
-// Returns nil after reporting an error.
+// Expr = UnaryExpr | Expr binary_op Expr .
+// Binary operators are parsed by precedence (GRAMMAR.md, "Operator
+// precedence"). Returns nil after reporting an error.
 parse_expr :: proc(p: ^Parser) -> ast.Expr {
+	return parse_binary_expr(p, 1)
+}
+
+// binary_precedence returns a binary operator's precedence, from 1 (`||`,
+// binding loosest) to 5 (`*` and friends), or 0 if the token isn't a binary
+// operator. These are rows 3 to 7 of GRAMMAR.md's table; `? :` and
+// `or_else` (rows 1 and 2) come later.
+binary_precedence :: proc(kind: lexer.Token_Kind) -> int {
+	#partial switch kind {
+	case .Cmp_Or:                                      return 1
+	case .Cmp_And:                                     return 2
+	case .Cmp_Eq, .Not_Eq, .Lt, .Lt_Eq, .Gt, .Gt_Eq:  return 3
+	case .Add, .Sub, .Or, .Xor:                        return 4
+	case .Mul, .Quo, .Mod, .Shl, .Shr, .And, .And_Not: return 5
+	}
+	return 0
+}
+
+// parse_binary_expr parses an expression whose operators all bind at least
+// as tightly as `min_precedence`. Operators of equal precedence group left:
+// `1 - 2 - 3` is `(1 - 2) - 3`.
+parse_binary_expr :: proc(p: ^Parser, min_precedence: int) -> ast.Expr {
+	left := parse_unary_expr(p)
+	if left == nil {
+		return nil
+	}
+	for {
+		if p.bracket_depth > 0 {
+			skip_newlines(p)
+		}
+		precedence := binary_precedence(p.tok.kind)
+		if precedence == 0 || precedence < min_precedence {
+			return left
+		}
+		op := p.tok
+		next(p)
+		if p.bracket_depth > 0 {
+			skip_newlines(p)
+		}
+		right := parse_binary_expr(p, precedence + 1)
+		if right == nil {
+			return nil
+		}
+		b := new_node(p, ast.Binary_Expr)
+		b.pos = ast.expr_pos(left)
+		b.op = op
+		b.left = left
+		b.right = right
+		left = b
+	}
+}
+
+// UnaryExpr = PrimaryExpr | unary_op UnaryExpr .
+// unary_op  = "-" | "+" | "!" | "~" .
+parse_unary_expr :: proc(p: ^Parser) -> ast.Expr {
+	#partial switch p.tok.kind {
+	case .Sub, .Add, .Not, .Xor:
+		u := new_node(p, ast.Unary_Expr)
+		u.pos = p.tok.pos
+		u.op = p.tok
+		next(p)
+		u.operand = parse_unary_expr(p)
+		if u.operand == nil {
+			return nil
+		}
+		return u
+	}
 	return parse_primary_expr(p)
 }
 
 // PrimaryExpr = Operand { Selector | Arguments } .
-// Operand     = identifier | int_lit | string_lit .
+// Operand     = identifier | int_lit | string_lit | "true" | "false" | "(" Expr ")" .
 // Selector    = "." identifier .
 parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 	expr: ast.Expr
 	#partial switch p.tok.kind {
 	case .Ident:
 		expr = parse_ident(p)
-	case .Int, .String, .Raw_String, .UTF8_String:
+	case .Int, .String, .Raw_String, .UTF8_String, .True, .False:
 		expr = parse_basic_lit(p)
+	case .Open_Paren:
+		expr = parse_paren_expr(p)
+		if expr == nil {
+			return nil
+		}
 	case:
 		error_here(p, fmt.aprintf("expected an expression, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
@@ -364,6 +442,24 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 	}
 }
 
+// parse_paren_expr parses `( Expr )`. Newlines inside are skipped.
+parse_paren_expr :: proc(p: ^Parser) -> ast.Expr {
+	p.bracket_depth += 1
+	defer p.bracket_depth -= 1
+
+	next(p) // (
+	skip_newlines(p)
+	expr := parse_expr(p)
+	if expr == nil {
+		return nil
+	}
+	skip_newlines(p)
+	if !expect(p, .Close_Paren, "`)`") {
+		return nil
+	}
+	return expr
+}
+
 // Arguments = "(" [ ExprList [ "," ] ] ")" .
 // ExprList  = Expr { "," Expr } .
 //
@@ -375,6 +471,8 @@ parse_call :: proc(p: ^Parser, callee: ast.Expr) -> ^ast.Call_Expr {
 	call.callee = callee
 	call.args = make([dynamic]ast.Expr, p.allocator)
 	call.open = p.tok.pos
+	p.bracket_depth += 1
+	defer p.bracket_depth -= 1
 	next(p) // (
 	skip_newlines(p)
 

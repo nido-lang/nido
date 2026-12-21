@@ -177,6 +177,62 @@ integer_arguments :: proc(t: ^testing.T) {
 }
 
 @(test)
+operator_precedence :: proc(t: ^testing.T) {
+	// GRAMMAR.md, "Operator precedence": * binds tighter than +, and so on.
+	expect_ast(t, in_main("f(1 + 2 * 3)"), main_tree("(call f (+ 1 (* 2 3)))"))
+	expect_ast(t, in_main("f((1 + 2) * 3)"), main_tree("(call f (* (+ 1 2) 3))"))
+	expect_ast(t, in_main("f(a || b && c)"), main_tree("(call f (|| a (&& b c)))"))
+	expect_ast(t, in_main("f(a == b || c < d)"), main_tree("(call f (|| (== a b) (< c d)))"))
+	expect_ast(t, in_main("f(a + b < c * d)"), main_tree("(call f (< (+ a b) (* c d)))"))
+	expect_ast(t, in_main("f(a | b & c)"), main_tree("(call f (| a (& b c)))"))
+	expect_ast(t, in_main("f(1 << 2 + 3)"), main_tree("(call f (+ (<< 1 2) 3))"))
+	expect_ast(t, in_main("f(a ~ b &~ c)"), main_tree("(call f (~ a (&~ b c)))"))
+}
+
+@(test)
+binary_operators_group_left :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("f(1 - 2 - 3)"), main_tree("(call f (- (- 1 2) 3))"))
+	expect_ast(t, in_main("f(8 / 4 / 2)"), main_tree("(call f (/ (/ 8 4) 2))"))
+	expect_ast(t, in_main("f(a == b == c)"), main_tree("(call f (== (== a b) c))"))
+}
+
+@(test)
+unary_operators :: proc(t: ^testing.T) {
+	// Prefix operators bind tighter than any binary operator, and postfix
+	// forms (calls, selectors) tighter still.
+	expect_ast(t, in_main("f(-1)"), main_tree("(call f (- 1))"))
+	expect_ast(t, in_main("f(!a && b)"), main_tree("(call f (&& (! a) b))"))
+	expect_ast(t, in_main("f(-a * b)"), main_tree("(call f (* (- a) b))"))
+	expect_ast(t, in_main("f(-g())"), main_tree("(call f (- (call g)))"))
+	expect_ast(t, in_main("f(-x.y)"), main_tree("(call f (- (. x y)))"))
+	expect_ast(t, in_main("f(- -x, ~0, +1)"), main_tree("(call f (- (- x)) (~ 0) (+ 1))"))
+}
+
+@(test)
+true_and_false :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("f(true, false, !true)"), main_tree("(call f true false (! true))"))
+}
+
+@(test)
+operators_across_lines :: proc(t: ^testing.T) {
+	// A line ending in an operator continues (the lexer's rule)...
+	expect_ast(t, in_main("f(1 +\n\t\t2)"), main_tree("(call f (+ 1 2))"))
+	// ...and inside brackets a line may also start with one (the parser's).
+	expect_ast(t, in_main("f(1\n\t\t+ 2)"), main_tree("(call f (+ 1 2))"))
+	expect_ast(t, in_main("f((1\n\t\t* 2))"), main_tree("(call f (* 1 2))"))
+	expect_ast(t, in_main("f((\n\t\t1 + 2\n\t))"), main_tree("(call f (+ 1 2))"))
+}
+
+@(test)
+operator_errors :: proc(t: ^testing.T) {
+	expect_message(t, "Main :: proc()\n\tf(1 +\n;", 3, 1, "expected an expression, got `;`")
+	// Newlines inside the call's brackets are skipped, so the error is at the `;`.
+	expect_message(t, in_main("f((1 + 2)"), 3, 1, "expected `,` or `)` in the argument list, got `;`")
+	expect_message(t, in_main("f((1 + 2]"), 2, 10, "expected `)`, got `]`")
+	expect_message(t, in_main("f(1 * * 2)"), 2, 8, "expected an expression, got `*`")
+}
+
+@(test)
 selector_call :: proc(t: ^testing.T) {
 	expect_ast(t, in_main(`fmt.Println("Hello!")`), main_tree(`(call (. fmt Println) "Hello!")`))
 }
@@ -218,7 +274,7 @@ several_statements :: proc(t: ^testing.T) {
 expression_errors :: proc(t: ^testing.T) {
 	expect_error(t, "Main :: proc()\n\tf(\n;", 3, 1)  // call never closed
 	expect_error(t, in_main(`f("a" "b")`), 2, 8)       // missing comma
-	expect_error(t, in_main("+ x"), 2, 2)              // not an expression
+	expect_error(t, in_main("* x"), 2, 2)              // not an expression
 	// (A body line starting with `.` would join the header line instead;
 	// see GRAMMAR.md, "Newlines".)
 	expect_error(t, "Main :: proc()\n\tfmt.\n;", 3, 1) // no name after `.`
@@ -305,7 +361,7 @@ error_messages :: proc(t: ^testing.T) {
 	expect_message(t, "Main :: proc()", 1, 15, "expected `;` to close the block, got the end of the file")
 	expect_message(t, `import "a" "b"`, 1, 12, "expected a new line after the import, got `\"b\"`")
 	expect_message(t, in_main("f() g()"), 2, 6, "expected a new line after the statement, got `g`")
-	expect_message(t, in_main("+ x"), 2, 2, "expected an expression, got `+`")
+	expect_message(t, in_main("* x"), 2, 2, "expected an expression, got `*`")
 	expect_message(t, "import 5", 1, 8, "expected an import path, got `5`")
 }
 

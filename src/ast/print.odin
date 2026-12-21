@@ -6,6 +6,8 @@ import "core:strings"
 // debugging. For example, hello world prints as:
 //
 //	(file (import "core:fmt") (proc Main (call (. fmt Println) "Hello!")))
+//
+// Operators print in prefix form: `-x` is `(- x)` and `a + b` is `(+ a b)`.
 print_file :: proc(f: ^File, allocator := context.allocator) -> string {
 	b := strings.builder_make(allocator)
 	write_file(&b, f)
@@ -77,6 +79,20 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 			strings.write_byte(b, ' ')
 			write_expr(b, arg)
 		}
+		strings.write_byte(b, ')')
+	case ^Unary_Expr:
+		strings.write_byte(b, '(')
+		strings.write_string(b, e.op.text)
+		strings.write_byte(b, ' ')
+		write_expr(b, e.operand)
+		strings.write_byte(b, ')')
+	case ^Binary_Expr:
+		strings.write_byte(b, '(')
+		strings.write_string(b, e.op.text)
+		strings.write_byte(b, ' ')
+		write_expr(b, e.left)
+		strings.write_byte(b, ' ')
+		write_expr(b, e.right)
 		strings.write_byte(b, ')')
 	case:
 		strings.write_string(b, "<nil>")

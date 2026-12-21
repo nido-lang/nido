@@ -232,6 +232,14 @@ println_integers :: proc(t: ^testing.T) {
 }
 
 @(test)
+println_constant_expressions :: proc(t: ^testing.T) {
+	// Constant expressions are worked out at compile time; booleans print as
+	// `true` and `false` (NIDO_DESIGN.md, "Printing").
+	expect_il(t, with_fmt("fmt.Println(1 + 2 * 3, -7 / 2, ~0, 1 << 4)"), class_with(main_method(println(`"7 -3 -1 16"`))))
+	expect_il(t, with_fmt("fmt.Println(true, 1 > 2, !false && 3 >= 3)"), class_with(main_method(println(`"true false true"`))))
+}
+
+@(test)
 println_without_arguments :: proc(t: ^testing.T) {
 	expect_il(t, with_fmt("fmt.Println()"),
 		class_with(main_method("    call void [System.Console]System.Console::WriteLine()\n")))

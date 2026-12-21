@@ -140,7 +140,8 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 
 - The checker (`src/checker`) makes every check about meaning: a `Main` proc exists, proc names are unique, a statement is a call, called procs exist and take no arguments, only `core:fmt` is imported, and values have valid types. The emitter only runs on a program the checker accepted, and reports no errors of its own.
 - Its results are side tables (`checker.Info`): each expression's type, each constant's value, and what each call refers to (a proc in the file, or the built-in `fmt.Println`). See "Decisions".
-- So far the only types are `int` and `string`, and the only values are integer and string literals. An integer literal's type is `int` (32 bits), so a larger literal is an error.
+- So far the types are `int`, `bool` and `string`. Integer constants start **untyped**, as in Go: `2147483648 - 1` is worked out with 64-bit precision, and only the final value must fit `int` (32 bits), where it is used.
+- Every value is still a constant, so the checker works out each operator's result at compile time (constant folding), with Nido's rules: division rounds toward zero, `>>` keeps the sign, and dividing by a constant zero is an error. Arithmetic instructions in the IL, and the crash catch-all for division by zero, arrive with variables.
 - **`fmt.Println` is built into the checker and emitter.** `import "core:fmt"` only allows the name `fmt` (or its alias); no `core:fmt` package exists. While every argument is a constant, the emitter joins them with spaces at compile time and prints them with one `Console.WriteLine`. Once the loader, procs with parameters and `dotnet:` imports exist, `core:fmt` becomes an ordinary Nido package and the special case is removed; programs don't change.
 
 **IL conventions**

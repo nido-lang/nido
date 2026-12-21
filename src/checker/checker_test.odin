@@ -186,3 +186,112 @@ value_errors :: proc(t: ^testing.T) {
 	// u8 strings aren't supported yet.
 	expect_message(t, with_fmt(`fmt.Println(u8"x")`), 3, 14, "`u8` strings are not supported in this version of Nido")
 }
+
+// --- Operators --------------------------------------------------------------
+
+// expect_value checks `fmt.Println(<expr>)` and expects its argument to be a
+// constant with the given value and type.
+expect_value :: proc(t: ^testing.T, expr: string, want: Constant, want_type: ^Type, loc := #caller_location) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	src := strings.concatenate({"import \"core:fmt\"\nMain :: proc()\n\tfmt.Println(", expr, ")\n;"})
+	file, info, errors := check_src(t, src, loc)
+	for e in errors {
+		testing.expectf(t, false, "%s: unexpected error at %d:%d: %s", expr, e.pos.line, e.pos.column, e.message, loc = loc)
+	}
+	if len(errors) > 0 {
+		return
+	}
+	arg := println_args(file)[0]
+	got, is_constant := value_of(info, arg)
+	got_type := type_of(info, arg)
+	testing.expectf(t, is_constant && got == want, "%s: value %v, want %v", expr, got, want, loc = loc)
+	testing.expectf(t, got_type == want_type, "%s: type %v, want %v", expr, got_type^ if got_type != nil else Type{}, want_type^, loc = loc)
+}
+
+// in_println wraps an expression as the argument of fmt.Println, which starts
+// at 3:14.
+in_println :: proc(expr: string) -> string {
+	return strings.concatenate({"import \"core:fmt\"\nMain :: proc()\n\tfmt.Println(", expr, ")\n;"}, context.temp_allocator)
+}
+
+@(test)
+arithmetic :: proc(t: ^testing.T) {
+	expect_value(t, "1 + 2 * 3", i128(7), t_int)
+	expect_value(t, "(1 + 2) * 3", i128(9), t_int)
+	expect_value(t, "17 - 5", i128(12), t_int)
+	expect_value(t, "-5", i128(-5), t_int)
+	expect_value(t, "+5", i128(5), t_int)
+	expect_value(t, "- -5", i128(5), t_int)
+	// Division and remainder round toward zero (NIDO_DESIGN.md, "Built-in types").
+	expect_value(t, "17 / 5", i128(3), t_int)
+	expect_value(t, "17 % 5", i128(2), t_int)
+	expect_value(t, "-7 / 2", i128(-3), t_int)
+	expect_value(t, "-7 % 2", i128(-1), t_int)
+	expect_value(t, "7 / -2", i128(-3), t_int)
+	expect_value(t, "7 % -2", i128(1), t_int)
+}
+
+@(test)
+bitwise_operators :: proc(t: ^testing.T) {
+	expect_value(t, "1 << 4", i128(16), t_int)
+	expect_value(t, "0xFF & 0x0F", i128(15), t_int)
+	expect_value(t, "0xF0 | 0x0F", i128(255), t_int)
+	expect_value(t, "5 ~ 3", i128(6), t_int) // xor
+	expect_value(t, "6 &~ 3", i128(4), t_int) // and-not
+	expect_value(t, "~0", i128(-1), t_int)
+	expect_value(t, "-16 >> 2", i128(-4), t_int) // keeps the sign
+	expect_value(t, "256 >> 4", i128(16), t_int)
+}
+
+@(test)
+comparisons_and_logic :: proc(t: ^testing.T) {
+	expect_value(t, "true", true, t_bool)
+	expect_value(t, "!true", false, t_bool)
+	expect_value(t, "1 < 2", true, t_bool)
+	expect_value(t, "2 <= 2", true, t_bool)
+	expect_value(t, "1 > 2", false, t_bool)
+	expect_value(t, "3 >= 4", false, t_bool)
+	expect_value(t, "1 + 1 == 2", true, t_bool)
+	expect_value(t, "1 != 1", false, t_bool)
+	expect_value(t, "true == false", false, t_bool)
+	expect_value(t, "true != false", true, t_bool)
+	expect_value(t, "true && false", false, t_bool)
+	expect_value(t, "true || false", true, t_bool)
+	expect_value(t, "!(1 < 2) || 3 > 2 && true", true, t_bool)
+}
+
+@(test)
+constant_ranges :: proc(t: ^testing.T) {
+	// Constant expressions are worked out with 64-bit precision first, and
+	// only the final value must fit `int` (NIDO_DESIGN.md, "Declarations").
+	expect_value(t, "-2147483648", i128(-2147483648), t_int)
+	expect_value(t, "2147483648 - 1", i128(2147483647), t_int)
+	expect_value(t, "9223372036854775807 / 9223372036854775807", i128(1), t_int)
+	expect_message(t, in_println("2147483647 + 1"), 3, 14, "`2147483648` doesn't fit in `int`")
+	expect_message(t, in_println("-2147483649"), 3, 14, "`-2147483649` doesn't fit in `int`")
+	expect_message(t, in_println("0xFFFF_FFFF_FFFF_FFFF + 1"), 3, 36, "the result of `+` doesn't fit in 64 bits")
+	expect_message(t, in_println("1 << 64"), 3, 16, "the result of `<<` doesn't fit in 64 bits")
+}
+
+@(test)
+division_by_zero :: proc(t: ^testing.T) {
+	// With a constant divisor it's a compile error (NIDO_DESIGN.md, "Built-in types").
+	expect_message(t, in_println("1 / 0"), 3, 16, "division by zero")
+	expect_message(t, in_println("1 % (2 - 2)"), 3, 16, "division by zero")
+}
+
+@(test)
+operator_type_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_println("1 + true"), 3, 18, "expected a number on the right of `+`, got a `bool`")
+	expect_message(t, in_println("true * 2"), 3, 14, "expected a number on the left of `*`, got a `bool`")
+	expect_message(t, in_println("-true"), 3, 15, "expected a number after `-`, got a `bool`")
+	expect_message(t, in_println("!1"), 3, 15, "expected a `bool` after `!`, got an `int`")
+	expect_message(t, in_println("1 && true"), 3, 14, "expected a `bool` on the left of `&&`, got an `int`")
+	expect_message(t, in_println("true < false"), 3, 14, "expected a number on the left of `<`, got a `bool`")
+	expect_message(t, in_println("1 == true"), 3, 19, "expected an `int` on the right of `==`, got a `bool`")
+	expect_message(t, in_println("1 << -1"), 3, 19, "the shift count is negative")
+	// Strings get their operators later, in this milestone's string feature.
+	expect_message(t, in_println(`"a" + "b"`), 3, 14, "expected a number on the left of `+`, got a `string`")
+}

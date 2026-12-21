@@ -161,6 +161,8 @@ write_println :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 		switch v in value {
 		case i128:
 			append(&parts, fmt.aprintf("%d", v, allocator = e.allocator))
+		case bool:
+			append(&parts, "true" if v else "false")
 		case string:
 			append(&parts, v)
 		}

@@ -61,6 +61,8 @@ Expr :: union {
 	^Basic_Lit,
 	^Selector_Expr,
 	^Call_Expr,
+	^Unary_Expr,
+	^Binary_Expr,
 }
 
 Ident :: struct {
@@ -71,7 +73,7 @@ Ident :: struct {
 // A literal, kept as written (quotes and escapes included).
 Basic_Lit :: struct {
 	pos:  Pos,
-	kind: lexer.Token_Kind, // .Int, .Float, .Rune, .String, .Raw_String or .UTF8_String
+	kind: lexer.Token_Kind, // .Int, .Float, .Rune, .String, .Raw_String, .UTF8_String, .True or .False
 	text: string,
 }
 
@@ -91,6 +93,22 @@ Call_Expr :: struct {
 	close:  Pos, // `)`
 }
 
+// op operand, such as `-x` or `!done`
+Unary_Expr :: struct {
+	pos:     Pos,         // the operator
+	op:      lexer.Token, // `-`, `+`, `!` or `~`
+	operand: Expr,
+}
+
+// left op right, such as `a + b` or `x < y`. Parentheses leave no node of
+// their own: `(a + b) * c` is a `*` whose left side is the `+`.
+Binary_Expr :: struct {
+	pos:   Pos,         // start of `left`
+	op:    lexer.Token, // the operator token, with its position
+	left:  Expr,
+	right: Expr,
+}
+
 // expr_pos returns the starting position of any expression.
 expr_pos :: proc(e: Expr) -> Pos {
 	switch n in e {
@@ -98,6 +116,8 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Basic_Lit:     return n.pos
 	case ^Selector_Expr: return n.pos
 	case ^Call_Expr:     return n.pos
+	case ^Unary_Expr:    return n.pos
+	case ^Binary_Expr:   return n.pos
 	}
 	return {}
 }

@@ -187,7 +187,7 @@ Nido has no statement separator: **a newline ends a statement**, and `;` only en
    No statement can start with `.`, so this never joins two real statements.
 4. **End of file** produces a final `NEWLINE` if the last line didn't end with one.
 
-**Inside brackets.** Within a bracketed list (call arguments, index expressions, and the elements of a composite literal), the **parser** skips `NEWLINE` tokens between elements and before the closing bracket. This is done by the parser rather than the lexer so that a block inside the brackets, such as a multi-line proc literal passed as an argument, still has its statements ended by newlines:
+**Inside brackets.** Within brackets (call arguments, a parenthesized expression, index expressions, and the elements of a composite literal), the **parser** skips `NEWLINE` tokens between elements, before the closing bracket, and before and after a binary operator, so a line inside brackets may also start with an operator. This is done by the parser rather than the lexer so that a block inside the brackets, such as a multi-line proc literal passed as an argument, still has its statements ended by newlines:
 
 ```odin
 button.OnClick(proc()
@@ -292,15 +292,21 @@ An expression statement must be a call; this is checked by the checker, not the 
 ### Expressions
 
 ```
-Expr         = PrimaryExpr .
+Expr         = UnaryExpr | Expr binary_op Expr .
+UnaryExpr    = PrimaryExpr | unary_op UnaryExpr .
+binary_op    = "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">="
+             | "+" | "-" | "|" | "~" | "*" | "/" | "%" | "<<" | ">>" | "&" | "&~" .
+unary_op     = "-" | "+" | "!" | "~" .
 PrimaryExpr  = Operand { Selector | Arguments } .
-Operand      = identifier | int_lit | string_lit .
+Operand      = identifier | int_lit | string_lit | "true" | "false" | "(" Expr ")" .
 Selector     = "." identifier .
 Arguments    = "(" [ ExprList [ "," ] ] ")" .
 ExprList     = Expr { "," Expr } .
 ```
 
-A trailing comma is allowed in argument lists, which matters once arguments span several lines. Integer literals were added in milestone 2.
+A trailing comma is allowed in argument lists, which matters once arguments span several lines.
+
+Binary operators bind according to the precedence table in Part 1, and operators of equal precedence group left: `1 - 2 - 3` is `(1 - 2) - 3`. Parentheses only group; they leave no node in the tree. Integer literals, `true`, `false`, operators and parentheses were added in milestone 2.
 
 ### Milestone 1 notes
 
