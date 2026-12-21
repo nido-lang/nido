@@ -31,15 +31,42 @@ The compiler is a native Odin program. Each part is its own Odin package, listed
 - **Standard library (`core:`):** written in Nido and compiled from source together with the user's program.
 - **Tests:** per stage (lexer, parser, checker, emitter), plus end-to-end tests that compile a `.nido` program, run it and compare its output. Every folder in `examples/` is such a test: its `expected.txt` holds exactly what it prints, and the driver's tests build, run and compare each one.
 
-## Build order
+## Development plan
 
-1. **First milestone (done):** parts 1, 2, 3, 7, 8 and 9 only, with a tiny emitter and no loader, metadata or checker: `Main :: proc()` plus a `fmt.Println` call, emitted as IL, assembled and run with `dotnet` on .NET 10.
-2. **Expressions and locals:** numbers, strings, `:=`, `if`, `for`, still without a type checker.
-3. **Procs and structs:** calls, returns, methods, `new Player{}`.
-4. **Checker (part 6)**, once there is enough code to check.
-5. **Metadata helper, metadata (part 5) and `dotnet:` imports**, the largest single piece.
-6. **Loader (part 4)** and multiple packages.
-7. **The rest:** interfaces, slices, maps, closures, errors.
+Agreed 2026-12-21. It replaces the earlier build order, which put the checker after expressions, procs and structs and left .NET interop near the end.
+
+### Way of working
+
+Each milestone adds one usable slice of the language through every stage, and is done when its target program runs as a tested example in `examples/`.
+
+1. **Start the milestone.** Agree on the target program, and settle the design questions it raises. Design changes are made here, in NIDO_DESIGN.md and GRAMMAR.md, not in the middle of building.
+2. **Build one feature at a time**, through every stage it touches (grammar, lexer, parser, checker, emitter), tests first. Each feature is one commit, reviewed before it is made.
+3. **Finish the milestone.** The target example passes, the docs match what was built, and `master` is fast-forwarded to `dev`.
+
+### Milestones
+
+| # | Adds | Target program |
+| --- | --- | --- |
+| 1 | The pipeline end to end: `Main`, procs without parameters, `fmt.Println` with string literals | Hello world (done) |
+| 2 | **A first checker** (part 6): names and types. `int`, `f64`, `bool` and `string` values, variables (`:=`, `=`, `::`, `const`), arithmetic and comparisons, and printing any of these | A calculator |
+| 3 | Control flow: `if`/`else if`/`else`, every `for` form, `break`, `again`, labels | FizzBuzz |
+| 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes |
+| 5 | Structs, methods, `^T`, `&`, `new`, `as` declarations (aliases and `distinct`) | A small bank or game |
+| 6 | **`dotnet:` imports**: the metadata helper and metadata (part 5) | Reading and writing a file |
+| 7 | Multiple files and packages: the loader (part 4), and `core:fmt` as a real Nido package | A multi-package project |
+| 8 | Slices, maps, fixed arrays, enums, `switch` | Word count |
+| 9 | Interfaces, type switches, errors as values, `or_return`, `or_else`, `try`, `defer` | A config file parser |
+| 10 | Proc values and closures | Sorting with a callback |
+
+- **The checker arrives in milestone 2** because the emitter can't write IL for anything past string literals without types: `a + b` is the `add` instruction for numbers but `String.Concat` for strings, `fmt.Println(x)` calls a different `WriteLine` for each type, and .NET requires every local's type up front. It starts small and each later milestone adds its own rules.
+- **A short metadata experiment comes right after milestone 2:** reading one .NET assembly's types from Odin, through the planned C# helper, to find problems in the riskiest piece while they are cheap to fix. It is throwaway work that informs milestone 6.
+
+### Before milestone 2
+
+- [ ] Commit the pending doc changes: `as` declarations and the compiler-messages rule.
+- [ ] Make the matching compiler changes: `as` as a keyword, and error messages that follow the rule.
+- [ ] One script that runs every test suite.
+- [ ] Decide how the checker records types (see "Open decisions"). Recommended: side tables keyed by node, so the AST stays purely about syntax.
 
 ## Where the code is
 
