@@ -5,7 +5,7 @@ Design as of Dec 15, 2026. Author: Tausy.
 ## Context for Claude
 
 - **Nido** (NEE-doh) is a new programming language: Odin-style syntax, its own semantics, compiled to CIL and run on .NET. The name is Spanish/Italian for "nest" and "Odin" spelled backwards.
-- **Source file extension:** `.nido`. Planned repos: `codeberg.org/nido-lang/nido` (main), mirrored to `github.com/nido-lang/nido`.
+- **Source file extension:** `.nido`. Repos: `github.com/nido-lang/nido` is the main repo, where issues, pull requests, CI and releases live; `codeberg.org/nido-lang/nido` is a read-only mirror of it. GitHub is the main home because GitHub Actions can build and test on Linux, Windows and macOS, which per-platform releases need.
 - **The compiler is written in Odin.** A small C# helper reads .NET metadata (see Compiler architecture). There is no runtime library.
 - **Everything below is decided** unless it appears under "Possible future features" or "Open questions." Don't reintroduce rejected options: braces for blocks, `Result` types or exceptions for Nido errors, `using`, tagged unions (deferred), writing your own generics (deferred; using .NET generics is in), C#-facing exports (deferred), or a retargetable backend.
 - **Companion docs:** [GRAMMAR.md](GRAMMAR.md) is the formal grammar (full lexical grammar, syntax growing per milestone); [COMPILER_DESIGN.md](COMPILER_DESIGN.md) is how the compiler is split and built.
@@ -466,7 +466,7 @@ Because .NET is the only target, CLR features are part of the language rather th
 - **Metadata plan:** a small C# helper reads the .NET reference assemblies with `System.Reflection.Metadata` and dumps their types and signatures to a file the Odin frontend loads. A native ECMA-335 reader in Odin is planned for later. The frontend defines its own metadata structures, so the helper is just one loader and the Odin reader can replace it without touching the type checker.
 - **Metadata cache:** each assembly is dumped once and cached, keyed by its MVID (the GUID every .NET module carries), so the helper runs only on a cache miss and never on a normal build. The cache is a binary file: a header (format version, MVID), one interned string table, and flat arrays of fixed-size records (types, fields, methods, parameters) that refer to each other by index. The Odin frontend loads it by reading the file into memory and slicing it, with no parsing. Types are sorted by full name for binary search, and signatures are pre-decoded into Nido's own compact type encoding. The helper processes every assembly in one run and can be built with NativeAOT for fast startup.
 - **Target:** .NET 10 (the current long-term-support release, supported until November 2028) is the minimum. It has everything the design uses, including inline arrays and the generic-math interfaces. Nido can move up when .NET 12 arrives.
-- **Distribution:** an install is the compiler, the metadata helper (built with NativeAOT) and `ilasm`. For now these ship as per-platform release archives on Codeberg and GitHub with a one-line install script. A `dotnet tool` launcher (using the reserved NuGet name) and OS package managers may follow later.
+- **Distribution:** an install is the compiler, the metadata helper (built with NativeAOT) and `ilasm`. For now these ship as per-platform release archives on GitHub Releases, built by GitHub Actions, with a one-line install script. A `dotnet tool` launcher (under the NuGet name `nido`, which was unused as of December 2026) and OS package managers may follow later.
 
 ## .NET interop and CIL mapping
 
