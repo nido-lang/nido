@@ -531,3 +531,26 @@ zero_needs_a_type_from_its_surroundings :: proc(t: ^testing.T) {
 	expect_message(t, in_println("-zero"), 3, 15, MESSAGE)
 	expect_message(t, in_println("int(zero)"), 3, 18, MESSAGE)
 }
+
+// --- Control flow -----------------------------------------------------------
+
+@(test)
+if_conditions_are_bool :: proc(t: ^testing.T) {
+	expect_ok(t, in_main_fmt("x := 1", "if x > 0", "\tfmt.Println(x)", "else if x < 0", "\tfmt.Println(-x)", "else", "\tfmt.Println(0)", ";"))
+	expect_ok(t, in_main_fmt("if true do fmt.Println(1)"))
+	expect_message(t, in_main_fmt("x := 1", "if x", ";"), 4, 5, "expected a `bool` after `if`, got an `int`")
+	expect_message(t, in_main_fmt("if \"a\" do fmt.Println(1)"), 3, 5, "expected a `bool` after `if`, got a `string`")
+	expect_message(t, in_main_fmt("if true", "else if 2", ";"), 4, 10, "expected a `bool` after `if`, got an `int`")
+}
+
+@(test)
+blocks_are_scopes :: proc(t: ^testing.T) {
+	// A variable declared in a block ends at the block's `;`.
+	expect_message(t, in_main_fmt("if true", "\tinner := 1", ";", "fmt.Println(inner)"), 6, 14, "`inner` is not declared")
+	// ...and isn't visible in the other branch.
+	expect_message(t, in_main_fmt("if true", "\ta := 1", "else", "\tfmt.Println(a)", ";"), 6, 15, "`a` is not declared")
+	// A block may shadow an outer name; the outer one is unchanged after it.
+	expect_ok(t, in_main_fmt("x := 1", "if true", "\tx := \"text\"", "\tfmt.Println(x + \"!\")", ";", "fmt.Println(x + 1)"))
+	// Inside the block the outer name is still usable until it is shadowed.
+	expect_ok(t, in_main_fmt("x := 1", "if true", "\tx = 2", ";", "fmt.Println(x)"))
+}

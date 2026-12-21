@@ -487,6 +487,33 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 		check_local_decl(c, s)
 	case ^ast.Assign_Stmt:
 		check_assign(c, s)
+	case ^ast.If_Stmt:
+		check_if(c, s)
+	}
+}
+
+// check_block checks a block's statements in a scope of their own, so what
+// they declare ends at the block's `;`.
+check_block :: proc(c: ^Checker, b: ^ast.Block) {
+	saved := c.scope
+	c.scope = new_scope(c, saved)
+	for stmt in b.stmts {
+		check_statement(c, stmt)
+	}
+	c.scope = saved
+}
+
+// check_if checks an `if` chain: each condition must be a `bool`.
+check_if :: proc(c: ^Checker, s: ^ast.If_Stmt) {
+	t := check_value(c, s.cond)
+	if t != t_invalid && t != t_bool {
+		errorf(c, ast.expr_pos(s.cond), "expected a `bool` after `if`, got %s", a_type(c, t))
+	}
+	check_block(c, s.then_block)
+	if s.else_if != nil {
+		check_if(c, s.else_if)
+	} else if s.else_block != nil {
+		check_block(c, s.else_block)
 	}
 }
 

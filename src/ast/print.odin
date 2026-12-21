@@ -73,6 +73,37 @@ write_var_decl :: proc(b: ^strings.Builder, d: ^Var_Decl) {
 	strings.write_byte(b, ')')
 }
 
+// write_if prints `(if cond (then…) (else…))`; an `else if` is a nested
+// `(if …)` in the else position.
+write_if :: proc(b: ^strings.Builder, s: ^If_Stmt) {
+	strings.write_string(b, "(if ")
+	write_expr(b, s.cond)
+	strings.write_byte(b, ' ')
+	write_block(b, s.then_block)
+	if s.else_if != nil {
+		strings.write_byte(b, ' ')
+		write_if(b, s.else_if)
+	} else if s.else_block != nil {
+		strings.write_byte(b, ' ')
+		write_block(b, s.else_block)
+	}
+	strings.write_byte(b, ')')
+}
+
+// write_block prints a block's statements in parentheses: `((call f) …)`.
+write_block :: proc(b: ^strings.Builder, block: ^Block) {
+	strings.write_byte(b, '(')
+	if block != nil {
+		for stmt, i in block.stmts {
+			if i > 0 {
+				strings.write_byte(b, ' ')
+			}
+			write_stmt(b, stmt)
+		}
+	}
+	strings.write_byte(b, ')')
+}
+
 write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 	switch s in stmt {
 	case ^Expr_Stmt:
@@ -87,6 +118,8 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 		strings.write_byte(b, ' ')
 		write_expr(b, s.value)
 		strings.write_byte(b, ')')
+	case ^If_Stmt:
+		write_if(b, s)
 	case:
 		strings.write_string(b, "<nil>")
 	}

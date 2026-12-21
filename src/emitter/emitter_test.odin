@@ -432,6 +432,43 @@ conditional_expression_branches :: proc(t: ^testing.T) {
 		"  L1:\n    stloc 2\n")))
 }
 
+// --- Control flow -----------------------------------------------------------
+
+@(test)
+if_else_branches :: proc(t: ^testing.T) {
+	expect_il(t, with_fmt("x := 1\n\tif x > 0\n\t\tfmt.Println(\"pos\")\n\telse\n\t\tfmt.Println(\"neg\")\n\t;"), class_with(main_method(strings.concatenate({
+		"    .locals init (int32 'x')\n",
+		"    ldc.i4 1\n    stloc 0\n",
+		"    ldloc 0\n    ldc.i4 0\n    cgt\n    brfalse L0\n",
+		println(`"pos"`),
+		"    br L1\n",
+		"  L0:\n",
+		println(`"neg"`),
+		"  L1:\n",
+	}, context.temp_allocator))))
+}
+
+@(test)
+if_without_else :: proc(t: ^testing.T) {
+	expect_il(t, with_fmt("x := 1\n\tif x > 0 do fmt.Println(\"pos\")"), class_with(main_method(strings.concatenate({
+		"    .locals init (int32 'x')\n",
+		"    ldc.i4 1\n    stloc 0\n",
+		"    ldloc 0\n    ldc.i4 0\n    cgt\n    brfalse L0\n",
+		println(`"pos"`),
+		"  L0:\n",
+	}, context.temp_allocator))))
+}
+
+@(test)
+constant_conditions_write_one_branch :: proc(t: ^testing.T) {
+	// Both branches are checked, but only the one that runs is written.
+	// Locals that share a name get distinct debug names in IL.
+	expect_il(t, with_fmt("x := 1\n\tif true\n\t\tx := 2\n\telse\n\t\tfmt.Println(\"never\")\n\t;"), class_with(main_method(
+		"    .locals init (int32 'x', int32 'x#2')\n" +
+		"    ldc.i4 1\n    stloc 0\n" +
+		"    ldc.i4 2\n    stloc 1\n")))
+}
+
 @(test)
 println_without_arguments :: proc(t: ^testing.T) {
 	expect_il(t, with_fmt("fmt.Println()"),

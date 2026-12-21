@@ -66,6 +66,18 @@ Stmt :: union {
 	^Expr_Stmt,
 	^Var_Decl,
 	^Assign_Stmt,
+	^If_Stmt,
+}
+
+// if cond <then> [else if … | else <else>] ;
+// A one-line `if cond do stmt` has a `then_block` holding that one
+// statement, and no else.
+If_Stmt :: struct {
+	pos:        Pos, // `if`
+	cond:       Expr,
+	then_block: ^Block,
+	else_if:    ^If_Stmt, // `else if …`, sharing this statement's `;`
+	else_block: ^Block,   // `else`
 }
 
 // target op value, where op is `=` or a compound form such as `+=`.

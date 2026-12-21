@@ -398,6 +398,48 @@ Main :: proc()
 }
 
 @(test)
+build_and_run_if_statements :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	x := 7
+	if x > 10
+		fmt.Println("big")
+	else if x > 5
+		fmt.Println("medium")
+	else
+		fmt.Println("small")
+	;
+	if x % 2 == 1 do fmt.Println("odd")
+	if x == 0 do fmt.Println("zero")
+	// Shadowing in a block leaves the outer x alone.
+	if true
+		x := "inner"
+		fmt.Println(x)
+		if x == "inner"
+			x := 3
+			fmt.Println(x * 2)
+		;
+	;
+	fmt.Println(x)
+	label := ""
+	if x > 5 && x < 10
+		label = "in range"
+	;
+	fmt.Println(label)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "medium\nodd\ninner\n6\n7\nin range\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

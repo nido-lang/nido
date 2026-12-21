@@ -145,6 +145,10 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	strings.write_string(&e.b, "() cil managed\n  {\n")
 	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
 	if locals := e.info.locals[d]; len(locals) > 0 {
+		// Locals are used by number; their names are only for debuggers. A
+		// name declared again in an inner block gets `#2`, `#3`… so every
+		// local's name is distinct (`#` can't appear in a Nido name).
+		seen := make(map[string]int, e.allocator)
 		strings.write_string(&e.b, "    .locals init (")
 		for local, i in locals {
 			if i > 0 {
@@ -152,7 +156,12 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 			}
 			strings.write_string(&e.b, il_type(local.type))
 			strings.write_byte(&e.b, ' ')
-			write_name(e, local.name)
+			seen[local.name] += 1
+			if n := seen[local.name]; n > 1 {
+				write_name(e, fmt.aprintf("%s#%d", local.name, n, allocator = e.allocator))
+			} else {
+				write_name(e, local.name)
+			}
 		}
 		strings.write_string(&e.b, ")\n")
 	}
@@ -273,6 +282,51 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 			write_binary_op(e, checker.compound_base(s.op.kind), entity.type, s.value)
 		}
 		opf(e, -1, "stloc %d", entity.local)
+
+	case ^ast.If_Stmt:
+		write_if(e, s, d)
+	}
+}
+
+write_block :: proc(e: ^Emitter, b: ^ast.Block, d: ^ast.Proc_Decl) {
+	for stmt in b.stmts {
+		write_statement(e, stmt, d)
+	}
+}
+
+// write_if writes an `if` chain. With a constant condition only the branch
+// that runs is written; otherwise the condition jumps past the branches that
+// don't.
+write_if :: proc(e: ^Emitter, s: ^ast.If_Stmt, d: ^ast.Proc_Decl) {
+	write_else :: proc(e: ^Emitter, s: ^ast.If_Stmt, d: ^ast.Proc_Decl) {
+		if s.else_if != nil {
+			write_if(e, s.else_if, d)
+		} else if s.else_block != nil {
+			write_block(e, s.else_block, d)
+		}
+	}
+	if cond, is_constant := checker.value_of(e.info, s.cond); is_constant {
+		if cond.(bool) {
+			write_block(e, s.then_block, d)
+		} else {
+			write_else(e, s, d)
+		}
+		return
+	}
+
+	has_else := s.else_if != nil || s.else_block != nil
+	otherwise := new_label(e)
+	write_expr(e, s.cond)
+	opf(e, -1, "brfalse L%d", otherwise)
+	write_block(e, s.then_block, d)
+	if has_else {
+		done := new_label(e)
+		opf(e, 0, "br L%d", done)
+		write_label(e, otherwise)
+		write_else(e, s, d)
+		write_label(e, done)
+	} else {
+		write_label(e, otherwise)
 	}
 }
 

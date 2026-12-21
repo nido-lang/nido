@@ -362,6 +362,30 @@ parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
 // Block = NL { Statement NL } ";" .
 // Returns nil if the block doesn't start on a new line.
 parse_block :: proc(p: ^Parser) -> ^ast.Block {
+	b := parse_block_body(p)
+	if b == nil {
+		return nil
+	}
+	close_block(p, b)
+	return b
+}
+
+// close_block consumes the `;` that ends a block, or reports what is there
+// instead. It records the `;`'s position as the block's end.
+close_block :: proc(p: ^Parser, b: ^ast.Block) -> bool {
+	if p.tok.kind != .Semicolon {
+		error_here(p, fmt.aprintf("expected `;` to close the block, got %s", describe(p, p.tok), allocator = p.allocator))
+		return false
+	}
+	b.end = p.tok.pos
+	next(p) // ;
+	return true
+}
+
+// parse_block_body parses a block's statements, from the new line that opens
+// it up to (not including) the `;` or `else` that ends it. Returns nil if
+// the block doesn't start on a new line.
+parse_block_body :: proc(p: ^Parser) -> ^ast.Block {
 	if p.tok.kind != .Newline {
 		error_here(p, fmt.aprintf("expected the block to start on a new line, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
@@ -371,7 +395,7 @@ parse_block :: proc(p: ^Parser) -> ^ast.Block {
 	b.stmts = make([dynamic]ast.Stmt, p.allocator)
 	skip_newlines(p)
 
-	for p.tok.kind != .Semicolon && p.tok.kind != .EOF {
+	for p.tok.kind != .Semicolon && p.tok.kind != .Else && p.tok.kind != .EOF {
 		if stmt := parse_statement(p); stmt != nil {
 			append(&b.stmts, stmt)
 			expect_line_end(p, "the statement", in_block = true)
@@ -380,13 +404,70 @@ parse_block :: proc(p: ^Parser) -> ^ast.Block {
 		}
 	}
 
-	if p.tok.kind == .EOF {
-		error_here(p, "expected `;` to close the block, got the end of the file")
-		return b
-	}
-	b.end = p.tok.pos
-	next(p) // ;
 	return b
+}
+
+// IfStmt = "if" Expr ( "do" Statement
+//        | Block_body { "else" "if" Expr Block_body } [ "else" Block_body ] ";" ) .
+//
+// The whole chain ends with one `;`. A one-line `if … do` has no `else`, and
+// an `else if` takes a block. Returns nil after reporting an error.
+parse_if :: proc(p: ^Parser, in_chain := false) -> ^ast.If_Stmt {
+	s := new_node(p, ast.If_Stmt)
+	s.pos = p.tok.pos
+	next(p) // if
+	s.cond = parse_expr(p)
+	if s.cond == nil {
+		return nil
+	}
+
+	if p.tok.kind == .Do && !in_chain {
+		next(p)
+		stmt := parse_statement(p)
+		if stmt == nil {
+			return nil
+		}
+		s.then_block = new_node(p, ast.Block)
+		s.then_block.pos = s.pos
+		s.then_block.stmts = make([dynamic]ast.Stmt, 0, 1, p.allocator)
+		append(&s.then_block.stmts, stmt)
+		return s
+	}
+	if p.tok.kind != .Newline {
+		if in_chain {
+			error_here(p, fmt.aprintf("expected a new line after the condition of `else if`, got %s", describe(p, p.tok), allocator = p.allocator))
+		} else {
+			error_here(p, fmt.aprintf("expected a new line or `do` after the condition of `if`, got %s", describe(p, p.tok), allocator = p.allocator))
+		}
+		return nil
+	}
+
+	s.then_block = parse_block_body(p)
+	if s.then_block == nil {
+		return nil
+	}
+	if p.tok.kind == .Else {
+		next(p) // else
+		if p.tok.kind == .If {
+			s.else_if = parse_if(p, in_chain = true) // it consumes the chain's `;`
+			if s.else_if == nil {
+				return nil
+			}
+			return s
+		}
+		s.else_block = parse_block_body(p)
+		if s.else_block == nil {
+			return nil
+		}
+		if !close_block(p, s.else_block) {
+			return nil
+		}
+		return s
+	}
+	if !close_block(p, s.then_block) {
+		return nil
+	}
+	return s
 }
 
 // --- Imports ----------------------------------------------------------------
@@ -418,6 +499,12 @@ parse_import :: proc(p: ^Parser) -> ^ast.Import {
 // ExprStmt   = Expr .
 // Returns nil after reporting an error.
 parse_statement :: proc(p: ^Parser) -> ast.Stmt {
+	if p.tok.kind == .If {
+		if s := parse_if(p); s != nil {
+			return s
+		}
+		return nil
+	}
 	if p.tok.kind == .Const {
 		if d := parse_var_decl(p); d != nil {
 			return d

@@ -296,7 +296,10 @@ A block starts on the line after its header, holds one statement per line and en
 ### Statements
 
 ```
-Statement    = VarDecl | AssignStmt | ExprStmt .
+Statement    = VarDecl | AssignStmt | IfStmt | ExprStmt .
+IfStmt       = "if" Expr ( "do" Statement
+             | BlockBody { "else" "if" Expr BlockBody } [ "else" BlockBody ] ";" ) .
+BlockBody    = NL { Statement NL } .
 AssignStmt   = Expr assign_op Expr .
 assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "~=" | "&~=" | "<<=" | ">>=" .
 ExprStmt     = Expr .
@@ -304,7 +307,8 @@ ExprStmt     = Expr .
 
 - A statement starting with `const`, or with a name followed by `:=`, `::` or `:`, is a declaration.
 - An expression statement must be a call, and the left side of an assignment must be a variable; the checker enforces both, not the grammar.
-- Declarations and assignments were added in milestone 2.
+- Declarations and assignments were added in milestone 2, and `if` in milestone 3.
+- An `if` chain ends with a single `;`: each `BlockBody` runs until the `else` or `;` after it. A one-line `if … do` takes one statement and has no `else`; an `else if` takes a block, not `do`.
 
 ### Expressions
 

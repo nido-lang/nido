@@ -307,6 +307,50 @@ zero_keyword :: proc(t: ^testing.T) {
 	expect_ast(t, in_main("x: int = zero"), main_tree("(var x : int = zero)"))
 }
 
+// in_main_lines puts lines into a Main proc, each indented by one tab.
+in_main_lines :: proc(lines: ..string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "Main :: proc()\n")
+	for l in lines {
+		strings.write_byte(&b, '\t')
+		strings.write_string(&b, l)
+		strings.write_byte(&b, '\n')
+	}
+	strings.write_string(&b, ";")
+	return strings.to_string(b)
+}
+
+@(test)
+if_statements :: proc(t: ^testing.T) {
+	// Trees: (if condition (then statements) (else statements)), where an
+	// `else if` is a nested if in the else position.
+	expect_ast(t, in_main_lines("if x > 0", "\tf()", ";"), main_tree("(if (> x 0) ((call f)))"))
+	expect_ast(t, in_main_lines("if x", "\tf()", "\tg()", "else", "\th()", ";"), main_tree("(if x ((call f) (call g)) ((call h)))"))
+	expect_ast(t, in_main_lines("if a", "\tf()", "else if b", "\tg()", "else", "\th()", ";"), main_tree("(if a ((call f)) (if b ((call g)) ((call h))))"))
+	expect_ast(t, in_main_lines("if a", "\tf()", "else if b", "\tg()", ";"), main_tree("(if a ((call f)) (if b ((call g))))"))
+	expect_ast(t, in_main_lines("if a", ";"), main_tree("(if a ())"))
+	expect_ast(t, in_main_lines("if a", "\tif b", "\t\tf()", "\t;", ";"), main_tree("(if a ((if b ((call f)))))"))
+	expect_ast(t, in_main_lines("if a", "\tx := 1", "\tx += 2", ";"), main_tree("(if a ((var x = 1) (+= x 2)))"))
+}
+
+@(test)
+one_line_if :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("if x > 0 do f()"), main_tree("(if (> x 0) ((call f)))"))
+	expect_ast(t, in_main("if done do x = 1"), main_tree("(if done ((= x 1)))"))
+	expect_ast(t, in_main_lines("if a do f()", "g()"), main_tree("(if a ((call f))) (call g)"))
+}
+
+@(test)
+if_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main("if x f()"), 2, 7, "expected a new line or `do` after the condition of `if`, got `f`")
+	// A one-line `if … do` has no `else`.
+	expect_message(t, in_main("if x do f() else g()"), 2, 14, "expected a new line after the statement, got `else`")
+	// `else if` takes a block, not `do`.
+	expect_message(t, in_main_lines("if a", "\tf()", "else if b do g()", ";"), 4, 12, "expected a new line after the condition of `else if`, got `do`")
+	// A stray `else` ends the block it is in.
+	expect_message(t, in_main_lines("f()", "else", "g()"), 3, 2, "expected `;` to close the block, got `else`")
+}
+
 @(test)
 selector_call :: proc(t: ^testing.T) {
 	expect_ast(t, in_main(`fmt.Println("Hello!")`), main_tree(`(call (. fmt Println) "Hello!")`))
