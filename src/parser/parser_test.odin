@@ -172,6 +172,11 @@ call_with_arguments :: proc(t: ^testing.T) {
 }
 
 @(test)
+integer_arguments :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("fmt.Println(42, 0x1F, 1_000)"), main_tree("(call (. fmt Println) 42 0x1F 1_000)"))
+}
+
+@(test)
 selector_call :: proc(t: ^testing.T) {
 	expect_ast(t, in_main(`fmt.Println("Hello!")`), main_tree(`(call (. fmt Println) "Hello!")`))
 }

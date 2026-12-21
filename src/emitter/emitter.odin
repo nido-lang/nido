@@ -4,58 +4,43 @@ import "core:fmt"
 import "core:mem"
 import "core:strings"
 import "../ast"
-import "../lexer"
+import "../checker"
 
-// The emitter turns a syntax tree into IL text for ilasm. For milestone 1 it
-// handles one file: each proc becomes a static method on one class, `Main`
-// is the entry point, and the only statements are calls to `fmt.Println`
-// with string literals and calls to other procs in the file.
+// The emitter turns a checked syntax tree into IL text for ilasm: each proc
+// becomes a static method on one class, `Main` is the entry point, and calls
+// become IL calls. It relies on the checker's results (checker.Info) for
+// what each call refers to and for constant values, and only runs on a
+// program the checker accepted, so it reports no errors of its own.
 //
 // Every name that comes from Nido code or the program name is written in
 // single quotes, because a bare name that is also an IL keyword (a proc
 // named `add`, say) is a syntax error for ilasm.
 
-Error :: struct {
-	pos:     lexer.Pos,
-	message: string,
-}
-
 Emitter :: struct {
 	b:         strings.Builder,
-	errors:    ^[dynamic]Error,
+	info:      ^checker.Info,
 	allocator: mem.Allocator,
-	name:      string,                        // the program's name: assembly and class
-	procs:     map[string]^ast.Proc_Decl, // every proc in the file, by name
-	fmt_names: map[string]bool,           // names core:fmt is imported as ("fmt" or an alias)
+	name:      string, // the program's name: assembly and class
 }
 
 // emit_file writes IL for a whole program. `name` is the program's
 // PascalCase name, used for the assembly and the class (for example
-// "Hello" gives assembly Hello and class Hello).
-//
-// The IL and error messages are allocated with `allocator`. If there are
-// errors, the IL is incomplete and must not be assembled.
-emit_file :: proc(file: ^ast.File, name: string, allocator := context.allocator) -> (il: string, errors: [dynamic]Error) {
-	errors = make([dynamic]Error, allocator)
+// "Hello" gives assembly Hello and class Hello). The program must have been
+// checked without errors. The IL is allocated with `allocator`.
+emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator := context.allocator) -> (il: string) {
 	e := Emitter {
 		b         = strings.builder_make(allocator),
-		errors    = &errors,
+		info      = info,
 		allocator = allocator,
 		name      = name,
-		procs     = make(map[string]^ast.Proc_Decl, allocator),
-		fmt_names = make(map[string]bool, allocator),
 	}
-
-	collect_imports(&e, file)
-	collect_procs(&e, file)
-	check_main(&e)
 
 	write_header(&e)
 	first := true
 	for decl in file.decls {
 		d, is_proc := decl.(^ast.Proc_Decl)
-		if !is_proc || e.procs[d.name.name] != d {
-			continue // a duplicate; only the first one is emitted
+		if !is_proc {
+			continue
 		}
 		if !first {
 			strings.write_byte(&e.b, '\n')
@@ -64,59 +49,7 @@ emit_file :: proc(file: ^ast.File, name: string, allocator := context.allocator)
 		write_method(&e, d)
 	}
 	strings.write_string(&e.b, "}\n")
-
-	il = strings.to_string(e.b)
-	return
-}
-
-// --- Errors -----------------------------------------------------------------
-
-error_at :: proc(e: ^Emitter, pos: lexer.Pos, message: string) {
-	append(e.errors, Error{pos = pos, message = message})
-}
-
-// --- Declarations -----------------------------------------------------------
-
-// collect_imports records the names core:fmt is imported under. In
-// milestone 1 it is the only package that exists, so any other import is
-// an error rather than being silently ignored.
-collect_imports :: proc(e: ^Emitter, file: ^ast.File) {
-	for imp in file.imports {
-		path, ok := lexer.unquote_string(imp.path.text, e.allocator)
-		if !ok || path != "core:fmt" {
-			error_at(e, imp.pos, "only `core:fmt` can be imported in this version of Nido")
-			continue
-		}
-		name := "fmt"
-		if imp.alias != nil {
-			name = imp.alias.name
-		}
-		e.fmt_names[name] = true
-	}
-}
-
-// collect_procs records every proc by name, reporting duplicates.
-collect_procs :: proc(e: ^Emitter, file: ^ast.File) {
-	for decl in file.decls {
-		d, is_proc := decl.(^ast.Proc_Decl)
-		if !is_proc {
-			continue
-		}
-		name := d.name.name
-		if name in e.procs {
-			error_at(e, d.pos, fmt.aprintf("`%s` is already declared", name, allocator = e.allocator))
-			continue
-		}
-		e.procs[name] = d
-	}
-}
-
-// check_main requires a `Main` proc, where the program starts.
-check_main :: proc(e: ^Emitter) {
-	if "Main" in e.procs {
-		return
-	}
-	error_at(e, lexer.Pos{line = 1, column = 1}, "the program needs a `Main` proc to start from")
+	return strings.to_string(e.b)
 }
 
 // is_public reports whether a name is public: its first letter is an
@@ -189,68 +122,32 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 WRITE_LINE_STRING :: "    call void [System.Console]System.Console::WriteLine(string)\n"
 WRITE_LINE_EMPTY :: "    call void [System.Console]System.Console::WriteLine()\n"
 
-// write_statement writes one statement. In milestone 1 a statement must be a
-// call to another proc in the file or to fmt.Println.
+// write_statement writes one statement. So far every statement is a call
+// to a proc in this file or to fmt.Println (checked by the checker).
 write_statement :: proc(e: ^Emitter, stmt: ast.Stmt) {
-	s, is_expr := stmt.(^ast.Expr_Stmt)
-	if !is_expr {
-		return
-	}
-	call, is_call := s.expr.(^ast.Call_Expr)
-	if !is_call {
-		error_at(e, ast.expr_pos(s.expr), "only calls can be used as statements")
-		return
-	}
+	s := stmt.(^ast.Expr_Stmt)
+	call := s.expr.(^ast.Call_Expr)
 
-	#partial switch callee in call.callee {
-	case ^ast.Ident:
-		write_proc_call(e, call, callee)
-	case ^ast.Selector_Expr:
-		write_package_call(e, call, callee)
+	switch target in e.info.calls[call] {
+	case ^ast.Proc_Decl:
+		strings.write_string(&e.b, "    call void ")
+		write_name(e, e.name)
+		strings.write_string(&e.b, "::")
+		write_name(e, target.name.name)
+		strings.write_string(&e.b, "()\n")
+	case checker.Builtin:
+		switch target {
+		case .Println:
+			write_println(e, call)
+		}
 	case:
-		error_at(e, call.pos, "only calls to procs and to fmt.Println are supported in this version of Nido")
+		panic("emitter: a call the checker didn't resolve")
 	}
 }
 
-// write_proc_call writes a call to another proc in the file: `Greet()`.
-write_proc_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, callee: ^ast.Ident) {
-	if !(callee.name in e.procs) {
-		error_at(e, callee.pos, fmt.aprintf("unknown proc `%s`", callee.name, allocator = e.allocator))
-		return
-	}
-	if len(call.args) > 0 {
-		error_at(e, ast.expr_pos(call.args[0]), "procs can't take arguments yet")
-		return
-	}
-	strings.write_string(&e.b, "    call void ")
-	write_name(e, e.name)
-	strings.write_string(&e.b, "::")
-	write_name(e, callee.name)
-	strings.write_string(&e.b, "()\n")
-}
-
-// write_package_call writes a call such as `fmt.Println(...)`. Only
-// Println from core:fmt exists in milestone 1.
-write_package_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr) {
-	pkg, is_ident := callee.expr.(^ast.Ident)
-	if !is_ident {
-		error_at(e, callee.pos, "only calls to procs and to fmt.Println are supported in this version of Nido")
-		return
-	}
-	if !(pkg.name in e.fmt_names) {
-		error_at(e, pkg.pos, fmt.aprintf("`%s` is not an imported package", pkg.name, allocator = e.allocator))
-		return
-	}
-	if callee.field.name != "Println" {
-		error_at(e, callee.pos, "only `Println` from core:fmt is supported in this version of Nido")
-		return
-	}
-	write_println(e, call)
-}
-
-// write_println writes fmt.Println. Its arguments must be string literals,
-// so they are joined with spaces at compile time, as Go's Println does, and
-// printed with a single Console.WriteLine.
+// write_println writes fmt.Println. So far every argument is a constant, so
+// the arguments are joined with spaces at compile time, as Go's Println does,
+// and printed with a single Console.WriteLine.
 write_println :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	if len(call.args) == 0 {
 		strings.write_string(&e.b, WRITE_LINE_EMPTY)
@@ -259,17 +156,14 @@ write_println :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 
 	parts := make([dynamic]string, 0, len(call.args), e.allocator)
 	for arg in call.args {
-		lit, is_lit := arg.(^ast.Basic_Lit)
-		if !is_lit || (lit.kind != .String && lit.kind != .Raw_String) {
-			error_at(e, ast.expr_pos(arg), "in this version of Nido, fmt.Println only takes string literals")
-			return
+		value, is_constant := checker.value_of(e.info, arg)
+		assert(is_constant, "emitter: fmt.Println's arguments must be constants so far")
+		switch v in value {
+		case i128:
+			append(&parts, fmt.aprintf("%d", v, allocator = e.allocator))
+		case string:
+			append(&parts, v)
 		}
-		value, ok := lexer.unquote_string(lit.text, e.allocator)
-		if !ok {
-			error_at(e, lit.pos, "malformed string literal")
-			return
-		}
-		append(&parts, value)
 	}
 
 	joined := strings.join(parts[:], " ", e.allocator)

@@ -124,22 +124,24 @@ Hello, Nido!
 
 ## Where the code is
 
-Each part is a package under `src/`: `lexer`, `parser`, `ast`, `emitter`, `assembler`, `driver`, and `nido` (the command). Milestone 1 has no loader, metadata or checker yet; the emitter does the few checks milestone 1 needs. Each package has its tests next to it. `./test.sh` runs every suite (or the packages it is given) and exits with 1 if any fails; `odin test src/<package>` runs one.
+Each part is a package under `src/`: `lexer`, `parser`, `ast`, `checker`, `emitter`, `assembler`, `driver`, and `nido` (the command). There is no loader or metadata yet. Each package has its tests next to it. `./test.sh` runs every suite (or the packages it is given) and exits with 1 if any fails; `odin test src/<package>` runs one.
 
-## Milestone 1: how it works today
+## How it works today
 
-What milestone 1 can build, and the shortcuts it takes until later stages replace them.
+What the compiler can build so far, and the shortcuts it takes until later stages replace them.
 
 **Programs**
 
 - A program is a folder holding exactly one `.nido` file. Error positions don't carry a file name past the parser yet, so merging several files would lose which file an error is in; the loader (part 4) lifts this.
 - The program's name comes from the folder name (`hello-world` → `HelloWorld`, NIDO_DESIGN.md "Packages"), and its output goes to `folder/build/`: `Name.il`, `Name.runtimeconfig.json` and `Name.dll`.
-- `nido check` stops after syntax errors without running the emitter, so one typo doesn't cause a cascade.
+- Each stage runs only if the one before it found no errors: syntax errors stop before the checker, and checker errors before the emitter, so one typo doesn't cause a cascade.
 
-**The emitter stands in for the checker**
+**The checker**
 
-- There is no checker yet, so the emitter makes the few checks milestone 1 needs: a `Main` proc exists, proc names are unique, a statement is a call, called procs exist and take no arguments, and only `core:fmt` is imported.
-- **`fmt.Println` is built into the emitter.** `import "core:fmt"` only allows the name `fmt` (or its alias); no `core:fmt` package exists. `fmt.Println`'s arguments must be string literals, which the emitter joins with spaces at compile time and prints with one `Console.WriteLine`. Once the loader, procs with parameters and `dotnet:` imports exist, `core:fmt` becomes an ordinary Nido package and the special case is removed; programs don't change.
+- The checker (`src/checker`) makes every check about meaning: a `Main` proc exists, proc names are unique, a statement is a call, called procs exist and take no arguments, only `core:fmt` is imported, and values have valid types. The emitter only runs on a program the checker accepted, and reports no errors of its own.
+- Its results are side tables (`checker.Info`): each expression's type, each constant's value, and what each call refers to (a proc in the file, or the built-in `fmt.Println`). See "Decisions".
+- So far the only types are `int` and `string`, and the only values are integer and string literals. An integer literal's type is `int` (32 bits), so a larger literal is an error.
+- **`fmt.Println` is built into the checker and emitter.** `import "core:fmt"` only allows the name `fmt` (or its alias); no `core:fmt` package exists. While every argument is a constant, the emitter joins them with spaces at compile time and prints them with one `Console.WriteLine`. Once the loader, procs with parameters and `dotnet:` imports exist, `core:fmt` becomes an ordinary Nido package and the special case is removed; programs don't change.
 
 **IL conventions**
 

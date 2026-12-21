@@ -294,17 +294,17 @@ An expression statement must be a call; this is checked by the checker, not the 
 ```
 Expr         = PrimaryExpr .
 PrimaryExpr  = Operand { Selector | Arguments } .
-Operand      = identifier | string_lit .
+Operand      = identifier | int_lit | string_lit .
 Selector     = "." identifier .
 Arguments    = "(" [ ExprList [ "," ] ] ")" .
 ExprList     = Expr { "," Expr } .
 ```
 
-A trailing comma is allowed in argument lists, which matters once arguments span several lines.
+A trailing comma is allowed in argument lists, which matters once arguments span several lines. Integer literals were added in milestone 2.
 
 ### Milestone 1 notes
 
-- There is no checker yet, so the emitter recognizes `fmt.Println` with string arguments directly and emits a call to `System.Console.WriteLine`. Once `core:fmt` exists it is an ordinary package.
+- The checker recognizes `fmt.Println` directly, and the emitter turns it into a call to `System.Console.WriteLine`. Once `core:fmt` exists it is an ordinary package.
 - The root package must declare `Main`; without it, building is an error.
 - Only `core:fmt` can be imported, under any alias; any other import is an error at the `import`.
 - Because a line starting with `.` continues the line before (see "Newlines"), a block's first line can't start with `.`: it would join the proc's header line. No statement can start with `.`, so this only affects invalid code, but the error then points at the header.

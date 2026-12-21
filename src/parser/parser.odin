@@ -324,14 +324,14 @@ parse_expr :: proc(p: ^Parser) -> ast.Expr {
 }
 
 // PrimaryExpr = Operand { Selector | Arguments } .
-// Operand     = identifier | string_lit .
+// Operand     = identifier | int_lit | string_lit .
 // Selector    = "." identifier .
 parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 	expr: ast.Expr
 	#partial switch p.tok.kind {
 	case .Ident:
 		expr = parse_ident(p)
-	case .String, .Raw_String, .UTF8_String:
+	case .Int, .String, .Raw_String, .UTF8_String:
 		expr = parse_basic_lit(p)
 	case:
 		error_here(p, fmt.aprintf("expected an expression, got %s", describe(p, p.tok), allocator = p.allocator))

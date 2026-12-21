@@ -5,6 +5,7 @@ import "core:os"
 import "core:strings"
 import "core:unicode"
 import "../assembler"
+import "../checker"
 import "../emitter"
 import "../lexer"
 import "../parser"
@@ -168,8 +169,9 @@ report_at :: proc(diagnostics: ^[dynamic]Diagnostic, path, message: string) {
 }
 
 // compile runs the stages up to the emitter: it works out the program's
-// name, finds and reads its source file, parses it and emits IL. If parsing
-// fails, the emitter isn't run, so one syntax error doesn't cause a cascade.
+// name, finds and reads its source file, parses it, checks it and emits IL.
+// Each stage runs only if the one before it found no errors, so one mistake
+// doesn't cause a cascade.
 @(private)
 compile :: proc(dir: string, allocator := context.allocator) -> (name: string, il: string, diagnostics: [dynamic]Diagnostic) {
 	diagnostics = make([dynamic]Diagnostic, allocator)
@@ -211,10 +213,14 @@ compile :: proc(dir: string, allocator := context.allocator) -> (name: string, i
 		return
 	}
 
-	emit_errors: [dynamic]emitter.Error
-	il, emit_errors = emitter.emit_file(file, name, allocator)
-	for e in emit_errors {
+	info, check_errors := checker.check_file(file, allocator)
+	for e in check_errors {
 		report(&diagnostics, src_path, e.pos, e.message)
 	}
+	if len(check_errors) > 0 {
+		return
+	}
+
+	il = emitter.emit_file(file, info, name, allocator)
 	return
 }

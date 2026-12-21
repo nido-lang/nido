@@ -4,6 +4,7 @@
 /emitter
 /assembler
 /driver
+/checker
 /nido
 *.exe
 *.pdb

@@ -11,6 +11,7 @@ package emitter
 
 import "core:strings"
 import "core:testing"
+import "../checker"
 import "../parser"
 
 // The start of every program named "Hello", up to the opening `{` of its class.
@@ -87,53 +88,27 @@ with_fmt :: proc(stmts: string) -> string {
 	return strings.concatenate({"import \"core:fmt\"\nMain :: proc()\n\t", stmts, "\n;"}, context.temp_allocator)
 }
 
-// emit_src parses and emits `src` as the program "Hello". Parse errors fail
-// the test, since these tests are about the emitter.
-emit_src :: proc(t: ^testing.T, src: string, loc := #caller_location) -> (string, [dynamic]Error) {
+// emit_src parses, checks and emits `src` as the program "Hello". Parse and
+// check errors fail the test, since these tests are about the emitter; the
+// errors themselves are tested in the parser's and checker's tests.
+emit_src :: proc(t: ^testing.T, src: string, loc := #caller_location) -> string {
 	file, parse_errors := parser.parse_file(src)
 	for e in parse_errors {
 		testing.expectf(t, false, "src %q: parse error at %d:%d: %s", src, e.pos.line, e.pos.column, e.message, loc = loc)
 	}
-	return emit_file(file, "Hello")
+	info, check_errors := checker.check_file(file)
+	for e in check_errors {
+		testing.expectf(t, false, "src %q: check error at %d:%d: %s", src, e.pos.line, e.pos.column, e.message, loc = loc)
+	}
+	return emit_file(file, info, "Hello")
 }
 
 expect_il :: proc(t: ^testing.T, src, want: string, loc := #caller_location) {
 	context.allocator = context.temp_allocator
 	defer free_all(context.temp_allocator)
 
-	il, errors := emit_src(t, src, loc)
-	for e in errors {
-		testing.expectf(t, false, "src %q: unexpected error at %d:%d: %s", src, e.pos.line, e.pos.column, e.message, loc = loc)
-	}
+	il := emit_src(t, src, loc)
 	testing.expectf(t, il == want, "src %q\n--- got ---\n%s--- want ---\n%s", src, il, want, loc = loc)
-}
-
-// expect_emit_message expects an error at line:column with exactly the given message.
-expect_emit_message :: proc(t: ^testing.T, src: string, line, column: int, message: string, loc := #caller_location) {
-	context.allocator = context.temp_allocator
-	defer free_all(context.temp_allocator)
-
-	_, errors := emit_src(t, src, loc)
-	for e in errors {
-		if e.pos.line == line && e.pos.column == column {
-			testing.expectf(t, e.message == message, "src %q at %d:%d\n  got:  %s\n  want: %s", src, line, column, e.message, message, loc = loc)
-			return
-		}
-	}
-	testing.expectf(t, false, "src %q: want an error at %d:%d, got %v", src, line, column, errors[:], loc = loc)
-}
-
-expect_emit_error :: proc(t: ^testing.T, src: string, line, column: int, loc := #caller_location) {
-	context.allocator = context.temp_allocator
-	defer free_all(context.temp_allocator)
-
-	_, errors := emit_src(t, src, loc)
-	for e in errors {
-		if e.pos.line == line && e.pos.column == column {
-			return
-		}
-	}
-	testing.expectf(t, false, "src %q: want an error at %d:%d, got %v", src, line, column, errors[:], loc = loc)
 }
 
 // --- Step 1: the IL skeleton ------------------------------------------------
@@ -161,7 +136,8 @@ program_name_sets_assembly_and_class :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
 	file, _ := parser.parse_file("Main :: proc()\n;")
-	il, _ := emit_file(file, "Demo")
+	info, _ := checker.check_file(file)
+	il := emit_file(file, info, "Demo")
 	testing.expect(t, strings.contains(il, ".assembly 'Demo'\n"), "want `.assembly 'Demo'`")
 	testing.expect(t, strings.contains(il, ".module 'Demo.dll'\n"), "want `.module 'Demo.dll'`")
 	testing.expect(t, strings.contains(il, ".class public abstract sealed auto ansi 'Demo'\n"), "want class 'Demo'")
@@ -176,28 +152,6 @@ names_that_are_il_keywords :: proc(t: ^testing.T) {
 		method("assembly", "add", false, ""),
 		method("assembly", "ret", false, ""),
 	))
-}
-
-@(test)
-missing_main :: proc(t: ^testing.T) {
-	expect_emit_error(t, "Greet :: proc()\n;", 1, 1)
-	expect_emit_error(t, "main :: proc()\n;", 1, 1) // must be `Main`
-	expect_emit_error(t, "", 1, 1)
-}
-
-@(test)
-messages_have_no_special_cases :: proc(t: ^testing.T) {
-	// A `main` gets the same error as no Main at all, and a missing fmt
-	// import the same error as any unknown package (NIDO_DESIGN.md,
-	// "Compiler messages").
-	expect_emit_message(t, "main :: proc()\n;", 1, 1, "the program needs a `Main` proc to start from")
-	expect_emit_message(t, "Main :: proc()\n\tfmt.Println(\"x\")\n;", 2, 2, "`fmt` is not an imported package")
-	expect_emit_message(t, with_fmt(`con.WriteLine("x")`), 3, 2, "`con` is not an imported package")
-}
-
-@(test)
-duplicate_procs :: proc(t: ^testing.T) {
-	expect_emit_error(t, "Main :: proc()\n;\nMain :: proc()\n;", 3, 1)
 }
 
 // --- Step 2: string literals ------------------------------------------------
@@ -269,6 +223,15 @@ println_joins_arguments_with_spaces :: proc(t: ^testing.T) {
 }
 
 @(test)
+println_integers :: proc(t: ^testing.T) {
+	// Every argument is still a constant, so the whole line is joined at
+	// compile time, integers written in decimal.
+	expect_il(t, with_fmt("fmt.Println(42)"), class_with(main_method(println(`"42"`))))
+	expect_il(t, with_fmt("fmt.Println(\"a\", 42, 0xFF, 1_000, 0b101)"), class_with(main_method(println(`"a 42 255 1000 5"`))))
+	expect_il(t, with_fmt("fmt.Println(2147483647, 0)"), class_with(main_method(println(`"2147483647 0"`))))
+}
+
+@(test)
 println_without_arguments :: proc(t: ^testing.T) {
 	expect_il(t, with_fmt("fmt.Println()"),
 		class_with(main_method("    call void [System.Console]System.Console::WriteLine()\n")))
@@ -294,32 +257,4 @@ calls_to_other_procs :: proc(t: ^testing.T) {
 		method("public", "Greet", false, println(`"hi"`)),
 		method("assembly", "helper", false, ""),
 	))
-}
-
-@(test)
-unsupported_imports :: proc(t: ^testing.T) {
-	// Only core:fmt exists in milestone 1; anything else is an error at the
-	// import, rather than being silently ignored.
-	expect_emit_error(t, "import con \"dotnet:System.Console\"\nMain :: proc()\n;", 1, 1)
-	expect_emit_error(t, "import \"combat\"\nMain :: proc()\n;", 1, 1)
-	expect_emit_error(t, "import \"core:strings\"\nMain :: proc()\n;", 1, 1)
-}
-
-@(test)
-statement_errors :: proc(t: ^testing.T) {
-	// fmt used without importing it.
-	expect_emit_error(t, "Main :: proc()\n\tfmt.Println(\"x\")\n;", 2, 2)
-	// Unknown proc.
-	expect_emit_error(t, with_fmt("foo()"), 3, 2)
-	// Arguments must be string literals in milestone 1.
-	expect_emit_error(t, with_fmt("fmt.Println(x)"), 3, 14)
-	// A statement must be a call.
-	expect_emit_error(t, with_fmt("fmt"), 3, 2)
-	expect_emit_error(t, with_fmt(`"text"`), 3, 2)
-	// Only Println from core:fmt.
-	expect_emit_error(t, with_fmt(`fmt.Printf("x")`), 3, 2)
-	// Other packages aren't supported yet.
-	expect_emit_error(t, with_fmt(`con.WriteLine("x")`), 3, 2)
-	// Procs can't take arguments yet.
-	expect_emit_error(t, "import \"core:fmt\"\nMain :: proc()\n\tGreet(\"x\")\n;\nGreet :: proc()\n;", 3, 8)
 }
