@@ -5,7 +5,7 @@ The formal grammar of Nido. The language's meaning is specified in [NIDO_DESIGN.
 **Status:**
 
 - **Part 1, lexical grammar:** complete for the whole language as designed. It is settled up front because keywords, tokens and newline rules are global and painful to change later.
-- **Part 2, syntax:** covers only what has been built. It currently covers the first milestone and grows feature by feature, in the build order.
+- **Part 2, syntax:** covers only what has been built. It currently covers milestones 1 and 2 and grows feature by feature, in the build order.
 
 ## Notation
 
@@ -234,15 +234,20 @@ Assignment (`=`, `+=`, …) and declaration (`:=`, `::`) are statements, not exp
 
 Part 2 grows with the compiler. Each section says which milestone it belongs to. In productions, `NL` stands for one `NEWLINE` token, and `EOF` for the end of the file.
 
-## Milestone 1: Hello, world
+## The syntax so far
 
-Enough to parse:
+Everything milestones 1 and 2 can parse: hello world (milestone 1), and values, operators, variables and constants (milestone 2), as in [examples/calculator](examples/calculator/main.nido):
 
 ```odin
 import "core:fmt"
 
+const TaxRate := 0.25
+
 Main :: proc()
-	fmt.Println("Hello!")
+	price := 12.5
+	quantity := 4
+	total :: price * f64(quantity) * (1 + TaxRate)
+	fmt.Println("Total:", total, total > 50 ? "big" : "small")
 ;
 ```
 
@@ -321,7 +326,7 @@ A trailing comma is allowed in argument lists, which matters once arguments span
 
 Binary operators bind according to the precedence table in Part 1, and operators of equal precedence group left: `1 - 2 - 3` is `(1 - 2) - 3`. The conditional expression binds loosest and groups right: `a ? 1 : b ? 2 : 3` is `a ? 1 : (b ? 2 : 3)`, and its branches may hold further conditional expressions. Parentheses only group; they leave no node in the tree. A conversion such as `f64(x)` has the same syntax as a call; the checker tells them apart by what the name refers to. Integer and decimal literals, `true`, `false`, `zero`, operators, the conditional expression and parentheses were added in milestone 2.
 
-### Milestone 1 notes
+### Notes
 
 - The checker recognizes `fmt.Println` directly, and the emitter turns it into a call to `System.Console.WriteLine`. Once `core:fmt` exists it is an ordinary package.
 - The root package must declare `Main`; without it, building is an error.
@@ -330,13 +335,15 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 ## Planned sections
 
-Added in the build order from [COMPILER_DESIGN.md](COMPILER_DESIGN.md):
+Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-1. **Expressions and locals:** all literals, unary and binary operators, the conditional expression, `:=`, `=`, `::`, `const`, typed declarations, `if`/`else if`/`else`, `for` (ranges with `step`, `for cond`, bare `for`), `break`, `again`, labels, one-line `do` forms.
-2. **Procs and structs:** parameters and return types, `=>` bodies, `return`, multiple returns, methods (`Type.Name`), `static`, `self`, struct declarations, struct literals, `new`, `^T`, `&`, `defer`, `zero`, and `as` declarations (aliases and `distinct`).
-3. **Types in general:** slice, map and fixed-array types and literals, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`.
-4. **Interfaces and errors:** interface declarations, type switches (`switch v in x`), `x.(T)`, `or_return`, `or_else`, `try`.
-5. **Procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`).
+- **Milestone 3, control flow:** `if`/`else if`/`else`, every `for` form (ranges with `step`, `for cond`, bare `for`), `break`, `again`, labels, one-line `do` forms.
+- **Milestone 4, procs:** parameters and return types, `func`, `=>` bodies, `return`, multiple returns, and declarations with several names (`a, b := 1, 2`).
+- **Milestone 5, structs:** struct declarations and literals, methods (`Type.Name`), `static`, `self`, `new`, `^T`, `&`, `defer`, and `as` declarations (aliases and `distinct`).
+- **Milestone 6, .NET:** `dotnet:` imports.
+- **Milestone 8, more types:** slice, map and fixed-array types and literals, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`.
+- **Milestone 9, interfaces and errors:** interface declarations, type switches (`switch v in x`), `x.(T)`, `or_return`, `or_else`, `try`.
+- **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`).
 
 ## Open questions
 

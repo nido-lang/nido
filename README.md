@@ -10,7 +10,7 @@ Main :: proc()
 ;
 ```
 
-**Status:** milestone 1. The pipeline works end to end, from source to a program that runs on .NET 10, for a small subset: imports of `core:fmt`, procs without parameters, and calls to `fmt.Println` with string literals or to other procs. Everything else in the design is still to come.
+**Status:** milestone 2 of 10. Programs compile to .NET 10 and run, with: every number type (`int`, `i8`–`i64`, `u8`–`u64`, `f32`, `f64`), `bool` and `string`; arithmetic, bitwise, comparison and logical operators, the conditional expression `a ? b : c` and conversions such as `f64(x)`; variables (`:=`, `::`, `=`, `+=` and the like, typed declarations), constants and `zero`; procs without parameters; and `fmt.Println` with any of these values. A program crash prints the error and exits with code 2. Control flow (`if`, `for`) comes next; the rest of the design follows milestone by milestone (see [COMPILER_DESIGN.md](COMPILER_DESIGN.md), "Development plan").
 
 ## Documents
 

@@ -1,0 +1,29 @@
+import "core:fmt"
+
+const TaxRate := 0.25
+
+Main :: proc()
+	// Numbers and arithmetic
+	a := 17
+	b := 5
+	fmt.Println(a + b, a - b, a * b, a / b, a % b)
+
+	// Decimals, and converting between number types
+	price := 12.5
+	quantity := 4
+	subtotal := price * f64(quantity)
+	total :: subtotal + subtotal * TaxRate
+	fmt.Println("Total:", total)
+
+	// Comparisons and logic
+	fmt.Println(a > b, a == b, !(a < b) && b != 0)
+	bigger := a > b ? a : b
+	fmt.Println("Bigger:", bigger)
+
+	// Bits, large integers and strings
+	fmt.Println(1 << 4, 0xFF & 0x0F, ~0)
+	big: i64 = 3_000_000_000
+	fmt.Println(big * 2)
+	name := "Nido"
+	fmt.Println("Hello, " + name + "!")
+;

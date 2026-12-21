@@ -1,0 +1,7 @@
+22 12 85 3 2
+Total: 62.5
+true false true
+Bigger: 17
+16 15 -1
+6000000000
+Hello, Nido!

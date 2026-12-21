@@ -48,7 +48,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | # | Adds | Target program |
 | --- | --- | --- |
 | 1 | The pipeline end to end: `Main`, procs without parameters, `fmt.Println` with string literals | Hello world (done) |
-| 2 | **A first checker** (part 6): names and types. `int`, `f64`, `bool` and `string` values, variables (`:=`, `=`, `::`, `const`), arithmetic and comparisons, and printing any of these | A calculator |
+| 2 | **A first checker** (part 6): names and types. `int`, `f64`, `bool` and `string` values, variables (`:=`, `=`, `::`, `const`), arithmetic and comparisons, and printing any of these | A calculator (done) |
 | 3 | Control flow: `if`/`else if`/`else`, every `for` form, `break`, `again`, labels | FizzBuzz |
 | 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes |
 | 5 | Structs, methods, `^T`, `&`, `new`, `as` declarations (aliases and `distinct`) | A small bank or game |
@@ -61,15 +61,15 @@ Each milestone adds one usable slice of the language through every stage, and is
 - **The checker arrives in milestone 2** because the emitter can't write IL for anything past string literals without types: `a + b` is the `add` instruction for numbers but `String.Concat` for strings, `fmt.Println(x)` calls a different `WriteLine` for each type, and .NET requires every local's type up front. It starts small and each later milestone adds its own rules.
 - **A short metadata experiment comes right after milestone 2:** reading one .NET assembly's types from Odin, through the planned C# helper, to find problems in the riskiest piece while they are cheap to fix. It is throwaway work that informs milestone 6.
 
-### Milestone 2: a first checker
+### Milestone 2: a first checker (done)
 
-Agreed 2026-12-21. The language decisions it needed are in NIDO_DESIGN.md: printing ("Printing (`core:fmt`)"), integer overflow, division by zero, conversions and constant precision ("Built-in types" and "Declarations"), and string operators ("Strings").
+Agreed and finished 2026-12-21; the calculator is [examples/calculator](examples/calculator/main.nido). The language decisions it needed are in NIDO_DESIGN.md: printing ("Printing (`core:fmt`)"), integer overflow, division by zero, conversions and constant precision ("Built-in types" and "Declarations"), and string operators ("Strings").
 
 **In scope:** a first checker (names, types and the rules for this milestone's features); every number type (`i8`–`u64`, `f32`, `f64`, `int`, `uint`), `bool` and `string`; local variables (`:=`, `=`, `::`, typed declarations) and `const` at the top level and inside procs; arithmetic, bitwise, comparison and logical operators; `x ? a : b`; `zero`; conversions such as `f64(x)`; `fmt.Println` with any of these values; and the generated entry point with the crash catch-all, since integer division by zero can now crash.
 
 **Not in scope:** global `:=` and `::` variables, which need `__init()`; `fmt.Print` and formatted printing; deciding whether unused variables are an error.
 
-**Target program,** added to `examples/calculator` once it works:
+**Target program,** now `examples/calculator`:
 
 ```odin
 import "core:fmt"
