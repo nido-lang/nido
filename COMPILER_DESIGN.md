@@ -53,7 +53,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes |
 | 5 | Structs, methods, `^T`, `&`, `new`, `as` declarations (aliases and `distinct`) | A small bank or game |
 | 6 | **`dotnet:` imports**: the metadata helper and metadata (part 5) | Reading and writing a file |
-| 7 | Multiple files and packages: the loader (part 4), and `core:fmt` as a real Nido package | A multi-package project |
+| 7 | Multiple files and packages: the loader (part 4), and `core:fmt` as a real Nido package (revisit when decimals switch to exponent form; see "Decisions") | A multi-package project |
 | 8 | Slices, maps, fixed arrays, enums, `switch` | Word count |
 | 9 | Interfaces, type switches, errors as values, `or_return`, `or_else`, `try`, `defer` | A config file parser |
 | 10 | Proc values and closures | Sorting with a callback |
@@ -176,6 +176,8 @@ Places where the compiler doesn't yet follow the design; each says where it will
 ## Decisions
 
 - **The checker records its results in side tables** (decided 2026-12-21). It returns tables mapping each AST node to its type and each name to the declaration it refers to, the way Go's `go/types` does, rather than filling in fields on the nodes, as Odin's compiler does. The `ast` package then stays a plain description of the source and never depends on the checker's type definitions; the checker depends on `ast`, never the reverse. A node the checker hasn't typed, for example after an error, has no entry rather than an empty field. The cost is a table lookup where the emitter needs a type.
+
+- **Decimals switch to exponent form following .NET's rule, not Go's** (decided 2026-12-21, to revisit in milestone 7). `fmt.Println` writes values up to about 10¹⁵ in full (`1000000`, `123456789012345`) and only very large or small ones as `1e+20` or `1e-05`; Go already switches at a million (`1e+06`). .NET's rule is more readable for everyday values and needs no extra code. Matching Go exactly needs a formatter of Nido's own, which is much easier to write in Nido once `core:fmt` is a real package, alongside `fmt.Printf`'s `%g`, `%e` and `%f`.
 
 ## Open decisions
 
