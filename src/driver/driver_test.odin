@@ -253,6 +253,80 @@ build_and_run_hello_world :: proc(t: ^testing.T) {
 	testing.expectf(t, string(stdout) == "Hello!\n", "output %q", string(stdout))
 }
 
+// run_program builds the program in a temp project and runs it with
+// dotnet. `ok` is false (and the test skipped, with a log message) when
+// ilasm or dotnet can't be found.
+run_program :: proc(t: ^testing.T, src: string, loc := #caller_location) -> (stdout, stderr: string, exit_code: int, ok: bool) {
+	if _, found, _ := assembler.find_ilasm(context.temp_allocator); !found {
+		log.warn("skipped: Microsoft's ilasm was not found")
+		return
+	}
+	dir, parent := make_project(t, "prog", {{"prog.nido", src}})
+	defer os.remove_all(parent)
+
+	result := build(dir, context.temp_allocator)
+	for d in result.diagnostics {
+		testing.expectf(t, false, "unexpected: %s", format_diagnostic(d, context.temp_allocator), loc = loc)
+	}
+	if len(result.diagnostics) > 0 {
+		return
+	}
+	state, out, err_out, err := os.process_exec({command = {"dotnet", result.dll_path}}, context.temp_allocator)
+	if err != nil {
+		log.warnf("skipped running: dotnet could not be started: %v", err)
+		return
+	}
+	return string(out), string(err_out), state.exit_code, true
+}
+
+@(test)
+build_and_run_variables :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	a := 17
+	b := 5
+	fmt.Println(a + b, a - b, a * b, a / b, a % b)
+	fmt.Println(a > b, a == b, !(a < b) && b != 0)
+	fmt.Println(-a, ~a, a << 2, -a >> 1, a & 3, a | 8, a ~ 1, a &~ 1)
+	c := a
+	c += 1
+	c *= 2
+	fmt.Println(c)
+	s := "x"
+	empty: string
+	flag: bool
+	n: int
+	fmt.Println(s, empty, flag, n)
+	z := 0
+	fmt.Println(z != 0 && 10 / z > 1, z == 0 || 10 / z > 1)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "22 12 85 3 2\ntrue false true\n-17 -18 68 -9 1 25 16 16\n36\nx  false 0\nfalse true\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
+division_by_zero_panics :: proc(t: ^testing.T) {
+	// The crash catch-all prints the error to stderr and exits with code 2
+	// (NIDO_DESIGN.md, "Error handling").
+	defer free_all(context.temp_allocator)
+	src := "import \"core:fmt\"\n\nMain :: proc()\n\tz := 0\n\tfmt.Println(\"before\")\n\tfmt.Println(1 / z)\n\tfmt.Println(\"after\")\n;\n"
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	testing.expectf(t, code == 2, "exit code %d, want 2", code)
+	testing.expectf(t, stdout == "before\n", "stdout %q", stdout)
+	testing.expectf(t, strings.has_prefix(stderr, "panic: System.DivideByZeroException"), "stderr %q", stderr)
+}
+
 // --- Examples ---------------------------------------------------------------
 //
 // Every folder in examples/ is a program with an expected.txt holding exactly

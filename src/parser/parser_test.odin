@@ -149,7 +149,7 @@ proc_errors :: proc(t: ^testing.T) {
 	expect_error(t, "Main proc()\n;", 1, 6)     // missing `::`
 	expect_error(t, "Main :: proc(\n;", 2, 1)   // missing `)`
 	expect_error(t, "Main :: proc() ;", 1, 16)  // block must start on a new line
-	expect_error(t, "Main :: 5\n;", 1, 9)       // expected `proc`
+	expect_error(t, "Main :: )\n;", 1, 9)       // expected a value or `proc`
 	expect_error(t, "5", 1, 1)                  // not a declaration
 }
 
@@ -230,6 +230,53 @@ operator_errors :: proc(t: ^testing.T) {
 	expect_message(t, in_main("f((1 + 2)"), 3, 1, "expected `,` or `)` in the argument list, got `;`")
 	expect_message(t, in_main("f((1 + 2]"), 2, 10, "expected `)`, got `]`")
 	expect_message(t, in_main("f(1 * * 2)"), 2, 8, "expected an expression, got `*`")
+}
+
+@(test)
+variable_declarations :: proc(t: ^testing.T) {
+	// Trees: (var name : type = value), with `imm` for `::` and `const` for const.
+	expect_ast(t, in_main("x := 5"), main_tree("(var x = 5)"))
+	expect_ast(t, in_main("x :: 5"), main_tree("(imm x = 5)"))
+	expect_ast(t, in_main("x: int = 5"), main_tree("(var x : int = 5)"))
+	expect_ast(t, in_main("x: int"), main_tree("(var x : int)"))
+	expect_ast(t, in_main("x: int : 5"), main_tree("(imm x : int = 5)"))
+	// `x : = 5` and `x : : 5` are the same as `x := 5` and `x :: 5`.
+	expect_ast(t, in_main("x : = 5"), main_tree("(var x = 5)"))
+	expect_ast(t, in_main("x : : 5"), main_tree("(imm x = 5)"))
+	expect_ast(t, in_main("total := a + b * 2"), main_tree("(var total = (+ a (* b 2)))"))
+}
+
+@(test)
+const_declarations :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("const N := 5"), main_tree("(const N = 5)"))
+	expect_ast(t, in_main("const N: int = 5"), main_tree("(const N : int = 5)"))
+	expect_ast(t, "const TaxRate := 25\nMain :: proc()\n;", "(file (const TaxRate = 25) (proc Main))")
+}
+
+@(test)
+top_level_variables_parse :: proc(t: ^testing.T) {
+	// They parse; the checker reports that they aren't supported yet.
+	expect_ast(t, "Count := 0\nLimit :: 10\nMain :: proc()\n;", "(file (var Count = 0) (imm Limit = 10) (proc Main))")
+}
+
+@(test)
+assignments :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("x = 1"), main_tree("(= x 1)"))
+	expect_ast(t, in_main("x += 2 * y"), main_tree("(+= x (* 2 y))"))
+	expect_ast(t, "Main :: proc()\n\tx -= 1\n\tx *= 2\n\tx /= 3\n\tx %= 4\n\tx &= 5\n\tx |= 6\n\tx ~= 7\n\tx &~= 8\n\tx <<= 1\n\tx >>= 2\n;",
+		"(file (proc Main (-= x 1) (*= x 2) (/= x 3) (%= x 4) (&= x 5) (|= x 6) (~= x 7) (&~= x 8) (<<= x 1) (>>= x 2)))")
+	// Any expression parses on the left; the checker requires a variable.
+	expect_ast(t, in_main("f() = 1"), main_tree("(= (call f) 1)"))
+}
+
+@(test)
+declaration_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main("x : 5"), 2, 6, "expected a type, got `5`")
+	expect_message(t, in_main("const x"), 2, 9, "expected `:=` or `:` after `x`, got a new line")
+	expect_message(t, in_main("const x :: 5"), 2, 10, "expected `:=` or `:` after `x`, got `::`")
+	expect_message(t, in_main("const 5 := 1"), 2, 8, "expected a name after `const`, got `5`")
+	expect_message(t, in_main("x := "), 3, 1, "expected an expression, got `;`")
+	expect_message(t, in_main("x = 1 2"), 2, 8, "expected a new line after the statement, got `2`")
 }
 
 @(test)
@@ -356,7 +403,7 @@ keywords_are_not_names :: proc(t: ^testing.T) {
 
 @(test)
 error_messages :: proc(t: ^testing.T) {
-	expect_message(t, "Main proc()\n;", 1, 6, "expected `::`, got `proc`")
+	expect_message(t, "Main proc()\n;", 1, 6, "expected `::`, `:=` or `:` after `Main`, got `proc`")
 	expect_message(t, in_main(`f("a" "b")`), 2, 8, "expected `,` or `)` in the argument list, got `\"b\"`")
 	expect_message(t, "Main :: proc()", 1, 15, "expected `;` to close the block, got the end of the file")
 	expect_message(t, `import "a" "b"`, 1, 12, "expected a new line after the import, got `\"b\"`")

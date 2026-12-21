@@ -5,6 +5,7 @@ import "core:mem"
 import "core:strings"
 import "../ast"
 import "../checker"
+import "../lexer"
 
 // The emitter turns a checked syntax tree into IL text for ilasm: each proc
 // becomes a static method on one class, `Main` is the entry point, and calls
@@ -21,6 +22,14 @@ Emitter :: struct {
 	info:      ^checker.Info,
 	allocator: mem.Allocator,
 	name:      string, // the program's name: assembly and class
+
+	// The method being written: its body is collected separately so that its
+	// `.maxstack` (the most values it ever has on the stack) can be written
+	// first.
+	body:       strings.Builder,
+	stack:      int, // values on the stack at this point in the body
+	max_stack:  int,
+	next_label: int,
 }
 
 // emit_file writes IL for a whole program. `name` is the program's
@@ -48,6 +57,8 @@ emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator 
 		first = false
 		write_method(&e, d)
 	}
+	strings.write_byte(&e.b, '\n')
+	write_entry(&e)
 	strings.write_string(&e.b, "}\n")
 	return strings.to_string(e.b)
 }
@@ -93,8 +104,16 @@ write_header :: proc(e: ^Emitter) {
 }
 
 // write_method writes one proc as a static method. Public procs are
-// `public`; the rest are `assembly` (internal). `Main` is the entry point.
+// `public`; the rest are `assembly` (internal).
 write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
+	e.body = strings.builder_make(e.allocator)
+	e.stack, e.max_stack, e.next_label = 0, 0, 0
+	if d.body != nil {
+		for stmt in d.body.stmts {
+			write_statement(e, stmt, d)
+		}
+	}
+
 	name := d.name.name
 	access := "assembly"
 	if is_public(name) {
@@ -105,36 +124,142 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	strings.write_string(&e.b, " static void ")
 	write_name(e, name)
 	strings.write_string(&e.b, "() cil managed\n  {\n")
-	if name == "Main" {
-		strings.write_string(&e.b, "    .entrypoint\n")
-	}
-	strings.write_string(&e.b, "    .maxstack 8\n")
-	if d.body != nil {
-		for stmt in d.body.stmts {
-			write_statement(e, stmt)
+	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
+	if locals := e.info.locals[d]; len(locals) > 0 {
+		strings.write_string(&e.b, "    .locals init (")
+		for local, i in locals {
+			if i > 0 {
+				strings.write_string(&e.b, ", ")
+			}
+			strings.write_string(&e.b, il_type(local.type))
+			strings.write_byte(&e.b, ' ')
+			write_name(e, local.name)
 		}
+		strings.write_string(&e.b, ")\n")
 	}
+	strings.write_string(&e.b, strings.to_string(e.body))
 	strings.write_string(&e.b, "    ret\n  }\n")
+}
+
+// write_entry writes the program's real entry point, which calls Main inside
+// the crash catch-all: if anything throws, the error and its stack trace go
+// to stderr and the program exits with code 2 (NIDO_DESIGN.md, "Error
+// handling"). Catching the exception also makes .NET run any `finally`
+// blocks on the way up.
+write_entry :: proc(e: ^Emitter) {
+	strings.write_string(&e.b, `  .method private static void '__entry'() cil managed
+  {
+    .entrypoint
+    .maxstack 8
+    .locals init (class [System.Runtime]System.Exception)
+    .try
+    {
+      call void `)
+	write_name(e, e.name)
+	strings.write_string(&e.b, `::'Main'()
+      leave DONE
+    }
+    catch [System.Runtime]System.Exception
+    {
+      stloc 0
+      call class [System.Runtime]System.IO.TextWriter [System.Console]System.Console::get_Error()
+      ldstr "panic: "
+      ldloc 0
+      callvirt instance string [System.Runtime]System.Object::ToString()
+      call string [System.Runtime]System.String::Concat(string, string)
+      callvirt instance void [System.Runtime]System.IO.TextWriter::WriteLine(string)
+      ldc.i4 2
+      call void [System.Runtime]System.Environment::Exit(int32)
+      leave DONE
+    }
+  DONE:
+    ret
+  }
+`)
+}
+
+// il_type is a Nido type's name in IL.
+il_type :: proc(t: ^checker.Type) -> string {
+	#partial switch t.kind {
+	case .Int:    return "int32"
+	case .Bool:   return "bool"
+	case .String: return "string"
+	}
+	panic("emitter: a type with no IL name")
+}
+
+// --- Instructions -----------------------------------------------------------
+
+// op writes one instruction into the method body. `delta` is how it changes
+// the number of values on the stack (+1 for a push, -1 for a pop).
+op :: proc(e: ^Emitter, instruction: string, delta: int) {
+	strings.write_string(&e.body, "    ")
+	strings.write_string(&e.body, instruction)
+	strings.write_byte(&e.body, '\n')
+	e.stack += delta
+	e.max_stack = max(e.max_stack, e.stack)
+}
+
+opf :: proc(e: ^Emitter, delta: int, format: string, args: ..any) {
+	op(e, fmt.aprintf(format, ..args, allocator = e.allocator), delta)
+}
+
+new_label :: proc(e: ^Emitter) -> int {
+	e.next_label += 1
+	return e.next_label - 1
+}
+
+write_label :: proc(e: ^Emitter, label: int) {
+	fmt.sbprintf(&e.body, "  L%d:\n", label)
 }
 
 // --- Statements -------------------------------------------------------------
 
-WRITE_LINE_STRING :: "    call void [System.Console]System.Console::WriteLine(string)\n"
-WRITE_LINE_EMPTY :: "    call void [System.Console]System.Console::WriteLine()\n"
+WRITE_LINE_STRING :: "call void [System.Console]System.Console::WriteLine(string)"
+WRITE_LINE_EMPTY :: "call void [System.Console]System.Console::WriteLine()"
 
-// write_statement writes one statement. So far every statement is a call
-// to a proc in this file or to fmt.Println (checked by the checker).
-write_statement :: proc(e: ^Emitter, stmt: ast.Stmt) {
-	s := stmt.(^ast.Expr_Stmt)
-	call := s.expr.(^ast.Call_Expr)
+write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
+	switch s in stmt {
+	case ^ast.Expr_Stmt:
+		write_call(e, s.expr.(^ast.Call_Expr))
 
+	case ^ast.Var_Decl:
+		entity := e.info.defs[s]
+		if entity.kind == .Constant {
+			return // written in place wherever it is used
+		}
+		if s.value != nil {
+			write_expr(e, s.value)
+		} else {
+			write_zero(e, entity.type)
+		}
+		opf(e, -1, "stloc %d", entity.local)
+
+	case ^ast.Assign_Stmt:
+		entity := e.info.uses[s.target.(^ast.Ident)]
+		if s.op.kind == .Eq {
+			write_expr(e, s.value)
+		} else {
+			opf(e, +1, "ldloc %d", entity.local)
+			write_expr(e, s.value)
+			write_binary_op(e, checker.compound_base(s.op.kind))
+		}
+		opf(e, -1, "stloc %d", entity.local)
+	}
+}
+
+// write_call writes a call statement: a proc in this file or fmt.Println.
+write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	switch target in e.info.calls[call] {
 	case ^ast.Proc_Decl:
-		strings.write_string(&e.b, "    call void ")
-		write_name(e, e.name)
-		strings.write_string(&e.b, "::")
-		write_name(e, target.name.name)
-		strings.write_string(&e.b, "()\n")
+		b := strings.builder_make(e.allocator)
+		strings.write_string(&b, "call void ")
+		strings.write_byte(&b, '\'')
+		strings.write_string(&b, e.name)
+		strings.write_string(&b, "'::'")
+		strings.write_string(&b, target.name.name)
+		strings.write_string(&b, "'()")
+		op(e, strings.to_string(b), 0)
 	case checker.Builtin:
 		switch target {
 		case .Println:
@@ -145,34 +270,196 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt) {
 	}
 }
 
-// write_println writes fmt.Println. So far every argument is a constant, so
-// the arguments are joined with spaces at compile time, as Go's Println does,
-// and printed with a single Console.WriteLine.
+// write_println writes fmt.Println: its arguments joined with spaces, then a
+// new line, as Go's Println does. When every argument is a constant, the
+// line is joined at compile time; otherwise each argument is turned into
+// text while running and joined with String.Join.
 write_println :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
-	if len(call.args) == 0 {
-		strings.write_string(&e.b, WRITE_LINE_EMPTY)
+	switch len(call.args) {
+	case 0:
+		op(e, WRITE_LINE_EMPTY, 0)
+		return
+	case 1:
+		write_as_string(e, call.args[0])
+		op(e, WRITE_LINE_STRING, -1)
 		return
 	}
 
-	parts := make([dynamic]string, 0, len(call.args), e.allocator)
+	all_constant := true
 	for arg in call.args {
-		value, is_constant := checker.value_of(e.info, arg)
-		assert(is_constant, "emitter: fmt.Println's arguments must be constants so far")
-		switch v in value {
-		case i128:
-			append(&parts, fmt.aprintf("%d", v, allocator = e.allocator))
-		case bool:
-			append(&parts, "true" if v else "false")
-		case string:
-			append(&parts, v)
+		if _, is_constant := checker.value_of(e.info, arg); !is_constant {
+			all_constant = false
 		}
 	}
+	if all_constant {
+		parts := make([dynamic]string, 0, len(call.args), e.allocator)
+		for arg in call.args {
+			value, _ := checker.value_of(e.info, arg)
+			append(&parts, constant_text(e, value))
+		}
+		joined := strings.join(parts[:], " ", e.allocator)
+		op(e, strings.concatenate({"ldstr ", il_string_literal(joined, e.allocator)}, e.allocator), +1)
+		op(e, WRITE_LINE_STRING, -1)
+		return
+	}
 
-	joined := strings.join(parts[:], " ", e.allocator)
-	strings.write_string(&e.b, "    ldstr ")
-	strings.write_string(&e.b, il_string_literal(joined, e.allocator))
-	strings.write_byte(&e.b, '\n')
-	strings.write_string(&e.b, WRITE_LINE_STRING)
+	op(e, `ldstr " "`, +1)
+	opf(e, +1, "ldc.i4 %d", len(call.args))
+	op(e, "newarr [System.Runtime]System.String", 0)
+	for arg, i in call.args {
+		op(e, "dup", +1)
+		opf(e, +1, "ldc.i4 %d", i)
+		write_as_string(e, arg)
+		op(e, "stelem.ref", -3)
+	}
+	op(e, "call string [System.Runtime]System.String::Join(string, string[])", -1)
+	op(e, WRITE_LINE_STRING, -1)
+}
+
+// write_as_string pushes a value as the text fmt.Println prints for it.
+write_as_string :: proc(e: ^Emitter, arg: ast.Expr) {
+	if value, is_constant := checker.value_of(e.info, arg); is_constant {
+		op(e, strings.concatenate({"ldstr ", il_string_literal(constant_text(e, value), e.allocator)}, e.allocator), +1)
+		return
+	}
+	write_expr(e, arg)
+	#partial switch checker.type_of(e.info, arg).kind {
+	case .Int:
+		// The same digits on every computer: the invariant culture.
+		op(e, "call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()", +1)
+		op(e, "call string [System.Runtime]System.Convert::ToString(int32, class [System.Runtime]System.IFormatProvider)", -1)
+	case .Bool:
+		// `true` and `false`, not .NET's `True` and `False`.
+		is_true, done := new_label(e), new_label(e)
+		opf(e, -1, "brtrue L%d", is_true)
+		op(e, `ldstr "false"`, +1)
+		opf(e, 0, "br L%d", done)
+		write_label(e, is_true)
+		e.stack -= 1 // this path arrives without the "false"
+		op(e, `ldstr "true"`, +1)
+		write_label(e, done)
+	case .String:
+		// already text
+	}
+}
+
+// constant_text is how fmt.Println prints a constant.
+constant_text :: proc(e: ^Emitter, value: checker.Constant) -> string {
+	switch v in value {
+	case i128:   return fmt.aprintf("%d", v, allocator = e.allocator)
+	case bool:   return "true" if v else "false"
+	case string: return v
+	}
+	return ""
+}
+
+// --- Expressions ------------------------------------------------------------
+
+// write_expr pushes an expression's value. A constant is pushed directly,
+// however it was written.
+write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
+	if value, is_constant := checker.value_of(e.info, expr); is_constant {
+		write_constant(e, value)
+		return
+	}
+	#partial switch n in expr {
+	case ^ast.Ident:
+		opf(e, +1, "ldloc %d", e.info.uses[n].local)
+
+	case ^ast.Unary_Expr:
+		write_expr(e, n.operand)
+		#partial switch n.op.kind {
+		case .Sub: op(e, "neg", 0)
+		case .Xor: op(e, "not", 0)
+		case .Not:
+			op(e, "ldc.i4 0", +1)
+			op(e, "ceq", -1)
+		case .Add: // nothing to do
+		}
+
+	case ^ast.Binary_Expr:
+		#partial switch n.op.kind {
+		case .Cmp_And, .Cmp_Or:
+			write_logical(e, n)
+		case:
+			write_expr(e, n.left)
+			write_expr(e, n.right)
+			write_binary_op(e, n.op.kind)
+		}
+
+	case:
+		panic("emitter: an expression it can't write yet")
+	}
+}
+
+// write_logical writes `a && b` and `a || b`, which only work out `b` when
+// `a` doesn't already decide the answer.
+write_logical :: proc(e: ^Emitter, n: ^ast.Binary_Expr) {
+	decided, done := new_label(e), new_label(e)
+	write_expr(e, n.left)
+	if n.op.kind == .Cmp_And {
+		opf(e, -1, "brfalse L%d", decided) // false && anything is false
+	} else {
+		opf(e, -1, "brtrue L%d", decided) // true || anything is true
+	}
+	write_expr(e, n.right)
+	opf(e, 0, "br L%d", done)
+	write_label(e, decided)
+	e.stack -= 1 // this path arrives without `b`
+	op(e, "ldc.i4 0" if n.op.kind == .Cmp_And else "ldc.i4 1", +1)
+	write_label(e, done)
+}
+
+// write_binary_op writes the instruction for an operator on the two values
+// on the stack.
+write_binary_op :: proc(e: ^Emitter, kind: lexer.Token_Kind) {
+	#partial switch kind {
+	case .Add: op(e, "add", -1)
+	case .Sub: op(e, "sub", -1)
+	case .Mul: op(e, "mul", -1)
+	case .Quo: op(e, "div", -1) // rounds toward zero; throws on division by zero
+	case .Mod: op(e, "rem", -1)
+	case .And: op(e, "and", -1)
+	case .Or:  op(e, "or", -1)
+	case .Xor: op(e, "xor", -1)
+	case .And_Not:
+		op(e, "not", 0)
+		op(e, "and", -1)
+	case .Shl: op(e, "shl", -1)
+	case .Shr: op(e, "shr", -1) // keeps the sign
+	case .Cmp_Eq: op(e, "ceq", -1)
+	case .Lt:     op(e, "clt", -1)
+	case .Gt:     op(e, "cgt", -1)
+	case .Not_Eq, .Lt_Eq, .Gt_Eq:
+		// The opposite comparison, then `not`: a <= b is !(a > b).
+		#partial switch kind {
+		case .Not_Eq: op(e, "ceq", -1)
+		case .Lt_Eq:  op(e, "cgt", -1)
+		case .Gt_Eq:  op(e, "clt", -1)
+		}
+		op(e, "ldc.i4 0", +1)
+		op(e, "ceq", -1)
+	case:
+		panic("emitter: an operator it can't write")
+	}
+}
+
+write_constant :: proc(e: ^Emitter, value: checker.Constant) {
+	switch v in value {
+	case i128:   opf(e, +1, "ldc.i4 %d", v)
+	case bool:   op(e, "ldc.i4 1" if v else "ldc.i4 0", +1)
+	case string: op(e, strings.concatenate({"ldstr ", il_string_literal(v, e.allocator)}, e.allocator), +1)
+	}
+}
+
+// write_zero pushes a type's zero value. A string's is null, which Nido
+// treats exactly as "" (NIDO_DESIGN.md, "Strings").
+write_zero :: proc(e: ^Emitter, t: ^checker.Type) {
+	#partial switch t.kind {
+	case .Int, .Bool: op(e, "ldc.i4 0", +1)
+	case .String:     op(e, "ldnull", +1)
+	case:             panic("emitter: a type with no zero value yet")
+	}
 }
 
 // --- String literals --------------------------------------------------------

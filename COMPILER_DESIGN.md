@@ -141,12 +141,17 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 - The checker (`src/checker`) makes every check about meaning: a `Main` proc exists, proc names are unique, a statement is a call, called procs exist and take no arguments, only `core:fmt` is imported, and values have valid types. The emitter only runs on a program the checker accepted, and reports no errors of its own.
 - Its results are side tables (`checker.Info`): each expression's type, each constant's value, and what each call refers to (a proc in the file, or the built-in `fmt.Println`). See "Decisions".
 - So far the types are `int`, `bool` and `string`. Integer constants start **untyped**, as in Go: `2147483648 - 1` is worked out with 64-bit precision, and only the final value must fit `int` (32 bits), where it is used.
-- Every value is still a constant, so the checker works out each operator's result at compile time (constant folding), with Nido's rules: division rounds toward zero, `>>` keeps the sign, and dividing by a constant zero is an error. Arithmetic instructions in the IL, and the crash catch-all for division by zero, arrive with variables.
+- **Names and scopes.** Each name refers to an entity: a variable, a constant, a proc or a type. Scopes are nested: the built-in names (`int`, `bool`, `string`), the file's top level (procs and constants, usable before their declaration, in any order), and each proc's body (locals, usable only after their declaration). A local may shadow a top-level name. A constant defined in terms of itself is reported with its chain, `A` -> `B` -> `A`.
+- **Constants are worked out at compile time** (constant folding), with Nido's rules: division rounds toward zero, `>>` keeps the sign, and dividing by a constant zero is an error. A `const` is written in place wherever it is used and gets no local. An untyped constant next to a variable takes the variable's type, so `x + 3000000000` is an error when `x` is an `int`.
+- The side tables also record what each name refers to (`uses`), what each declaration declares (`defs`), and each proc's local variables in order (`locals`).
 - **`fmt.Println` is built into the checker and emitter.** `import "core:fmt"` only allows the name `fmt` (or its alias); no `core:fmt` package exists. While every argument is a constant, the emitter joins them with spaces at compile time and prints them with one `Console.WriteLine`. Once the loader, procs with parameters and `dotnet:` imports exist, `core:fmt` becomes an ordinary Nido package and the special case is removed; programs don't change.
 
 **IL conventions**
 
-- Each proc becomes a static method on one class named after the program; uppercase names are `public`, the rest `assembly`. `Main` is the entry point directly; the generated entry point with the crash catch-all comes with the first feature that can crash.
+- Each proc becomes a static method on one class named after the program; uppercase names are `public`, the rest `assembly`. Local variables become IL locals, numbered in declaration order. A declaration without a value stores the type's zero value explicitly (a `string`'s is null, which Nido treats as `""`).
+- **The generated entry point**, `'__entry'`, is the real `.entrypoint`: it calls `Main` inside the crash catch-all, which prints `panic: ` and the exception (with its stack trace) to stderr and exits with code 2.
+- `&&` and `||` evaluate their right side only when needed. A method's `.maxstack` is worked out while its body is written (at least 8).
+- **`fmt.Println`** joins its arguments at compile time when all are constants. Otherwise each argument is turned into text while running, integers with the invariant culture and booleans as `true`/`false`, and the parts are joined with `String.Join`.
 - **Every name from Nido code or the program name is single-quoted** (`'Main'`, `'Hello'::'Greet'`), because a bare name that is also an IL keyword, such as a proc named `add`, is a syntax error for ilasm.
 - **String literals** are written plainly when they are printable ASCII without `"` or `\`, and otherwise as their UTF-16 bytes (`ldstr bytearray (E9 00)`), so no character can be misread as an escape.
 - The IL references `System.Runtime` and `System.Console` version 10.0.0.0, with .NET's public key token `B0 3F 5F 7F 11 D5 0A 3A`.
@@ -158,6 +163,13 @@ Microsoft's ilasm ships as a NuGet package, not with the SDK. The assembler look
 **Parser error recovery**
 
 After an error the parser skips ahead and continues, so one mistake gives one message: a broken statement skips to the next line but never past the block's `;`, and a broken top-level declaration skips its whole body, up to its `;` or the next `name ::` or `import`.
+
+## Known gaps
+
+Places where the compiler doesn't yet follow the design; each says where it will be fixed.
+
+- **The smallest `int` divided by `-1` crashes** (.NET's `div` throws `OverflowException`), but the design says integer arithmetic wraps around. To fix with the sized number types (milestone 2, feature 4).
+- **Shift counts of 32 or more** use .NET's rule (the count is taken modulo 32), not Go's (the result is 0, or -1 for a negative value shifted right). Constant shifts are already worked out correctly. To fix with the sized number types (milestone 2, feature 4).
 
 ## Decisions
 

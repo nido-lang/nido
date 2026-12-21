@@ -36,6 +36,8 @@ write_file :: proc(b: ^strings.Builder, f: ^File) {
 
 write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 	switch d in decl {
+	case ^Var_Decl:
+		write_var_decl(b, d)
 	case ^Proc_Decl:
 		strings.write_string(b, "(proc ")
 		strings.write_string(b, d.name.name if d.name != nil else "<nil>")
@@ -51,10 +53,40 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 	}
 }
 
+// write_var_decl prints `(var name : type = value)`, with `imm` for `::`
+// and `const` for a const; the type and the value appear only if given.
+write_var_decl :: proc(b: ^strings.Builder, d: ^Var_Decl) {
+	switch d.kind {
+	case .Variable:  strings.write_string(b, "(var ")
+	case .Immutable: strings.write_string(b, "(imm ")
+	case .Constant:  strings.write_string(b, "(const ")
+	}
+	strings.write_string(b, d.name.name)
+	if d.type != nil {
+		strings.write_string(b, " : ")
+		write_expr(b, d.type)
+	}
+	if d.value != nil {
+		strings.write_string(b, " = ")
+		write_expr(b, d.value)
+	}
+	strings.write_byte(b, ')')
+}
+
 write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 	switch s in stmt {
 	case ^Expr_Stmt:
 		write_expr(b, s.expr)
+	case ^Var_Decl:
+		write_var_decl(b, s)
+	case ^Assign_Stmt:
+		strings.write_byte(b, '(')
+		strings.write_string(b, s.op.text)
+		strings.write_byte(b, ' ')
+		write_expr(b, s.target)
+		strings.write_byte(b, ' ')
+		write_expr(b, s.value)
+		strings.write_byte(b, ')')
 	case:
 		strings.write_string(b, "<nil>")
 	}

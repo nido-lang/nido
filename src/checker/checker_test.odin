@@ -61,10 +61,15 @@ with_fmt :: proc(stmts: string) -> string {
 	return strings.concatenate({"import \"core:fmt\"\nMain :: proc()\n\t", stmts, "\n;"}, context.temp_allocator)
 }
 
-// println_args returns the arguments of the first statement, which must be a
-// call such as fmt.Println(...).
+// println_args returns the arguments of Main's first statement, which must
+// be a call such as fmt.Println(...).
 println_args :: proc(file: ^ast.File) -> []ast.Expr {
-	p := file.decls[0].(^ast.Proc_Decl)
+	p: ^ast.Proc_Decl
+	for d in file.decls {
+		if proc_decl, is_proc := d.(^ast.Proc_Decl); is_proc && proc_decl.name.name == "Main" {
+			p = proc_decl
+		}
+	}
 	call := p.body.stmts[0].(^ast.Expr_Stmt).expr.(^ast.Call_Expr)
 	return call.args[:]
 }
@@ -195,7 +200,8 @@ expect_value :: proc(t: ^testing.T, expr: string, want: Constant, want_type: ^Ty
 	context.allocator = context.temp_allocator
 	defer free_all(context.temp_allocator)
 
-	src := strings.concatenate({"import \"core:fmt\"\nMain :: proc()\n\tfmt.Println(", expr, ")\n;"})
+	// N is a const that expressions may use.
+	src := strings.concatenate({"import \"core:fmt\"\nconst N := 5\nMain :: proc()\n\tfmt.Println(", expr, ")\n;"})
 	file, info, errors := check_src(t, src, loc)
 	for e in errors {
 		testing.expectf(t, false, "%s: unexpected error at %d:%d: %s", expr, e.pos.line, e.pos.column, e.message, loc = loc)
@@ -294,4 +300,93 @@ operator_type_errors :: proc(t: ^testing.T) {
 	expect_message(t, in_println("1 << -1"), 3, 19, "the shift count is negative")
 	// Strings get their operators later, in this milestone's string feature.
 	expect_message(t, in_println(`"a" + "b"`), 3, 14, "expected a number on the left of `+`, got a `string`")
+}
+
+// --- Variables --------------------------------------------------------------
+
+// in_main_fmt wraps statements in Main after `import "core:fmt"` and a Greet
+// proc to refer to. Statement n (from 1) is on line n + 2, after a tab.
+in_main_fmt :: proc(stmts: ..string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "import \"core:fmt\"\nMain :: proc()\n")
+	for s in stmts {
+		strings.write_byte(&b, '\t')
+		strings.write_string(&b, s)
+		strings.write_byte(&b, '\n')
+	}
+	strings.write_string(&b, ";\nGreet :: proc()\n;\n")
+	return strings.to_string(b)
+}
+
+@(test)
+variables_and_their_types :: proc(t: ^testing.T) {
+	expect_ok(t, in_main_fmt("x := 5", "b := true", "s := \"hi\"", "fmt.Println(x, b, s)"))
+	expect_ok(t, in_main_fmt("x: int = 5", "y: int", "z: bool = 1 < 2", "fmt.Println(x + y, z)"))
+	expect_ok(t, in_main_fmt("x :: 5", "y: string : \"a\"", "fmt.Println(x, y)"))
+	expect_ok(t, in_main_fmt("x := 1", "x = 2", "x += 3 * x", "x <<= 1", "fmt.Println(x)"))
+	// Locals may share a name with a proc; the local wins inside Main.
+	expect_ok(t, in_main_fmt("Greet := 1", "fmt.Println(Greet)"))
+}
+
+@(test)
+declaration_type_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main_fmt("x: bool = 5"), 3, 12, "expected a `bool`, got an `int`")
+	expect_message(t, in_main_fmt("x: int = \"a\""), 3, 11, "expected an `int`, got a `string`")
+	expect_message(t, in_main_fmt("x: int = 3000000000"), 3, 11, "`3000000000` doesn't fit in `int`")
+	expect_message(t, in_main_fmt("x: foo"), 3, 5, "`foo` is not declared")
+	expect_message(t, in_main_fmt("x: Greet"), 3, 5, "expected a type, got the proc `Greet`")
+	expect_message(t, in_main_fmt("y := 1", "x: y"), 4, 5, "expected a type, got the variable `y`")
+	expect_message(t, in_main_fmt("y := int"), 3, 7, "expected a value, got the type `int`")
+}
+
+@(test)
+names_in_scope :: proc(t: ^testing.T) {
+	expect_message(t, in_main_fmt("x := 1", "x := 2"), 4, 2, "`x` is already declared")
+	// A variable can't be used before, or in, its own declaration.
+	expect_message(t, in_main_fmt("fmt.Println(x)", "x := 1"), 3, 14, "`x` is not declared")
+	expect_message(t, in_main_fmt("x := x + 1"), 3, 7, "`x` is not declared")
+}
+
+@(test)
+assignment_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main_fmt("x := 1", "x = true"), 4, 6, "expected an `int`, got a `bool`")
+	expect_message(t, in_main_fmt("x :: 1", "x = 2"), 4, 2, "`x` can't be changed: it is declared with `::`")
+	expect_message(t, in_main_fmt("const N := 1", "N = 2"), 4, 2, "`N` can't be changed: it is a `const`")
+	expect_message(t, in_main_fmt("Greet = 1"), 3, 2, "expected a variable on the left of `=`, got the proc `Greet`")
+	expect_message(t, in_main_fmt("1 = 2"), 3, 2, "expected a variable on the left of `=`")
+	expect_message(t, in_main_fmt("s := \"a\"", "s += 1"), 4, 2, "expected a number on the left of `+=`, got a `string`")
+	expect_message(t, in_main_fmt("x := 1", "x += 3000000000"), 4, 7, "`3000000000` doesn't fit in `int`")
+}
+
+@(test)
+constants :: proc(t: ^testing.T) {
+	// A const's value is known at compile time, so uses of it fold.
+	expect_value(t, "N * 2", i128(10), t_int) // N is declared in the helper below
+	expect_ok(t, in_main_fmt("const Local := 7", "fmt.Println(Local)"))
+	expect_ok(t, "import \"core:fmt\"\nconst A := B + 1\nconst B := 2\nMain :: proc()\n\tfmt.Println(A)\n;")
+	// An untyped const stays untyped until it is used.
+	expect_ok(t, "import \"core:fmt\"\nconst Big := 3000000000\nMain :: proc()\n\tfmt.Println(Big - 2000000000)\n;")
+	expect_ok(t, in_main_fmt("const T: int = 5", "fmt.Println(T)"))
+}
+
+@(test)
+constant_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main_fmt("x := 1", "const y := x + 1"), 4, 13, "the value of a `const` must be known at compile time")
+	expect_message(t, "import \"core:fmt\"\nconst A := B\nconst B := A\nMain :: proc()\n;", 2, 7, "`A` is defined in terms of itself: `A` -> `B` -> `A`")
+	expect_message(t, "import \"core:fmt\"\nconst A := A + 1\nMain :: proc()\n;", 2, 7, "`A` is defined in terms of itself: `A` -> `A`")
+	expect_message(t, in_main_fmt("const T: bool = 1"), 3, 18, "expected a `bool`, got an `int`")
+}
+
+@(test)
+mixing_variables_and_constants :: proc(t: ^testing.T) {
+	// An untyped constant next to an `int` variable takes the type `int`.
+	expect_ok(t, in_main_fmt("x := 1", "fmt.Println(x + 2, 2 * x, x < 3, x == 1)"))
+	expect_message(t, in_main_fmt("x := 1", "fmt.Println(x + 3000000000)"), 4, 18, "`3000000000` doesn't fit in `int`")
+	expect_message(t, in_main_fmt("x := 1", "fmt.Println(x + true)"), 4, 18, "expected a number on the right of `+`, got a `bool`")
+}
+
+@(test)
+global_variables_are_not_supported_yet :: proc(t: ^testing.T) {
+	expect_message(t, "Count := 0\nMain :: proc()\n;", 1, 1, "global variables are not supported in this version of Nido")
+	expect_message(t, "Limit :: 10\nMain :: proc()\n;", 1, 1, "global variables are not supported in this version of Nido")
 }

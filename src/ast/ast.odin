@@ -27,6 +27,7 @@ Import :: struct {
 
 Decl :: union {
 	^Proc_Decl,
+	^Var_Decl, // only `const` is supported at the top level so far
 }
 
 // Name :: proc() <block>
@@ -34,6 +35,22 @@ Proc_Decl :: struct {
 	pos:  Pos, // the name
 	name: ^Ident,
 	body: ^Block,
+}
+
+Var_Kind :: enum u8 {
+	Variable,  // x := 5, x: int = 5, x: int
+	Immutable, // x :: 5, x: int : 5
+	Constant,  // const x := 5, const x: int = 5
+}
+
+// A variable or constant declaration. `type` is nil when it is inferred from
+// the value, and `value` is nil when there is none (the zero value).
+Var_Decl :: struct {
+	pos:   Pos, // start of the declaration: the name, or `const`
+	kind:  Var_Kind,
+	name:  ^Ident,
+	type:  Expr,
+	value: Expr,
 }
 
 // --- Statements -------------------------------------------------------------
@@ -47,6 +64,16 @@ Block :: struct {
 
 Stmt :: union {
 	^Expr_Stmt,
+	^Var_Decl,
+	^Assign_Stmt,
+}
+
+// target op value, where op is `=` or a compound form such as `+=`.
+Assign_Stmt :: struct {
+	pos:    Pos,         // start of `target`
+	op:     lexer.Token, // the operator token, with its position
+	target: Expr,
+	value:  Expr,
 }
 
 // An expression used as a statement. The checker requires it to be a call.

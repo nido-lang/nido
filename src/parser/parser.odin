@@ -209,17 +209,123 @@ parse_source_file :: proc(p: ^Parser) -> ^ast.File {
 
 // --- Declarations -----------------------------------------------------------
 
-// TopLevelDecl = ProcDecl .
+// TopLevelDecl = ProcDecl | VarDecl .
 // Returns nil after reporting an error.
 parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
-	if p.tok.kind == .Ident {
-		if d := parse_proc_decl(p); d != nil {
+	#partial switch p.tok.kind {
+	case .Const:
+		if d := parse_var_decl(p); d != nil {
 			return d
 		}
+		return nil
+	case .Ident:
+		#partial switch peek_kind(p, 1) {
+		case .Double_Colon:
+			if peek_kind(p, 2) == .Proc {
+				if d := parse_proc_decl(p); d != nil {
+					return d
+				}
+				return nil
+			}
+			fallthrough
+		case .Colon_Eq, .Colon:
+			if d := parse_var_decl(p); d != nil {
+				return d
+			}
+			return nil
+		}
+		name := p.tok.text
+		next(p)
+		error_here(p, fmt.aprintf("expected `::`, `:=` or `:` after `%s`, got %s", name, describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
 	error_here(p, fmt.aprintf("expected a declaration, got %s", describe(p, p.tok), allocator = p.allocator))
 	return nil
+}
+
+// VarDecl = [ "const" ] identifier ( ":=" Expr | "::" Expr
+//         | ":" [ Type ] ( "=" Expr | ":" Expr | ) ) .
+//
+// `x := 5` and `x : = 5` are the same, as are `x :: 5` and `x : : 5`. A
+// `const` takes `:=` or `: Type =`, and must have a value. Returns nil after
+// reporting an error.
+parse_var_decl :: proc(p: ^Parser) -> ^ast.Var_Decl {
+	d := new_node(p, ast.Var_Decl)
+	d.pos = p.tok.pos
+	is_const := p.tok.kind == .Const
+	if is_const {
+		next(p)
+		if p.tok.kind != .Ident {
+			error_here(p, fmt.aprintf("expected a name after `const`, got %s", describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+	}
+	d.name = parse_ident(p)
+	name := d.name.name
+
+	bad :: proc(p: ^Parser, name: string, is_const: bool) -> ^ast.Var_Decl {
+		expected := "`:=` or `:`" if is_const else "`::`, `:=` or `:`"
+		error_here(p, fmt.aprintf("expected %s after `%s`, got %s", expected, name, describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+
+	// After the name (and an optional type): `=` for a variable or constant,
+	// `:` for an immutable variable.
+	is_immutable: bool
+	#partial switch p.tok.kind {
+	case .Colon_Eq:
+		next(p)
+	case .Double_Colon:
+		if is_const {
+			return bad(p, name, true)
+		}
+		is_immutable = true
+		next(p)
+	case .Colon:
+		next(p)
+		if p.tok.kind != .Eq && p.tok.kind != .Colon {
+			d.type = parse_type(p)
+			if d.type == nil {
+				return nil
+			}
+		}
+		#partial switch p.tok.kind {
+		case .Eq:
+			next(p)
+		case .Colon:
+			if is_const {
+				return bad(p, name, true)
+			}
+			is_immutable = true
+			next(p)
+		case:
+			// `x: int` with no value; a const must have one.
+			if is_const || d.type == nil {
+				error_here(p, fmt.aprintf("expected `=` after the type of `%s`, got %s", name, describe(p, p.tok), allocator = p.allocator))
+				return nil
+			}
+			d.kind = .Variable
+			return d
+		}
+	case:
+		return bad(p, name, is_const)
+	}
+
+	d.kind = .Constant if is_const else (.Immutable if is_immutable else .Variable)
+	d.value = parse_expr(p)
+	if d.value == nil {
+		return nil
+	}
+	return d
+}
+
+// Type = identifier .  (More type forms arrive with later milestones.)
+parse_type :: proc(p: ^Parser) -> ast.Expr {
+	if p.tok.kind != .Ident {
+		error_here(p, fmt.aprintf("expected a type, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	return parse_ident(p)
 }
 
 // ProcDecl  = identifier "::" "proc" Signature Block .
@@ -307,17 +413,56 @@ parse_import :: proc(p: ^Parser) -> ^ast.Import {
 
 // --- Statements -------------------------------------------------------------
 
-// Statement = ExprStmt .
-// ExprStmt  = Expr .
+// Statement  = VarDecl | AssignStmt | ExprStmt .
+// AssignStmt = Expr assign_op Expr .
+// ExprStmt   = Expr .
 // Returns nil after reporting an error.
 parse_statement :: proc(p: ^Parser) -> ast.Stmt {
+	if p.tok.kind == .Const {
+		if d := parse_var_decl(p); d != nil {
+			return d
+		}
+		return nil
+	}
+	if p.tok.kind == .Ident {
+		#partial switch peek_kind(p, 1) {
+		case .Colon_Eq, .Double_Colon, .Colon:
+			if d := parse_var_decl(p); d != nil {
+				return d
+			}
+			return nil
+		}
+	}
+
 	expr := parse_expr(p)
 	if expr == nil {
 		return nil
 	}
+	if is_assign_op(p.tok.kind) {
+		a := new_node(p, ast.Assign_Stmt)
+		a.pos = ast.expr_pos(expr)
+		a.op = p.tok
+		a.target = expr
+		next(p)
+		a.value = parse_expr(p)
+		if a.value == nil {
+			return nil
+		}
+		return a
+	}
 	s := new_node(p, ast.Expr_Stmt)
 	s.expr = expr
 	return s
+}
+
+// assign_op = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "~="
+//           | "&~=" | "<<=" | ">>=" .
+is_assign_op :: proc(kind: lexer.Token_Kind) -> bool {
+	#partial switch kind {
+	case .Eq, .Add_Eq, .Sub_Eq, .Mul_Eq, .Quo_Eq, .Mod_Eq, .And_Eq, .Or_Eq, .Xor_Eq, .And_Not_Eq, .Shl_Eq, .Shr_Eq:
+		return true
+	}
+	return false
 }
 
 // --- Expressions ------------------------------------------------------------

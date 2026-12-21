@@ -265,12 +265,20 @@ The optional identifier is an alias (`import netutils "net/utils"`). The string 
 ### Declarations
 
 ```
-TopLevelDecl = ProcDecl .
+TopLevelDecl = ProcDecl | VarDecl .
 ProcDecl     = identifier "::" "proc" Signature Block .
 Signature    = "(" ")" .
+VarDecl      = [ "const" ] identifier ( ":=" Expr | "::" Expr
+             | ":" [ Type ] ( "=" Expr | ":" Expr | ) ) .
+Type         = identifier .
 ```
 
-Milestone 1 only has procedures with no parameters and no return type. Parameters and return types arrive with "Procs and structs."
+- Procedures have no parameters or return type yet. Parameters and return types arrive with "Procs and structs."
+- A `VarDecl` declares a variable (`x := 5`, `x: int = 5`, `x: int`), an immutable variable (`x :: 5`, `x: int : 5`) or a constant (`const x := 5`, `const x: int = 5`). `x : = 5` and `x : : 5` are the same as `x := 5` and `x :: 5`. A constant must have a value and can't use `::`. With `x: int` and no value, the variable starts at its type's zero value.
+- One name per declaration for now; several (`a, b := 1, 2`) arrive with multiple return values.
+- At the top level the grammar accepts any `VarDecl`, but only constants are supported so far; global variables are a checker error.
+- After `Name ::`, the token `proc` makes a proc declaration; anything else is the start of a value.
+- `Type` is only a name, such as `int`, so far.
 
 ### Blocks
 
@@ -283,11 +291,15 @@ A block starts on the line after its header, holds one statement per line and en
 ### Statements
 
 ```
-Statement    = ExprStmt .
+Statement    = VarDecl | AssignStmt | ExprStmt .
+AssignStmt   = Expr assign_op Expr .
+assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "~=" | "&~=" | "<<=" | ">>=" .
 ExprStmt     = Expr .
 ```
 
-An expression statement must be a call; this is checked by the checker, not the grammar.
+- A statement starting with `const`, or with a name followed by `:=`, `::` or `:`, is a declaration.
+- An expression statement must be a call, and the left side of an assignment must be a variable; the checker enforces both, not the grammar.
+- Declarations and assignments were added in milestone 2.
 
 ### Expressions
 
