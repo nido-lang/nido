@@ -66,7 +66,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 - [x] Commit the pending doc changes: `as` declarations and the compiler-messages rule.
 - [x] Make the matching compiler changes: `as` as a keyword, and error messages that follow the rule.
 - [x] One script that runs every test suite: `./test.sh`.
-- [ ] Decide how the checker records types (see "Open decisions"). Recommended: side tables keyed by node, so the AST stays purely about syntax.
+- [x] Decide how the checker records types: side tables (see "Decisions").
 
 ## Where the code is
 
@@ -102,6 +102,10 @@ Microsoft's ilasm ships as a NuGet package, not with the SDK. The assembler look
 
 After an error the parser skips ahead and continues, so one mistake gives one message: a broken statement skips to the next line but never past the block's `;`, and a broken top-level declaration skips its whole body, up to its `;` or the next `name ::` or `import`.
 
+## Decisions
+
+- **The checker records its results in side tables** (decided 2026-12-21). It returns tables mapping each AST node to its type and each name to the declaration it refers to, the way Go's `go/types` does, rather than filling in fields on the nodes, as Odin's compiler does. The `ast` package then stays a plain description of the source and never depends on the checker's type definitions; the checker depends on `ast`, never the reverse. A node the checker hasn't typed, for example after an error, has no entry rather than an empty field. The cost is a table lookup where the emitter needs a type.
+
 ## Open decisions
 
-- [ ] **How the checker records types:** fields filled in on the AST nodes, or side tables keyed by node. Decide before starting part 6.
+None right now.
