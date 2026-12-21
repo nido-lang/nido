@@ -30,6 +30,18 @@ Emitter :: struct {
 	stack:      int, // values on the stack at this point in the body
 	max_stack:  int,
 	next_label: int,
+
+	helpers: bit_set[Helper], // the helper methods the program uses
+}
+
+// Helper methods, written into the program only when it uses them. Each
+// gives an operation the result Nido's rules call for where the CLR's own
+// instruction differs (COMPILER_DESIGN.md, "How it works today").
+Helper :: enum u8 {
+	Div_I32, Rem_I32, Div_I64, Rem_I64, // the smallest value divided by -1 wraps
+	Shl_I32, Shr_I32, Shr_U32,          // counts of 32 or more follow Go's rule
+	Shl_I64, Shr_I64, Shr_U64,
+	F32_Text, F64_Text,                 // decimals in the shortest exact form
 }
 
 // emit_file writes IL for a whole program. `name` is the program's
@@ -58,6 +70,12 @@ emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator 
 		write_method(&e, d)
 	}
 	strings.write_byte(&e.b, '\n')
+	for h in Helper {
+		if h in e.helpers {
+			write_helper(&e, h)
+			strings.write_byte(&e.b, '\n')
+		}
+	}
 	write_entry(&e)
 	strings.write_string(&e.b, "}\n")
 	return strings.to_string(e.b)
@@ -181,7 +199,16 @@ write_entry :: proc(e: ^Emitter) {
 // il_type is a Nido type's name in IL.
 il_type :: proc(t: ^checker.Type) -> string {
 	#partial switch t.kind {
-	case .Int:    return "int32"
+	case .I8:     return "int8"
+	case .I16:    return "int16"
+	case .I32:    return "int32"
+	case .I64:    return "int64"
+	case .U8:     return "uint8"
+	case .U16:    return "uint16"
+	case .U32:    return "uint32"
+	case .U64:    return "uint64"
+	case .F32:    return "float32"
+	case .F64:    return "float64"
 	case .Bool:   return "bool"
 	case .String: return "string"
 	}
@@ -242,7 +269,7 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 		} else {
 			opf(e, +1, "ldloc %d", entity.local)
 			write_expr(e, s.value)
-			write_binary_op(e, checker.compound_base(s.op.kind))
+			write_binary_op(e, checker.compound_base(s.op.kind), entity.type, s.value)
 		}
 		opf(e, -1, "stloc %d", entity.local)
 	}
@@ -265,6 +292,8 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 		case .Println:
 			write_println(e, call)
 		}
+	case ^checker.Type:
+		panic("emitter: a conversion used as a statement")
 	case:
 		panic("emitter: a call the checker didn't resolve")
 	}
@@ -285,9 +314,13 @@ write_println :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 		return
 	}
 
+	// Decimals are always formatted while running, by the same helper, so a
+	// constant prints exactly like a variable holding the same value.
 	all_constant := true
 	for arg in call.args {
-		if _, is_constant := checker.value_of(e.info, arg); !is_constant {
+		value, is_constant := checker.value_of(e.info, arg)
+		_, is_decimal := value.(f64)
+		if !is_constant || is_decimal {
 			all_constant = false
 		}
 	}
@@ -318,16 +351,28 @@ write_println :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 
 // write_as_string pushes a value as the text fmt.Println prints for it.
 write_as_string :: proc(e: ^Emitter, arg: ast.Expr) {
-	if value, is_constant := checker.value_of(e.info, arg); is_constant {
+	t := checker.type_of(e.info, arg)
+	if value, is_constant := checker.value_of(e.info, arg); is_constant && !checker.is_float(t) {
 		op(e, strings.concatenate({"ldstr ", il_string_literal(constant_text(e, value), e.allocator)}, e.allocator), +1)
 		return
 	}
 	write_expr(e, arg)
-	#partial switch checker.type_of(e.info, arg).kind {
-	case .Int:
-		// The same digits on every computer: the invariant culture.
+	#partial switch t.kind {
+	case .I8, .I16, .I32, .I64, .U8, .U16, .U32, .U64:
+		// The same digits on every computer: the invariant culture. Small
+		// integers are 32-bit values on the stack.
+		overload := "int32"
+		#partial switch t.kind {
+		case .I64: overload = "int64"
+		case .U32: overload = "uint32"
+		case .U64: overload = "uint64"
+		}
 		op(e, "call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()", +1)
-		op(e, "call string [System.Runtime]System.Convert::ToString(int32, class [System.Runtime]System.IFormatProvider)", -1)
+		opf(e, -1, "call string [System.Runtime]System.Convert::ToString(%s, class [System.Runtime]System.IFormatProvider)", overload)
+	case .F32:
+		call_helper(e, .F32_Text)
+	case .F64:
+		call_helper(e, .F64_Text)
 	case .Bool:
 		// `true` and `false`, not .NET's `True` and `False`.
 		is_true, done := new_label(e), new_label(e)
@@ -347,6 +392,7 @@ write_as_string :: proc(e: ^Emitter, arg: ast.Expr) {
 constant_text :: proc(e: ^Emitter, value: checker.Constant) -> string {
 	switch v in value {
 	case i128:   return fmt.aprintf("%d", v, allocator = e.allocator)
+	case f64:    panic("emitter: decimals are formatted while running")
 	case bool:   return "true" if v else "false"
 	case string: return v
 	}
@@ -358,8 +404,9 @@ constant_text :: proc(e: ^Emitter, value: checker.Constant) -> string {
 // write_expr pushes an expression's value. A constant is pushed directly,
 // however it was written.
 write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
+	t := checker.type_of(e.info, expr)
 	if value, is_constant := checker.value_of(e.info, expr); is_constant {
-		write_constant(e, value)
+		write_constant(e, value, t)
 		return
 	}
 	#partial switch n in expr {
@@ -369,8 +416,12 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 	case ^ast.Unary_Expr:
 		write_expr(e, n.operand)
 		#partial switch n.op.kind {
-		case .Sub: op(e, "neg", 0)
-		case .Xor: op(e, "not", 0)
+		case .Sub:
+			op(e, "neg", 0)
+			wrap_small(e, t)
+		case .Xor:
+			op(e, "not", 0)
+			wrap_small(e, t)
 		case .Not:
 			op(e, "ldc.i4 0", +1)
 			op(e, "ceq", -1)
@@ -384,8 +435,14 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		case:
 			write_expr(e, n.left)
 			write_expr(e, n.right)
-			write_binary_op(e, n.op.kind)
+			write_binary_op(e, n.op.kind, checker.type_of(e.info, n.left), n.right)
 		}
+
+	case ^ast.Call_Expr:
+		to := e.info.calls[n].(^checker.Type)
+		arg := n.args[0]
+		write_expr(e, arg)
+		write_conversion(e, checker.type_of(e.info, arg), to)
 
 	case:
 		panic("emitter: an expression it can't write yet")
@@ -410,32 +467,101 @@ write_logical :: proc(e: ^Emitter, n: ^ast.Binary_Expr) {
 	write_label(e, done)
 }
 
+is_small :: proc(t: ^checker.Type) -> bool {
+	#partial switch t.kind {
+	case .I8, .I16, .U8, .U16:
+		return true
+	}
+	return false
+}
+
+// wrap_small cuts a small integer's 32-bit result back to its size, so it
+// wraps around as its type does: 250 + 10 in a u8 is 4.
+wrap_small :: proc(e: ^Emitter, t: ^checker.Type) {
+	#partial switch t.kind {
+	case .I8:  op(e, "conv.i1", 0)
+	case .I16: op(e, "conv.i2", 0)
+	case .U8:  op(e, "conv.u1", 0)
+	case .U16: op(e, "conv.u2", 0)
+	}
+}
+
 // write_binary_op writes the instruction for an operator on the two values
-// on the stack.
-write_binary_op :: proc(e: ^Emitter, kind: lexer.Token_Kind) {
+// on the stack, whose type is `t` (the left side's, for a shift). `right` is
+// the right side's expression, since a constant one sometimes allows a
+// simpler instruction.
+write_binary_op :: proc(e: ^Emitter, kind: lexer.Token_Kind, t: ^checker.Type, right: ast.Expr) {
+	unsigned := checker.is_unsigned(t)
+	float := checker.is_float(t)
+	wide := checker.bits(t) == 64
+	right_value, right_is_constant := checker.value_of(e.info, right)
+	right_int, right_is_int := right_value.(i128)
+
 	#partial switch kind {
-	case .Add: op(e, "add", -1)
-	case .Sub: op(e, "sub", -1)
-	case .Mul: op(e, "mul", -1)
-	case .Quo: op(e, "div", -1) // rounds toward zero; throws on division by zero
-	case .Mod: op(e, "rem", -1)
+	case .Add: op(e, "add", -1); wrap_small(e, t)
+	case .Sub: op(e, "sub", -1); wrap_small(e, t)
+	case .Mul: op(e, "mul", -1); wrap_small(e, t)
+	case .Quo, .Mod:
+		switch {
+		case float:
+			op(e, "div", -1)
+		case unsigned:
+			op(e, "div.un" if kind == .Quo else "rem.un", -1)
+		case is_small(t) || (right_is_constant && right_is_int && right_int != -1):
+			// No overflow is possible: a small type's -128 / -1 is 128 in
+			// 32 bits (then cut back), and a constant divisor isn't -1.
+			op(e, "div" if kind == .Quo else "rem", -1)
+			wrap_small(e, t)
+		case:
+			// The divisor might be -1, where .NET's div throws for the
+			// smallest value; the helper makes it wrap instead.
+			h: Helper
+			if kind == .Quo {
+				h = .Div_I64 if wide else .Div_I32
+			} else {
+				h = .Rem_I64 if wide else .Rem_I32
+			}
+			call_helper(e, h)
+		}
 	case .And: op(e, "and", -1)
 	case .Or:  op(e, "or", -1)
 	case .Xor: op(e, "xor", -1)
 	case .And_Not:
 		op(e, "not", 0)
 		op(e, "and", -1)
-	case .Shl: op(e, "shl", -1)
-	case .Shr: op(e, "shr", -1) // keeps the sign
+	case .Shl, .Shr:
+		width := i128(checker.bits(t))
+		if right_is_constant && right_int < width {
+			switch {
+			case kind == .Shl: op(e, "shl", -1)
+			case unsigned:     op(e, "shr.un", -1)
+			case:              op(e, "shr", -1) // keeps the sign
+			}
+			wrap_small(e, t)
+			return
+		}
+		// A count only known while running, which might be 32 (or 64) or
+		// more: the helper gives Go's result instead of .NET's.
+		op(e, "conv.u8", 0)
+		h: Helper
+		switch {
+		case kind == .Shl: h = .Shl_I64 if wide else .Shl_I32
+		case unsigned:     h = .Shr_U64 if wide else .Shr_U32
+		case:              h = .Shr_I64 if wide else .Shr_I32
+		}
+		call_helper(e, h)
+		wrap_small(e, t)
 	case .Cmp_Eq: op(e, "ceq", -1)
-	case .Lt:     op(e, "clt", -1)
-	case .Gt:     op(e, "cgt", -1)
+	case .Lt:     op(e, "clt.un" if unsigned else "clt", -1)
+	case .Gt:     op(e, "cgt.un" if unsigned else "cgt", -1)
 	case .Not_Eq, .Lt_Eq, .Gt_Eq:
-		// The opposite comparison, then `not`: a <= b is !(a > b).
+		// The opposite comparison, then `not`: a <= b is !(a > b). For
+		// decimals the `.un` forms count NaN as unordered, so a comparison
+		// with NaN is false, as IEEE requires.
 		#partial switch kind {
 		case .Not_Eq: op(e, "ceq", -1)
-		case .Lt_Eq:  op(e, "cgt", -1)
-		case .Gt_Eq:  op(e, "clt", -1)
+		case .Lt_Eq:  op(e, "cgt.un" if unsigned || float else "cgt", -1)
+		case .Gt_Eq:  op(e, "clt.un" if unsigned || float else "clt", -1)
 		}
 		op(e, "ldc.i4 0", +1)
 		op(e, "ceq", -1)
@@ -444,9 +570,50 @@ write_binary_op :: proc(e: ^Emitter, kind: lexer.Token_Kind) {
 	}
 }
 
-write_constant :: proc(e: ^Emitter, value: checker.Constant) {
+// write_conversion converts the number on the stack from one type to
+// another. A decimal converted to an integer drops its fraction.
+write_conversion :: proc(e: ^Emitter, from, to: ^checker.Type) {
+	if from == to {
+		return
+	}
+	if checker.is_float(to) {
+		if checker.is_unsigned(from) {
+			op(e, "conv.r.un", 0)
+		}
+		op(e, "conv.r4" if to.kind == .F32 else "conv.r8", 0)
+		return
+	}
+	// To an integer type. Widening to 64 bits keeps an unsigned value's
+	// meaning by zero-extending it.
+	#partial switch to.kind {
+	case .I8:  op(e, "conv.i1", 0)
+	case .I16: op(e, "conv.i2", 0)
+	case .I32: op(e, "conv.i4", 0)
+	case .U8:  op(e, "conv.u1", 0)
+	case .U16: op(e, "conv.u2", 0)
+	case .U32: op(e, "conv.u4", 0)
+	case .I64: op(e, "conv.u8" if checker.is_unsigned(from) else "conv.i8", 0)
+	case .U64: op(e, "conv.u8" if checker.is_unsigned(from) || checker.is_float(from) else "conv.i8", 0)
+	}
+}
+
+// write_constant pushes a constant of type `t`. Integers are written by their
+// bit pattern (a u32 above the largest i32 as a negative int32, which is the
+// same bits); decimals by their exact bits, so no value can be misread.
+write_constant :: proc(e: ^Emitter, value: checker.Constant, t: ^checker.Type) {
 	switch v in value {
-	case i128:   opf(e, +1, "ldc.i4 %d", v)
+	case i128:
+		if t != nil && checker.bits(t) == 64 {
+			opf(e, +1, "ldc.i8 %d", i64(u64(v)) if v > i128(max(i64)) else i64(v))
+		} else {
+			opf(e, +1, "ldc.i4 %d", i32(u32(v)) if v > i128(max(i32)) else i32(v))
+		}
+	case f64:
+		if t != nil && t.kind == .F32 {
+			opf(e, +1, "ldc.r4 float32(0x%08X)", transmute(u32)f32(v))
+		} else {
+			opf(e, +1, "ldc.r8 float64(0x%016X)", transmute(u64)v)
+		}
 	case bool:   op(e, "ldc.i4 1" if v else "ldc.i4 0", +1)
 	case string: op(e, strings.concatenate({"ldstr ", il_string_literal(v, e.allocator)}, e.allocator), +1)
 	}
@@ -456,9 +623,104 @@ write_constant :: proc(e: ^Emitter, value: checker.Constant) {
 // treats exactly as "" (NIDO_DESIGN.md, "Strings").
 write_zero :: proc(e: ^Emitter, t: ^checker.Type) {
 	#partial switch t.kind {
-	case .Int, .Bool: op(e, "ldc.i4 0", +1)
-	case .String:     op(e, "ldnull", +1)
-	case:             panic("emitter: a type with no zero value yet")
+	case .I64, .U64:           op(e, "ldc.i8 0", +1)
+	case .F32:                 op(e, "ldc.r4 0.0", +1)
+	case .F64:                 op(e, "ldc.r8 0.0", +1)
+	case .String:              op(e, "ldnull", +1)
+	case:                      op(e, "ldc.i4 0", +1)
+	}
+}
+
+// --- Helper methods ---------------------------------------------------------
+
+Helper_Info :: struct {
+	name, signature: string, // the method's name, and its type and parameters as a call shows them
+	pops:            int,    // how many values a call takes off the stack (it pushes one)
+}
+
+helper_info :: proc(h: Helper) -> Helper_Info {
+	switch h {
+	case .Div_I32:  return {"__div_i32", "int32 '%s'::'__div_i32'(int32, int32)", 2}
+	case .Rem_I32:  return {"__rem_i32", "int32 '%s'::'__rem_i32'(int32, int32)", 2}
+	case .Div_I64:  return {"__div_i64", "int64 '%s'::'__div_i64'(int64, int64)", 2}
+	case .Rem_I64:  return {"__rem_i64", "int64 '%s'::'__rem_i64'(int64, int64)", 2}
+	case .Shl_I32:  return {"__shl_i32", "int32 '%s'::'__shl_i32'(int32, uint64)", 2}
+	case .Shr_I32:  return {"__shr_i32", "int32 '%s'::'__shr_i32'(int32, uint64)", 2}
+	case .Shr_U32:  return {"__shr_u32", "int32 '%s'::'__shr_u32'(int32, uint64)", 2}
+	case .Shl_I64:  return {"__shl_i64", "int64 '%s'::'__shl_i64'(int64, uint64)", 2}
+	case .Shr_I64:  return {"__shr_i64", "int64 '%s'::'__shr_i64'(int64, uint64)", 2}
+	case .Shr_U64:  return {"__shr_u64", "int64 '%s'::'__shr_u64'(int64, uint64)", 2}
+	case .F32_Text: return {"__f32_text", "string '%s'::'__f32_text'(float32)", 1}
+	case .F64_Text: return {"__f64_text", "string '%s'::'__f64_text'(float64)", 1}
+	}
+	return {}
+}
+
+// call_helper calls a helper method and records that the program uses it.
+call_helper :: proc(e: ^Emitter, h: Helper) {
+	e.helpers += {h}
+	info := helper_info(h)
+	op(e, strings.concatenate({"call ", fmt.aprintf(info.signature, e.name, allocator = e.allocator)}, e.allocator), 1 - info.pops)
+}
+
+// write_helper writes one helper method.
+write_helper :: proc(e: ^Emitter, h: Helper) {
+	b := &e.b
+	switch h {
+	case .Div_I32, .Rem_I32, .Div_I64, .Rem_I64:
+		// b == -1: -a (which wraps for the smallest value) or 0; otherwise
+		// the CLR's div or rem, which throws on division by zero.
+		wide := h == .Div_I64 || h == .Rem_I64
+		t := "int64" if wide else "int32"
+		ldc := "ldc.i8" if wide else "ldc.i4"
+		is_div := h == .Div_I32 || h == .Div_I64
+		fmt.sbprintf(b, "  .method private static %s '%s'(%s a, %s b) cil managed\n  {{\n    .maxstack 8\n", t, helper_info(h).name, t, t)
+		fmt.sbprintf(b, "    ldarg.1\n    %s -1\n    bne.un L0\n", ldc)
+		if is_div {
+			strings.write_string(b, "    ldarg.0\n    neg\n    ret\n")
+		} else {
+			fmt.sbprintf(b, "    %s 0\n    ret\n", ldc)
+		}
+		fmt.sbprintf(b, "  L0:\n    ldarg.0\n    ldarg.1\n    %s\n    ret\n  }}\n", "div" if is_div else "rem")
+
+	case .Shl_I32, .Shr_I32, .Shr_U32, .Shl_I64, .Shr_I64, .Shr_U64:
+		// A count of the type's width or more gives 0, or -1 for a negative
+		// value shifted right with its sign (Go's rule); otherwise the CLR's
+		// shift.
+		wide := h == .Shl_I64 || h == .Shr_I64 || h == .Shr_U64
+		t := "int64" if wide else "int32"
+		width := 64 if wide else 32
+		instruction := "shl"
+		if h == .Shr_I32 || h == .Shr_I64 {
+			instruction = "shr"
+		} else if h == .Shr_U32 || h == .Shr_U64 {
+			instruction = "shr.un"
+		}
+		fmt.sbprintf(b, "  .method private static %s '%s'(%s x, uint64 n) cil managed\n  {{\n    .maxstack 8\n", t, helper_info(h).name, t)
+		fmt.sbprintf(b, "    ldarg.1\n    ldc.i8 %d\n    blt.un L0\n", width)
+		if instruction == "shr" {
+			fmt.sbprintf(b, "    ldarg.0\n    ldc.i4 %d\n    shr\n    ret\n", width - 1)
+		} else {
+			fmt.sbprintf(b, "    %s 0\n    ret\n", "ldc.i8" if wide else "ldc.i4")
+		}
+		fmt.sbprintf(b, "  L0:\n    ldarg.0\n    ldarg.1\n    conv.i4\n    %s\n    ret\n  }}\n", instruction)
+
+	case .F32_Text, .F64_Text:
+		// .NET's shortest exact form with the invariant culture, with `e` for
+		// the exponent and Go's names for infinity and NaN
+		// (NIDO_DESIGN.md, "Printing").
+		t, net := "float64", "Double"
+		if h == .F32_Text {
+			t, net = "float32", "Single"
+		}
+		fmt.sbprintf(b, "  .method private static string '%s'(%s x) cil managed\n  {{\n    .maxstack 8\n", helper_info(h).name, t)
+		fmt.sbprintf(b, "    ldarg.0\n    call bool [System.Runtime]System.%s::IsNaN(%s)\n    brfalse L0\n    ldstr \"NaN\"\n    ret\n", net, t)
+		fmt.sbprintf(b, "  L0:\n    ldarg.0\n    call bool [System.Runtime]System.%s::IsPositiveInfinity(%s)\n    brfalse L1\n    ldstr \"+Inf\"\n    ret\n", net, t)
+		fmt.sbprintf(b, "  L1:\n    ldarg.0\n    call bool [System.Runtime]System.%s::IsNegativeInfinity(%s)\n    brfalse L2\n    ldstr \"-Inf\"\n    ret\n", net, t)
+		strings.write_string(b, "  L2:\n    ldarga 0\n    ldstr \"R\"\n")
+		strings.write_string(b, "    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()\n")
+		fmt.sbprintf(b, "    call instance string [System.Runtime]System.%s::ToString(string, class [System.Runtime]System.IFormatProvider)\n", net)
+		strings.write_string(b, "    ldstr \"E\"\n    ldstr \"e\"\n    callvirt instance string [System.Runtime]System.String::Replace(string, string)\n    ret\n  }\n")
 	}
 }
 

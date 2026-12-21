@@ -278,7 +278,7 @@ Type         = identifier .
 - One name per declaration for now; several (`a, b := 1, 2`) arrive with multiple return values.
 - At the top level the grammar accepts any `VarDecl`, but only constants are supported so far; global variables are a checker error.
 - After `Name ::`, the token `proc` makes a proc declaration; anything else is the start of a value.
-- `Type` is only a name, such as `int`, so far.
+- `Type` is only a name so far: one of the built-in types `int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` and `string`.
 
 ### Blocks
 
@@ -310,7 +310,7 @@ binary_op    = "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">="
              | "+" | "-" | "|" | "~" | "*" | "/" | "%" | "<<" | ">>" | "&" | "&~" .
 unary_op     = "-" | "+" | "!" | "~" .
 PrimaryExpr  = Operand { Selector | Arguments } .
-Operand      = identifier | int_lit | string_lit | "true" | "false" | "(" Expr ")" .
+Operand      = identifier | int_lit | float_lit | string_lit | "true" | "false" | "(" Expr ")" .
 Selector     = "." identifier .
 Arguments    = "(" [ ExprList [ "," ] ] ")" .
 ExprList     = Expr { "," Expr } .
@@ -318,7 +318,7 @@ ExprList     = Expr { "," Expr } .
 
 A trailing comma is allowed in argument lists, which matters once arguments span several lines.
 
-Binary operators bind according to the precedence table in Part 1, and operators of equal precedence group left: `1 - 2 - 3` is `(1 - 2) - 3`. Parentheses only group; they leave no node in the tree. Integer literals, `true`, `false`, operators and parentheses were added in milestone 2.
+Binary operators bind according to the precedence table in Part 1, and operators of equal precedence group left: `1 - 2 - 3` is `(1 - 2) - 3`. Parentheses only group; they leave no node in the tree. A conversion such as `f64(x)` has the same syntax as a call; the checker tells them apart by what the name refers to. Integer and decimal literals, `true`, `false`, operators and parentheses were added in milestone 2.
 
 ### Milestone 1 notes
 

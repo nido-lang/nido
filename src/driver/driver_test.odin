@@ -313,6 +313,58 @@ Main :: proc()
 }
 
 @(test)
+build_and_run_number_types :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	// Small and unsigned integers wrap around.
+	a: u8 = 250
+	a += 10
+	b: i8 = 127
+	b += 1
+	fmt.Println(a, b)
+	// The smallest int divided by -1 wraps instead of crashing.
+	c: i32 = -2147483648
+	d := -1
+	fmt.Println(c / d, c % d)
+	e: u32 = 4_000_000_000
+	fmt.Println(e > 1, e / 3)
+	f: i64 = 3_000_000_000
+	g: u64 = 0xFFFF_FFFF_FFFF_FFFF
+	fmt.Println(f * 2, g, g / 2)
+	// Decimals print in their shortest exact form.
+	h := 12.5
+	q := 4
+	x := 0.1
+	y := 0.2
+	three := 3
+	fmt.Println(h * f64(q), x + y, f64(three))
+	z := 0.0
+	fmt.Println(1.0 / z, -1.0 / z, z / z)
+	k := -2.7
+	s: f32 = 0.1
+	big := 1e20
+	tiny := 0.00001
+	fmt.Println(int(k), s, big, tiny)
+	// Shift counts of 32 or more follow Go's rule.
+	n := 40
+	one := 1
+	neg := -8
+	u: u32 = 0xFFFF_FFFF
+	fmt.Println(one << n, neg >> n, u >> n, one << 3)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "4 -128\n-2147483648 0\ntrue 1333333333\n6000000000 18446744073709551615 9223372036854775807\n50 0.30000000000000004 3\n+Inf -Inf NaN\n-2 0.1 1e+20 1e-05\n0 -1 0 8\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

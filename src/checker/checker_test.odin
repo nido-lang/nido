@@ -2,6 +2,7 @@ package checker
 
 // Tests for the checker. Run with: odin test src/checker
 
+import "core:math"
 import "core:strings"
 import "core:testing"
 import "../ast"
@@ -389,4 +390,76 @@ mixing_variables_and_constants :: proc(t: ^testing.T) {
 global_variables_are_not_supported_yet :: proc(t: ^testing.T) {
 	expect_message(t, "Count := 0\nMain :: proc()\n;", 1, 1, "global variables are not supported in this version of Nido")
 	expect_message(t, "Limit :: 10\nMain :: proc()\n;", 1, 1, "global variables are not supported in this version of Nido")
+}
+
+// --- Number types -----------------------------------------------------------
+
+@(test)
+decimal_literals :: proc(t: ^testing.T) {
+	// A decimal literal is an untyped constant whose default type is `f64`.
+	expect_value(t, "12.5", f64(12.5), t_f64)
+	expect_value(t, "1 + 0.5", f64(1.5), t_f64)
+	expect_value(t, "7 / 2.0", f64(3.5), t_f64)
+	expect_value(t, "-2.5 * 2", f64(-5.0), t_f64)
+	expect_value(t, "1.5 < 2", true, t_bool)
+	// Decimal division by zero follows IEEE floating point.
+	expect_value(t, "1.0 / 0.0", math.inf_f64(1), t_f64)
+}
+
+@(test)
+every_number_type :: proc(t: ^testing.T) {
+	expect_ok(t, in_main_fmt(
+		"a: i8 = -128", "b: i16 = 32767", "c: i32 = 1", "d: i64 = 3_000_000_000",
+		"e: u8 = 255", "f: u16 = 65535", "g: u32 = 4_000_000_000", "h: u64 = 0xFFFF_FFFF_FFFF_FFFF",
+		"i: f32 = 1.5", "j: f64 = 2", "l: uint = 1",
+		"fmt.Println(a, b, c, d, e, f, g, h, i, j, l)"))
+	// `int` is `i32` and `uint` is `u32`: the same types, not just similar ones.
+	expect_ok(t, in_main_fmt("a: int = 1", "b: i32 = a", "c: uint = 1", "d: u32 = c", "fmt.Println(b, d)"))
+}
+
+@(test)
+number_ranges :: proc(t: ^testing.T) {
+	expect_message(t, in_main_fmt("x: i8 = 300"), 3, 10, "`300` doesn't fit in `i8`")
+	expect_message(t, in_main_fmt("x: u8 = -1"), 3, 10, "`-1` doesn't fit in `u8`")
+	expect_message(t, in_main_fmt("x: u64 = -1"), 3, 11, "`-1` doesn't fit in `u64`")
+}
+
+@(test)
+decimals_never_become_integers_by_themselves :: proc(t: ^testing.T) {
+	// Not even a whole one: write `2`, or convert with `int(2.0)`
+	// (NIDO_DESIGN.md, "Built-in types").
+	expect_message(t, in_main_fmt("x: int = 2.0"), 3, 11, "expected an `int`, got the decimal `2.0`")
+	expect_message(t, in_main_fmt("x: int = 2.5"), 3, 11, "expected an `int`, got the decimal `2.5`")
+	expect_message(t, in_main_fmt("x: i64 = 1e19"), 3, 11, "expected an `i64`, got the decimal `1e19`")
+	expect_message(t, in_main_fmt("x := 1", "x += 1.0"), 4, 7, "expected an `int`, got the decimal `1.0`")
+	expect_message(t, in_main_fmt("x := 1", "fmt.Println(x * 2.0)"), 4, 18, "expected an `int`, got the decimal `2.0`")
+	// An integer constant can become a decimal, and a conversion is explicit.
+	expect_ok(t, in_main_fmt("d: f64 = 2", "n := int(2.0)", "m := int(2.7)", "fmt.Println(d, n, m)"))
+}
+
+@(test)
+number_types_dont_mix :: proc(t: ^testing.T) {
+	// No silent conversions between number types (NIDO_DESIGN.md, "Built-in types").
+	expect_message(t, in_main_fmt("a: i64 = 1", "b := 2", "fmt.Println(a + b)"), 5, 18, "expected an `i64` on the right of `+`, got an `int`")
+	expect_message(t, in_main_fmt("a := 1.5", "b := 2", "fmt.Println(a * b)"), 5, 18, "expected an `f64` on the right of `*`, got an `int`")
+	expect_message(t, in_main_fmt("a: i64 = 1", "b: int = a"), 4, 11, "expected an `int`, got an `i64`")
+	// %, bitwise operators and shifts are for integers only.
+	expect_message(t, in_println("5.5 % 2"), 3, 14, "expected an integer on the left of `%`, got an `f64`")
+	expect_message(t, in_main_fmt("x := 1.5", "fmt.Println(x & 1)"), 4, 14, "expected an integer on the left of `&`, got an `f64`")
+	expect_message(t, in_main_fmt("x := 1.5", "fmt.Println(~x)"), 4, 15, "expected an integer after `~`, got an `f64`")
+}
+
+@(test)
+conversions :: proc(t: ^testing.T) {
+	expect_value(t, "f64(3)", f64(3.0), t_f64)
+	expect_value(t, "int(2.7)", i128(2), t_int)
+	// Converting a decimal to an integer drops the fraction, toward zero.
+	expect_value(t, "int(-2.7)", i128(-2), t_int)
+	expect_value(t, "i64(2147483648)", i128(2147483648), t_i64)
+	expect_value(t, "u8(255)", i128(255), t_u8)
+	expect_ok(t, in_main_fmt("q := 4", "p := 12.5", "fmt.Println(p * f64(q), int(p), u8(q), i64(q) * 2)"))
+	expect_message(t, in_println("i8(300)"), 3, 17, "`300` doesn't fit in `i8`")
+	expect_message(t, in_println("int(true)"), 3, 18, "expected a number to convert to `int`, got a `bool`")
+	expect_message(t, in_println("int(1, 2)"), 3, 14, "a conversion to `int` takes exactly one value")
+	expect_message(t, in_println("int()"), 3, 14, "a conversion to `int` takes exactly one value")
 }

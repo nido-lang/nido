@@ -1,6 +1,7 @@
 package checker
 
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import "core:strings"
 import "../ast"
@@ -24,8 +25,11 @@ Error :: struct {
 
 Type_Kind :: enum u8 {
 	Invalid,
-	Untyped_Int, // an integer constant that hasn't been given a type yet
-	Int,         // int, which is i32 (NIDO_DESIGN.md, "Built-in types")
+	Untyped_Int,   // an integer constant that hasn't been given a type yet
+	Untyped_Float, // a decimal constant that hasn't been given a type yet
+	I8, I16, I32, I64,
+	U8, U16, U32, U64,
+	F32, F64,
 	Bool,
 	String,
 }
@@ -36,33 +40,102 @@ Type :: struct {
 }
 
 // The built-in types. Types are compared by pointer, so there is exactly one
-// of each.
-@(rodata) t_invalid_value     := Type{.Invalid, "invalid"}
-@(rodata) t_untyped_int_value := Type{.Untyped_Int, "int"}
-@(rodata) t_int_value         := Type{.Int, "int"}
-@(rodata) t_bool_value        := Type{.Bool, "bool"}
-@(rodata) t_string_value      := Type{.String, "string"}
+// of each. `int` is `i32` and `uint` is `u32` (NIDO_DESIGN.md, "Built-in
+// types"): the same types, shown in messages as `int` and `uint`.
+@(rodata) t_invalid_value       := Type{.Invalid, "invalid"}
+@(rodata) t_untyped_int_value   := Type{.Untyped_Int, "int"}
+@(rodata) t_untyped_float_value := Type{.Untyped_Float, "f64"}
+@(rodata) t_i8_value            := Type{.I8, "i8"}
+@(rodata) t_i16_value           := Type{.I16, "i16"}
+@(rodata) t_i32_value           := Type{.I32, "int"}
+@(rodata) t_i64_value           := Type{.I64, "i64"}
+@(rodata) t_u8_value            := Type{.U8, "u8"}
+@(rodata) t_u16_value           := Type{.U16, "u16"}
+@(rodata) t_u32_value           := Type{.U32, "uint"}
+@(rodata) t_u64_value           := Type{.U64, "u64"}
+@(rodata) t_f32_value           := Type{.F32, "f32"}
+@(rodata) t_f64_value           := Type{.F64, "f64"}
+@(rodata) t_bool_value          := Type{.Bool, "bool"}
+@(rodata) t_string_value        := Type{.String, "string"}
 
-t_invalid     := &t_invalid_value
-t_untyped_int := &t_untyped_int_value
-t_int         := &t_int_value
-t_bool        := &t_bool_value
-t_string      := &t_string_value
+t_invalid       := &t_invalid_value
+t_untyped_int   := &t_untyped_int_value
+t_untyped_float := &t_untyped_float_value
+t_i8            := &t_i8_value
+t_i16           := &t_i16_value
+t_i32           := &t_i32_value
+t_i64           := &t_i64_value
+t_u8            := &t_u8_value
+t_u16           := &t_u16_value
+t_u32           := &t_u32_value
+t_u64           := &t_u64_value
+t_f32           := &t_f32_value
+t_f64           := &t_f64_value
+t_bool          := &t_bool_value
+t_string        := &t_string_value
+t_int           := &t_i32_value
+t_uint          := &t_u32_value
 
-// An integer constant starts untyped, as in Go: `2147483648 - 1` is worked
-// out first and only the result must fit `int`. It gets its type where it is
-// used: the type of the variable or operand next to it, or by default `int`.
+// An integer or decimal constant starts untyped, as in Go: `2147483648 - 1`
+// is worked out first and only the result must fit `int`. It gets its type
+// where it is used: the type of the variable or operand next to it, or by
+// default `int` (for an integer) or `f64` (for a decimal).
+
+is_untyped :: proc(t: ^Type) -> bool {
+	return t.kind == .Untyped_Int || t.kind == .Untyped_Float
+}
+
+is_integer :: proc(t: ^Type) -> bool {
+	#partial switch t.kind {
+	case .Untyped_Int, .I8, .I16, .I32, .I64, .U8, .U16, .U32, .U64:
+		return true
+	}
+	return false
+}
+
+is_float :: proc(t: ^Type) -> bool {
+	return t.kind == .Untyped_Float || t.kind == .F32 || t.kind == .F64
+}
 
 is_number :: proc(t: ^Type) -> bool {
-	return t.kind == .Untyped_Int || t.kind == .Int
+	return is_integer(t) || is_float(t)
+}
+
+is_unsigned :: proc(t: ^Type) -> bool {
+	#partial switch t.kind {
+	case .U8, .U16, .U32, .U64:
+		return true
+	}
+	return false
+}
+
+// bits is the size of a number type.
+bits :: proc(t: ^Type) -> int {
+	#partial switch t.kind {
+	case .I8, .U8:                 return 8
+	case .I16, .U16:               return 16
+	case .I32, .U32, .F32:         return 32
+	case .I64, .U64, .F64:         return 64
+	case .Untyped_Int, .Untyped_Float: return 64
+	}
+	return 0
 }
 
 // a_type names a type with its article, for error messages: "an `int`".
+// For a name like `f64` or `u8` the article follows how the letter is said
+// ("an f64", "a u8"); for a word, its first sound ("an int", "a uint").
 a_type :: proc(c: ^Checker, t: ^Type) -> string {
 	article := "a"
-	switch t.name[0] {
-	case 'a', 'e', 'i', 'o', 'u':
-		article = "an"
+	if len(t.name) > 1 && '0' <= t.name[1] && t.name[1] <= '9' {
+		switch t.name[0] {
+		case 'a', 'e', 'f', 'h', 'i', 'l', 'm', 'n', 'o', 'r', 's', 'x':
+			article = "an"
+		}
+	} else {
+		switch t.name[0] {
+		case 'a', 'e', 'i', 'o':
+			article = "an"
+		}
 	}
 	return fmt.aprintf("%s `%s`", article, t.name, allocator = c.allocator)
 }
@@ -71,6 +144,7 @@ a_type :: proc(c: ^Checker, t: ^Type) -> string {
 // checks can't overflow; strings are already unquoted.
 Constant :: union {
 	i128,
+	f64,
 	bool,
 	string,
 }
@@ -137,6 +211,7 @@ describe_entity :: proc(c: ^Checker, e: ^Entity) -> string {
 Call_Target :: union {
 	^ast.Proc_Decl, // a proc in this file
 	Builtin,
+	^Type,          // a conversion to this type, such as `f64(x)`
 }
 
 Builtin :: enum u8 {
@@ -215,8 +290,16 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		resolving = make([dynamic]^Entity, allocator),
 	}
 	c.universe = new_scope(&c, nil)
-	for t in ([]^Type{t_int, t_bool, t_string}) {
-		declare(&c, c.universe, new_entity(&c, .Type, t.name, {}, t))
+	Builtin_Type :: struct {
+		name: string,
+		type: ^Type,
+	}
+	for b in ([]Builtin_Type{
+		{"int", t_int}, {"i8", t_i8}, {"i16", t_i16}, {"i32", t_i32}, {"i64", t_i64},
+		{"uint", t_uint}, {"u8", t_u8}, {"u16", t_u16}, {"u32", t_u32}, {"u64", t_u64},
+		{"f32", t_f32}, {"f64", t_f64}, {"bool", t_bool}, {"string", t_string},
+	}) {
+		declare(&c, c.universe, new_entity(&c, .Type, b.name, {}, b.type))
 	}
 	c.file_scope = new_scope(&c, c.universe)
 	c.scope = c.file_scope
@@ -494,7 +577,7 @@ assign_to :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 	if vt == t_invalid || target == t_invalid {
 		return t_invalid
 	}
-	if vt == t_untyped_int && is_number(target) {
+	if is_untyped(vt) && is_number(target) {
 		return convert_constant(c, e, target)
 	}
 	if vt != target {
@@ -617,43 +700,107 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 // --- Expressions ------------------------------------------------------------
 
 // use_value gives a checked value of type `t` its final type where it is
-// used on its own, such as an argument to fmt.Println: an untyped constant
-// becomes an `int`.
+// used on its own, such as an argument to fmt.Println: an untyped integer
+// becomes an `int`, and an untyped decimal an `f64`.
 use_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> ^Type {
-	if t == t_untyped_int {
-		return convert_constant(c, e, t_int)
+	#partial switch t.kind {
+	case .Untyped_Int:   return convert_constant(c, e, t_int)
+	case .Untyped_Float: return convert_constant(c, e, t_f64)
 	}
 	return t
 }
 
-// convert_constant gives an untyped constant the type `to`, if its value
-// fits.
+// convert_constant gives a constant the number type `to`, if its value fits:
+// an integer type needs a whole number in its range.
 convert_constant :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
-	value := c.info.values[expr_key(e)].(i128)
-	if !fits(to, value) {
-		errorf(c, ast.expr_pos(e), "`%s` doesn't fit in `%s`", describe_constant(c, e, value), to.name)
+	key := expr_key(e)
+	value, ok := convert_value(c, e, c.info.values[key], to)
+	if !ok {
 		return t_invalid
 	}
-	c.info.types[expr_key(e)] = to
+	c.info.values[key] = value
+	c.info.types[key] = to
 	return to
+}
+
+// convert_value converts a constant number to the type `to`, reporting an
+// error (at `e`) if it doesn't fit. A decimal becomes an integer only in a
+// conversion such as `int(2.7)`, which drops the fraction (`truncate`);
+// anywhere else it is an error, even for a whole number like `2.0`.
+convert_value :: proc(c: ^Checker, e: ast.Expr, value: Constant, to: ^Type, truncate := false) -> (Constant, bool) {
+	if is_float(to) {
+		v: f64
+		switch x in value {
+		case i128:   v = f64(x)
+		case f64:    v = x
+		case bool, string:
+			return nil, false
+		}
+		if to.kind == .F32 {
+			if !math.is_inf(v) && abs(v) > f64(max(f32)) {
+				errorf(c, ast.expr_pos(e), "`%s` doesn't fit in `%s`", describe_constant(c, e, value), to.name)
+				return nil, false
+			}
+			v = f64(f32(v))
+		}
+		return v, true
+	}
+
+	n: i128
+	switch x in value {
+	case i128:
+		n = x
+	case f64:
+		if !truncate {
+			errorf(c, ast.expr_pos(e), "expected %s, got the decimal `%s`", a_type(c, to), describe_constant(c, e, value))
+			return nil, false
+		}
+		whole := math.trunc(x)
+		if math.is_nan(whole) || whole < -9223372036854775808.0 || whole >= 18446744073709551616.0 {
+			errorf(c, ast.expr_pos(e), "`%s` doesn't fit in `%s`", describe_constant(c, e, value), to.name)
+			return nil, false
+		}
+		// Through u64 or i64, which hold these values exactly.
+		n = i128(u64(whole)) if whole >= 9223372036854775808.0 else i128(i64(whole))
+	case bool, string:
+		return nil, false
+	}
+	if !fits(to, n) {
+		errorf(c, ast.expr_pos(e), "`%s` doesn't fit in `%s`", describe_constant(c, e, value), to.name)
+		return nil, false
+	}
+	return n, true
 }
 
 // fits reports whether an integer value fits in a type.
 fits :: proc(t: ^Type, v: i128) -> bool {
 	#partial switch t.kind {
 	case .Untyped_Int: return i128(min(i64)) <= v && v <= i128(max(u64)) // 64-bit precision
-	case .Int:         return i128(min(i32)) <= v && v <= i128(max(i32))
+	case .I8:          return i128(min(i8)) <= v && v <= i128(max(i8))
+	case .I16:         return i128(min(i16)) <= v && v <= i128(max(i16))
+	case .I32:         return i128(min(i32)) <= v && v <= i128(max(i32))
+	case .I64:         return i128(min(i64)) <= v && v <= i128(max(i64))
+	case .U8:          return 0 <= v && v <= i128(max(u8))
+	case .U16:         return 0 <= v && v <= i128(max(u16))
+	case .U32:         return 0 <= v && v <= i128(max(u32))
+	case .U64:         return 0 <= v && v <= i128(max(u64))
 	}
 	return false
 }
 
 // describe_constant shows a constant in an error message: a literal as it
-// was written (`0xFFFF_FFFF`), anything else as its value in decimal.
-describe_constant :: proc(c: ^Checker, e: ast.Expr, value: i128) -> string {
+// was written (`0xFFFF_FFFF`), anything else as its value.
+describe_constant :: proc(c: ^Checker, e: ast.Expr, value: Constant) -> string {
 	if lit, is_lit := e.(^ast.Basic_Lit); is_lit {
 		return lit.text
 	}
-	return fmt.aprintf("%d", value, allocator = c.allocator)
+	switch v in value {
+	case i128:   return fmt.aprintf("%d", v, allocator = c.allocator)
+	case f64:    return fmt.aprintf("%v", v, allocator = c.allocator)
+	case bool:   return "true" if v else "false"
+	case string: return v
+	}
+	return "?"
 }
 
 // check_value checks an expression used as a value, records its type (and
@@ -701,6 +848,13 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 
 	case ^ast.Call_Expr:
+		// A call to a type, such as `f64(x)`, is a conversion.
+		if callee, is_ident := n.callee.(^ast.Ident); is_ident {
+			if entity := lookup(c.scope, callee.name); entity != nil && entity.kind == .Type {
+				c.info.uses[callee] = entity
+				return check_conversion(c, n, callee.name, entity.type)
+			}
+		}
 		// No proc returns anything yet, and fmt.Println never does.
 		if check_call(c, n) {
 			error_at(c, n.pos, "expected a value, got a call that returns nothing")
@@ -732,6 +886,15 @@ check_literal :: proc(c: ^Checker, lit: ^ast.Basic_Lit) -> ^Type {
 		c.info.values[lit] = i128(value)
 		return t_untyped_int
 
+	case .Float:
+		value, ok := lexer.parse_float_literal(lit.text)
+		if !ok {
+			errorf(c, lit.pos, "`%s` is not a valid number", lit.text)
+			return t_invalid
+		}
+		c.info.values[lit] = value
+		return t_untyped_float
+
 	case .True, .False:
 		c.info.values[lit] = lit.kind == .True
 		return t_bool
@@ -751,6 +914,36 @@ check_literal :: proc(c: ^Checker, lit: ^ast.Basic_Lit) -> ^Type {
 		errorf(c, lit.pos, "`%s` literals are not supported in this version of Nido", lit.text)
 	}
 	return t_invalid
+}
+
+// check_conversion checks a conversion such as `f64(x)` or `int(d)` between
+// number types, and works out the value if it converts a constant. A decimal
+// converted to an integer drops its fraction, rounding toward zero.
+check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^Type) -> ^Type {
+	if len(call.args) != 1 {
+		errorf(c, call.pos, "a conversion to `%s` takes exactly one value", name)
+		return t_invalid
+	}
+	arg := call.args[0]
+	from := check_value(c, arg)
+	if from == t_invalid {
+		return t_invalid
+	}
+	if !is_number(from) || !is_number(to) {
+		errorf(c, ast.expr_pos(arg), "expected a number to convert to `%s`, got %s", name, a_type(c, from))
+		return t_invalid
+	}
+	if v, is_constant := value_of(c.info, arg); is_constant {
+		converted, ok := convert_value(c, arg, v, to, truncate = true)
+		if !ok {
+			return t_invalid
+		}
+		c.info.values[call] = converted
+	} else if is_untyped(from) {
+		use_value(c, arg, from)
+	}
+	c.info.calls[call] = to
+	return to
 }
 
 // --- Operators --------------------------------------------------------------
@@ -775,11 +968,19 @@ check_unary :: proc(c: ^Checker, u: ^ast.Unary_Expr) -> ^Type {
 		return t_bool
 	}
 
+	if u.op.kind == .Xor && !is_integer(t) {
+		errorf(c, operand_pos, "expected an integer after `~`, got %s", a_type(c, t))
+		return t_invalid
+	}
 	if !is_number(t) {
 		errorf(c, operand_pos, "expected a number after `%s`, got %s", u.op.text, a_type(c, t))
 		return t_invalid
 	}
 	if v, is_constant := value_of(c.info, u.operand); is_constant {
+		if x, is_float_value := v.(f64); is_float_value {
+			c.info.values[u] = -x if u.op.kind == .Sub else x
+			return t
+		}
 		x := v.(i128)
 		result: i128
 		#partial switch u.op.kind {
@@ -828,6 +1029,13 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		}
 		return true
 	}
+	require_integer :: proc(c: ^Checker, e: ast.Expr, t: ^Type, side, op: string) -> bool {
+		if !is_integer(t) {
+			errorf(c, ast.expr_pos(e), "expected an integer on the %s of `%s`, got %s", side, op, a_type(c, t))
+			return false
+		}
+		return true
+	}
 	require_bool :: proc(c: ^Checker, e: ast.Expr, t: ^Type, side, op: string) -> bool {
 		if t != t_bool {
 			errorf(c, ast.expr_pos(e), "expected a `bool` on the %s of `%s`, got %s", side, op, a_type(c, t))
@@ -835,30 +1043,41 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		}
 		return true
 	}
-	// match_numbers converts an untyped side to the other side's type.
-	match_numbers :: proc(c: ^Checker, left: ast.Expr, lt: ^Type, right: ast.Expr, rt: ^Type) -> ^Type {
-		common := common_number(lt, rt)
-		if common.kind == .Untyped_Int {
-			return common
-		}
-		if lt.kind == .Untyped_Int && convert_constant(c, left, common) == t_invalid {
+	// match_numbers requires both sides to have the same number type,
+	// converting an untyped side to the other side's type.
+	match_numbers :: proc(c: ^Checker, left: ast.Expr, lt: ^Type, right: ast.Expr, rt: ^Type, op: string) -> ^Type {
+		if !is_untyped(lt) && !is_untyped(rt) && lt != rt {
+			errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op, a_type(c, rt))
 			return t_invalid
 		}
-		if rt.kind == .Untyped_Int && convert_constant(c, right, common) == t_invalid {
+		common := common_number(lt, rt)
+		if is_untyped(common) {
+			return common
+		}
+		if is_untyped(lt) && convert_constant(c, left, common) == t_invalid {
+			return t_invalid
+		}
+		if is_untyped(rt) && convert_constant(c, right, common) == t_invalid {
 			return t_invalid
 		}
 		return common
 	}
 
 	#partial switch kind {
-	case .Add, .Sub, .Mul, .Quo, .Mod, .And, .Or, .Xor, .And_Not:
+	case .Add, .Sub, .Mul, .Quo:
 		if !require_number(c, left, lt, "left", op_text) || !require_number(c, right, rt, "right", op_text) {
 			return t_invalid
 		}
-		return match_numbers(c, left, lt, right, rt)
+		return match_numbers(c, left, lt, right, rt, op_text)
+
+	case .Mod, .And, .Or, .Xor, .And_Not:
+		if !require_integer(c, left, lt, "left", op_text) || !require_integer(c, right, rt, "right", op_text) {
+			return t_invalid
+		}
+		return match_numbers(c, left, lt, right, rt, op_text)
 
 	case .Shl, .Shr:
-		if !require_number(c, left, lt, "left", op_text) || !require_number(c, right, rt, "right", op_text) {
+		if !require_integer(c, left, lt, "left", op_text) || !require_integer(c, right, rt, "right", op_text) {
 			return t_invalid
 		}
 		count, count_is_constant := value_of(c.info, right)
@@ -881,14 +1100,14 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		if !require_number(c, left, lt, "left", op_text) || !require_number(c, right, rt, "right", op_text) {
 			return t_invalid
 		}
-		if match_numbers(c, left, lt, right, rt) == t_invalid {
+		if match_numbers(c, left, lt, right, rt, op_text) == t_invalid {
 			return t_invalid
 		}
 		return t_bool
 
 	case .Cmp_Eq, .Not_Eq:
 		if is_number(lt) && is_number(rt) {
-			if match_numbers(c, left, lt, right, rt) == t_invalid {
+			if match_numbers(c, left, lt, right, rt, op_text) == t_invalid {
 				return t_invalid
 			}
 			return t_bool
@@ -914,12 +1133,28 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 }
 
 // common_number is the type of an operation on two numbers: an untyped
-// constant takes the other side's type.
+// constant takes the other side's type, and two untyped constants give an
+// untyped decimal if either is one.
 common_number :: proc(a, b: ^Type) -> ^Type {
-	if a.kind == .Untyped_Int {
+	if is_untyped(a) && is_untyped(b) {
+		if a.kind == .Untyped_Float || b.kind == .Untyped_Float {
+			return t_untyped_float
+		}
+		return t_untyped_int
+	}
+	if is_untyped(a) {
 		return b
 	}
 	return a
+}
+
+// as_float reads a constant number as an f64.
+as_float :: proc(v: Constant) -> f64 {
+	#partial switch x in v {
+	case i128: return f64(x)
+	case f64:  return x
+	}
+	return 0
 }
 
 // fold_binary works out the value of an operation on two constants and
@@ -927,15 +1162,46 @@ common_number :: proc(a, b: ^Type) -> ^Type {
 fold_binary :: proc(c: ^Checker, b: ^ast.Binary_Expr, result: ^Type, lv, rv: Constant) -> bool {
 	if result == t_bool {
 		value: bool
+		_, left_is_float := lv.(f64)
+		_, right_is_float := rv.(f64)
+		if left_is_float || right_is_float {
+			x, y := as_float(lv), as_float(rv)
+			#partial switch b.op.kind {
+			case .Cmp_Eq: value = x == y
+			case .Not_Eq: value = x != y
+			case .Lt:     value = x < y
+			case .Lt_Eq:  value = x <= y
+			case .Gt:     value = x > y
+			case .Gt_Eq:  value = x >= y
+			}
+		} else {
+			#partial switch b.op.kind {
+			case .Cmp_And: value = lv.(bool) && rv.(bool)
+			case .Cmp_Or:  value = lv.(bool) || rv.(bool)
+			case .Cmp_Eq:  value = lv == rv
+			case .Not_Eq:  value = lv != rv
+			case .Lt:      value = lv.(i128) < rv.(i128)
+			case .Lt_Eq:   value = lv.(i128) <= rv.(i128)
+			case .Gt:      value = lv.(i128) > rv.(i128)
+			case .Gt_Eq:   value = lv.(i128) >= rv.(i128)
+			}
+		}
+		c.info.values[b] = value
+		return true
+	}
+
+	if is_float(result) {
+		// IEEE floating point: dividing by zero gives an infinity or NaN.
+		x, y := as_float(lv), as_float(rv)
+		value: f64
 		#partial switch b.op.kind {
-		case .Cmp_And: value = lv.(bool) && rv.(bool)
-		case .Cmp_Or:  value = lv.(bool) || rv.(bool)
-		case .Cmp_Eq:  value = lv == rv
-		case .Not_Eq:  value = lv != rv
-		case .Lt:      value = lv.(i128) < rv.(i128)
-		case .Lt_Eq:   value = lv.(i128) <= rv.(i128)
-		case .Gt:      value = lv.(i128) > rv.(i128)
-		case .Gt_Eq:   value = lv.(i128) >= rv.(i128)
+		case .Add: value = x + y
+		case .Sub: value = x - y
+		case .Mul: value = x * y
+		case .Quo: value = x / y
+		}
+		if result.kind == .F32 {
+			value = f64(f32(value))
 		}
 		c.info.values[b] = value
 		return true

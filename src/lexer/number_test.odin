@@ -2,6 +2,7 @@ package lexer
 
 // Tests for parse_int_literal. Run with: odin test src/lexer
 
+import "core:math"
 import "core:testing"
 
 @(test)
@@ -33,4 +34,20 @@ parse_int_literal_failures :: proc(t: ^testing.T) {
 	fails(t, "")
 	fails(t, "0x")
 	fails(t, "12a")
+}
+
+@(test)
+parse_float_literals :: proc(t: ^testing.T) {
+	check :: proc(t: ^testing.T, text: string, want: f64, loc := #caller_location) {
+		got, ok := parse_float_literal(text)
+		testing.expectf(t, ok && got == want, "%q: got %v (%v), want %v", text, got, ok, want, loc = loc)
+	}
+	check(t, "3.14", 3.14)
+	check(t, "12.5", 12.5)
+	check(t, "0.1", 0.1)
+	check(t, "1e10", 1e10)
+	check(t, "2.5e-3", 2.5e-3)
+	check(t, "6E+2", 600)
+	check(t, "1_0.0_1", 10.01)
+	check(t, "1e400", math.inf_f64(1)) // too large for f64: infinity
 }

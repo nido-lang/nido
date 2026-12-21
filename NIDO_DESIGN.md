@@ -246,6 +246,7 @@ Move(&player.Pos, 5)
 - **No silent conversions between number types**, as in Go and Odin: `i64(x)` is required to add an `i32` to an `i64`. Untyped literals (`5`, `3.14`) fit whatever type is needed.
 - .NET's `char` (one UTF-16 unit) appears in Nido as `u16`, since a `char` is not always a whole character.
 - **Conversions are written like a call:** `f64(x)`, `i64(n)`, `int(d)`. Converting a decimal to an integer drops the fraction, rounding toward zero as in Go: `int(-2.7)` is `-2`.
+- **A decimal never becomes an integer by itself**, not even a whole one: `x: int = 2.0` and `n * 2.0` (with `n` an `int`) are errors. Write `2`, or convert explicitly with `int(2.0)`. An integer constant can become a decimal: `d: f64 = 2` is fine.
 - **Integer arithmetic wraps around on overflow**, as in Go, Odin and C#'s default: `i8(127) + 1` is `-128`. This is the fastest option, since it is what the CLR's plain `add`, `sub` and `mul` do.
 - **Integer division by zero is a panic**: the crash catch-all prints the error and the program exits with code 2 (see Error handling). Dividing by a constant zero, as in `1 / 0`, is a compile error. **Decimal division by zero follows IEEE floating point**: `1.0 / 0.0` is `+Inf` and `0.0 / 0.0` is `NaN`.
 - **Integer division and `%` round toward zero**, as in Go and the CLR: `-7 / 2` is `-3` and `-7 % 2` is `-1`. Shifts take a non-negative count; `>>` on a signed integer keeps the sign.
@@ -424,7 +425,7 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 
 - **`bool`:** `true` or `false`. (.NET on its own prints `True` and `False`.)
 - **Integers:** in decimal, with a leading `-` for negative values.
-- **Decimals:** with `.` as the decimal point, never `,`, in the shortest form that reads back as exactly the same number: `62.5`, `3` for 3.0, and `0.30000000000000004` for 0.1 + 0.2. Infinity and not-a-number print as `+Inf`, `-Inf` and `NaN`.
+- **Decimals:** with `.` as the decimal point, never `,`, in the shortest form that reads back as exactly the same number: `62.5`, `3` for 3.0, and `0.30000000000000004` for 0.1 + 0.2. Infinity and not-a-number print as `+Inf`, `-Inf` and `NaN`. Very large and very small values switch to exponent form, following .NET's shortest round-trip format with a lowercase `e`: `1e+20`, `1e-05`. Values up to about 10¹⁵ are written out in full (`1000000`); Go switches to exponents much earlier (`1e+06`).
 - **Strings:** as they are.
 
 `fmt.Print` and formatted printing arrive with the real `core:fmt` package.

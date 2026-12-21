@@ -542,14 +542,14 @@ parse_unary_expr :: proc(p: ^Parser) -> ast.Expr {
 }
 
 // PrimaryExpr = Operand { Selector | Arguments } .
-// Operand     = identifier | int_lit | string_lit | "true" | "false" | "(" Expr ")" .
+// Operand     = identifier | int_lit | float_lit | string_lit | "true" | "false" | "(" Expr ")" .
 // Selector    = "." identifier .
 parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 	expr: ast.Expr
 	#partial switch p.tok.kind {
 	case .Ident:
 		expr = parse_ident(p)
-	case .Int, .String, .Raw_String, .UTF8_String, .True, .False:
+	case .Int, .Float, .String, .Raw_String, .UTF8_String, .True, .False:
 		expr = parse_basic_lit(p)
 	case .Open_Paren:
 		expr = parse_paren_expr(p)

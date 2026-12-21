@@ -325,6 +325,70 @@ declarations_and_assignments :: proc(t: ^testing.T) {
 		"    ldloc 0\n    ldc.i4 4\n    add\n    stloc 0\n")))
 }
 
+// --- Number types -----------------------------------------------------------
+
+@(test)
+decimals_and_conversions :: proc(t: ^testing.T) {
+	// Decimal constants are written by their exact bits (12.5 is
+	// 0x4029000000000000), so no value can be misread.
+	expect_il(t, with_fmt("q := 4\n\tp := 12.5\n\tx := p * f64(q)\n\tn := int(p)"), class_with(main_method(
+		"    .locals init (int32 'q', float64 'p', float64 'x', int32 'n')\n" +
+		"    ldc.i4 4\n    stloc 0\n" +
+		"    ldc.r8 float64(0x4029000000000000)\n    stloc 1\n" +
+		"    ldloc 1\n    ldloc 0\n    conv.r8\n    mul\n    stloc 2\n" +
+		"    ldloc 1\n    conv.i4\n    stloc 3\n")))
+}
+
+@(test)
+wide_and_unsigned_integers :: proc(t: ^testing.T) {
+	// 64-bit values use ldc.i8; unsigned division uses div.un.
+	expect_il(t, with_fmt("a: i64 = 3_000_000_000\n\tb: u32 = 10\n\tc := a * 2\n\td := b / 3\n\te := b > 1"), class_with(main_method(
+		"    .locals init (int64 'a', uint32 'b', int64 'c', uint32 'd', bool 'e')\n" +
+		"    ldc.i8 3000000000\n    stloc 0\n" +
+		"    ldc.i4 10\n    stloc 1\n" +
+		"    ldloc 0\n    ldc.i8 2\n    mul\n    stloc 2\n" +
+		"    ldloc 1\n    ldc.i4 3\n    div.un\n    stloc 3\n" +
+		"    ldloc 1\n    ldc.i4 1\n    cgt.un\n    stloc 4\n")))
+}
+
+@(test)
+small_integers_wrap_around :: proc(t: ^testing.T) {
+	// The CLR computes small integers as 32-bit values, so each result is
+	// cut back to its type: 250 + 10 in a u8 is 4.
+	expect_il(t, with_fmt("x: u8 = 250\n\tx += 10"), class_with(main_method(
+		"    .locals init (uint8 'x')\n" +
+		"    ldc.i4 250\n    stloc 0\n" +
+		"    ldloc 0\n    ldc.i4 10\n    add\n    conv.u1\n    stloc 0\n")))
+}
+
+@(test)
+helpers_for_division_shifts_and_decimals :: proc(t: ^testing.T) {
+	// Signed division by a value only known while running goes through a
+	// helper, so the smallest int divided by -1 wraps instead of crashing;
+	// shifts by a variable count use helpers that follow Go's rule for
+	// counts of 32 or more; decimals print through a helper.
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	il := emit_src(t, with_fmt("a := 7\n\tb := 2\n\tfmt.Println(a / b, a % b, a << b, a >> b, f64(a))"))
+	for want in ([]string{
+		"call int32 'Hello'::'__div_i32'(int32, int32)",
+		"call int32 'Hello'::'__rem_i32'(int32, int32)",
+		"call int32 'Hello'::'__shl_i32'(int32, uint64)",
+		"call int32 'Hello'::'__shr_i32'(int32, uint64)",
+		"call string 'Hello'::'__f64_text'(float64)",
+		".method private static int32 '__div_i32'(int32 a, int32 b) cil managed",
+		".method private static string '__f64_text'(float64 x) cil managed",
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL", want)
+	}
+	// A helper is only written when it is used.
+	testing.expect(t, !strings.contains(il, "'__div_i64'"), "want no unused helpers")
+	// A constant divisor other than 0 and -1 needs no helper.
+	il = emit_src(t, with_fmt("a := 7\n\tfmt.Println(a / 2)"))
+	testing.expect(t, !strings.contains(il, "__div_i32"), "want a plain div for a constant divisor")
+}
+
 @(test)
 println_without_arguments :: proc(t: ^testing.T) {
 	expect_il(t, with_fmt("fmt.Println()"),
