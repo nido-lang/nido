@@ -59,7 +59,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 10 | Proc values and closures | Sorting with a callback |
 
 - **The checker arrives in milestone 2** because the emitter can't write IL for anything past string literals without types: `a + b` is the `add` instruction for numbers but `String.Concat` for strings, `fmt.Println(x)` calls a different `WriteLine` for each type, and .NET requires every local's type up front. It starts small and each later milestone adds its own rules.
-- **A short metadata experiment comes right after milestone 2:** reading one .NET assembly's types from Odin, through the planned C# helper, to find problems in the riskiest piece while they are cheap to fix. It is throwaway work that informs milestone 6.
+- **A short metadata experiment came right after milestone 2** (done 2026-12-21): reading .NET's reference assemblies from Odin, through a C# helper like the planned one, to find problems in the riskiest piece while they are cheap to fix. Its code was throwaway; its findings are in "Milestone 6: findings from the metadata experiment".
 
 ### Milestone 2: a first checker (done)
 
@@ -114,6 +114,33 @@ Bigger: 17
 6000000000
 Hello, Nido!
 ```
+
+### Milestone 6: findings from the metadata experiment
+
+From the throwaway experiment of 2026-12-21. A C# program using `System.Reflection.Metadata` dumped the public API of .NET 10's reference assemblies to text, and an Odin program loaded and indexed the dump. To be read when milestone 6 starts.
+
+**Where things are**
+
+- The reference assemblies are in the SDK's `packs/Microsoft.NETCore.App.Ref/<version>/ref/net10.0/` (on this machine, under `/usr/lib/dotnet/`): 167 assemblies with 3,960 public types, 50,238 public methods and 9,109 properties.
+- **Each type is defined in exactly one reference assembly, and it varies:** `String`, `StringBuilder`, `File`, `Convert` and `Math` in `System.Runtime`; `List<T>` and `Dictionary<K,V>` in `System.Collections`; `Console` in `System.Console`. The metadata must record each type's defining assembly, and the emitter must write an `.assembly extern` for every assembly a program uses (today they are fixed text). Another 6,845 entries are type forwarders in compatibility assemblies such as `netstandard.dll`, which only point elsewhere and can be ignored.
+- **Namespaces span assemblies:** 45 of 127 namespaces are split across several (`System.Threading` across 6, `System.Net` across 8). So `import "dotnet:System.Text"` must mean the namespace wherever it lives, with each type then resolved to its own assembly. This fits the prefixed-name design (`text.StringBuilder`) as it is.
+
+**Speed**
+
+- Dumping all 167 assemblies took 0.26 s with the helper as an ordinary JIT build (not yet NativeAOT), producing 5.4 MB of text. Loading and indexing that text in Odin took 9 ms.
+- So for .NET's own libraries the planned binary cache (NIDO_DESIGN.md, "Compiler architecture") isn't needed for speed; even plain text is fast enough. Caching by MVID is easy, since the MVID is one call to read. Whether the cache should still be binary is worth revisiting at the start of milestone 6, for example once third-party libraries from `lib/dotnet/` are measured too.
+- The NativeAOT compiler package is installed with the SDK, so building the helper with NativeAOT, as planned, is available.
+
+**What signatures look like**
+
+- **Overloads are common:** `Console.WriteLine` has 20, `StringBuilder.Append` 26. The checker needs real overload resolution.
+- **Unusable or not-yet-supported signatures,** which overload resolution must skip so it never picks one Nido can't call: raw pointers such as `char*` (in 2,013 methods; never usable), `Span`/`ReadOnlySpan` (2,172; stack-only types Nido has no counterpart for yet), `in` and `ref readonly` (68; could map to `&` later) and function pointers (4).
+- **Details for the real helper:** explicit interface implementations appear as public-looking properties named like `System.Collections.Generic.ICollection<T>.IsReadOnly` and must be filtered out by their accessors' visibility; indexers are properties named `Item`; nested types are written `Outer+Inner`; generic parameters appear as `!0` (of the type) and `!!0` (of the method) and must be substituted.
+
+**Open questions for milestone 6**
+
+- [ ] **Calling .NET with small or mismatched number types.** There is no `Console.WriteLine` for `i8`, `i16`, `u8` or `u16`, so under the rule that number types never mix, `console.WriteLine(small)` matches no overload. Either require an explicit conversion (`console.WriteLine(int(small))`), or allow only widening conversions when choosing a .NET overload.
+- [ ] **Generic methods.** 2,579 public methods are generic (`Array.Empty<T>()`, LINQ's `Select`, much of `Enumerable`). NIDO_DESIGN.md covers using .NET's generic *types* (`List(string)`), but not generic *methods*: how they are written, and whether their type arguments are inferred from the arguments.
 
 ### Before milestone 2
 
