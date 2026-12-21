@@ -112,7 +112,9 @@ Planned: the compiler warns when indentation disagrees with where blocks actuall
 - Locals declared with `::` compile to ordinary CIL locals; the compiler rejects any reassignment.
 - Globals declared with `::` compile to ordinary static fields, not `initonly`, and the compiler rejects any reassignment the same way. They are set from the package's `__init()` rather than a static constructor, and the CLR expects `initonly` fields to be written only in a static constructor; the optimizing JIT may also treat a `static readonly` field's current value as a constant, which could bake in a zero seen during initialization.
 - **`::` declares a value, or a new type with a body** (`struct`, `enum`, `interface`, and later `union`): `Add :: proc(...)`, `Player :: struct`. **`as` names an existing type**, or makes a distinct one from it: `MyPlayer as Player`, `Meters as distinct f64`, `Callback as proc(cmd: string) -> int` (see "Type names: `as`"). Either way, a name bound to a proc or type can't be rebound.
-- `const` initializers must be evaluable at compile time.
+- `const` initializers must be evaluable at compile time. A `const` may be declared at the top level or inside a proc; uses are replaced by its value, so it needs no setup code.
+- **Constant expressions are computed with 64-bit precision** (`i64` for integers, `f64` for decimals), not with Go's unlimited precision. The result must then fit its type: `x: i8 = 300` is a compile error.
+- **Unused local variables are allowed** for now; whether they become an error, as in Go, is decided later.
 - **Immutability is shallow:** `::` locks what the variable holds. For a `^T` that is the reference: `p :: new Player{}` always points at the same player, but `p.hp = 0` and `p.Hit()` are allowed. For a plain struct the value is the whole struct, so `pt :: Point{1, 2}` can't have its fields changed, and calling a `proc` method on it (`pt.Move(1)`) is a compile error; `func` methods are fine. Deep immutability may be added later.
 - **No `&` on `::` values** for now. Read-only references (CIL `in` / `readonly ref`) are planned for later.
 - **`const` allows primitives and strings only**, matching what CIL `literal` fields support.
@@ -243,6 +245,10 @@ Move(&player.Pos, 5)
 - **`int` is `i32` and `uint` is `u32`, matching .NET**, where every API (`list.Count`, `s.Length`, indexes) uses 32-bit integers, so calls to .NET need no conversions. Use `i64` explicitly for large values (file sizes, timestamps, money in cents). Go code that relied on a 64-bit `int` needs those spots changed to `i64`.
 - **No silent conversions between number types**, as in Go and Odin: `i64(x)` is required to add an `i32` to an `i64`. Untyped literals (`5`, `3.14`) fit whatever type is needed.
 - .NET's `char` (one UTF-16 unit) appears in Nido as `u16`, since a `char` is not always a whole character.
+- **Conversions are written like a call:** `f64(x)`, `i64(n)`, `int(d)`. Converting a decimal to an integer drops the fraction, rounding toward zero as in Go: `int(-2.7)` is `-2`.
+- **Integer arithmetic wraps around on overflow**, as in Go, Odin and C#'s default: `i8(127) + 1` is `-128`. This is the fastest option, since it is what the CLR's plain `add`, `sub` and `mul` do.
+- **Integer division by zero is a panic**: the crash catch-all prints the error and the program exits with code 2 (see Error handling). Dividing by a constant zero, as in `1 / 0`, is a compile error. **Decimal division by zero follows IEEE floating point**: `1.0 / 0.0` is `+Inf` and `0.0 / 0.0` is `NaN`.
+- **Integer division and `%` round toward zero**, as in Go and the CLR: `-7 / 2` is `-3` and `-7 % 2` is `-1`. Shifts take a non-negative count; `>>` on a signed integer keeps the sign.
 
 **Enums**
 
@@ -409,7 +415,19 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 - **Byte-level work** uses `[]u8` with a `utf8` package built on .NET's UTF-8 encoder, and `u8"..."` literals for UTF-8 byte data.
 - **`\xHH` in a string literal is the character U+00HH**, not a raw byte, because a Nido `string` holds characters (`"\xe9"` is `"é"`). In a `u8"..."` literal it is a byte.
 - Ported Go code that slices strings by byte position needs to move to `[]u8` or rune loops.
+- **`+` joins strings** (`"Hello, " + name`), as in Go. `==` and `!=` compare strings exactly, character by character; `<`, `<=`, `>` and `>=` order them by character code (CIL `String.CompareOrdinal`), never by the user's language settings.
 - **A string is never `nil`.** `string` is a plain value, so `s == nil` is a compile error; check for empty with `s == ""`, `s == zero` or `len(s) == 0`. Underneath, a .NET string can be `null`: zeroed memory (`Player{}`, new arrays, `new Player{}`) leaves string fields `null`, and .NET methods such as `Console.ReadLine()` can return it. Nido treats that hidden `null` exactly as `""`: `len` gives 0, `==` treats them as equal, and concatenation, rune loops and printing all work. Calls to .NET string methods (`s.ToUpper()`) swap in `""` first. Strings passed to .NET are passed as is.
+
+## Printing (`core:fmt`)
+
+`fmt.Println(a, b, ...)` prints its arguments separated by spaces, followed by a new line, as in Go. Each value prints the same way on every computer, whatever its language settings:
+
+- **`bool`:** `true` or `false`. (.NET on its own prints `True` and `False`.)
+- **Integers:** in decimal, with a leading `-` for negative values.
+- **Decimals:** with `.` as the decimal point, never `,`, in the shortest form that reads back as exactly the same number: `62.5`, `3` for 3.0, and `0.30000000000000004` for 0.1 + 0.2. Infinity and not-a-number print as `+Inf`, `-Inf` and `NaN`.
+- **Strings:** as they are.
+
+`fmt.Print` and formatted printing arrive with the real `core:fmt` package.
 
 ## Error handling
 

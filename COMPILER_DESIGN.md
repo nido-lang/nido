@@ -61,6 +61,60 @@ Each milestone adds one usable slice of the language through every stage, and is
 - **The checker arrives in milestone 2** because the emitter can't write IL for anything past string literals without types: `a + b` is the `add` instruction for numbers but `String.Concat` for strings, `fmt.Println(x)` calls a different `WriteLine` for each type, and .NET requires every local's type up front. It starts small and each later milestone adds its own rules.
 - **A short metadata experiment comes right after milestone 2:** reading one .NET assembly's types from Odin, through the planned C# helper, to find problems in the riskiest piece while they are cheap to fix. It is throwaway work that informs milestone 6.
 
+### Milestone 2: a first checker
+
+Agreed 2026-12-21. The language decisions it needed are in NIDO_DESIGN.md: printing ("Printing (`core:fmt`)"), integer overflow, division by zero, conversions and constant precision ("Built-in types" and "Declarations"), and string operators ("Strings").
+
+**In scope:** a first checker (names, types and the rules for this milestone's features); every number type (`i8`–`u64`, `f32`, `f64`, `int`, `uint`), `bool` and `string`; local variables (`:=`, `=`, `::`, typed declarations) and `const` at the top level and inside procs; arithmetic, bitwise, comparison and logical operators; `x ? a : b`; `zero`; conversions such as `f64(x)`; `fmt.Println` with any of these values; and the generated entry point with the crash catch-all, since integer division by zero can now crash.
+
+**Not in scope:** global `:=` and `::` variables, which need `__init()`; `fmt.Print` and formatted printing; deciding whether unused variables are an error.
+
+**Target program,** added to `examples/calculator` once it works:
+
+```odin
+import "core:fmt"
+
+const TaxRate := 0.25
+
+Main :: proc()
+	// Numbers and arithmetic
+	a := 17
+	b := 5
+	fmt.Println(a + b, a - b, a * b, a / b, a % b)
+
+	// Decimals, and converting between number types
+	price := 12.5
+	quantity := 4
+	subtotal := price * f64(quantity)
+	total :: subtotal + subtotal * TaxRate
+	fmt.Println("Total:", total)
+
+	// Comparisons and logic
+	fmt.Println(a > b, a == b, !(a < b) && b != 0)
+	bigger := a > b ? a : b
+	fmt.Println("Bigger:", bigger)
+
+	// Bits, large integers and strings
+	fmt.Println(1 << 4, 0xFF & 0x0F, ~0)
+	big: i64 = 3_000_000_000
+	fmt.Println(big * 2)
+	name := "Nido"
+	fmt.Println("Hello, " + name + "!")
+;
+```
+
+It must print:
+
+```
+22 12 85 3 2
+Total: 62.5
+true false true
+Bigger: 17
+16 15 -1
+6000000000
+Hello, Nido!
+```
+
 ### Before milestone 2
 
 - [x] Commit the pending doc changes: `as` declarations and the compiler-messages rule.
