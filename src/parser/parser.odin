@@ -296,7 +296,7 @@ parse_import :: proc(p: ^Parser) -> ^ast.Import {
 		imp.path = parse_basic_lit(p)
 		return imp
 	}
-	error_here(p, fmt.aprintf("expected an import path such as \"core:fmt\", got %s", describe(p, p.tok), allocator = p.allocator))
+	error_here(p, fmt.aprintf("expected an import path, got %s", describe(p, p.tok), allocator = p.allocator))
 	return nil
 }
 

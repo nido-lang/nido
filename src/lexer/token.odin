@@ -85,6 +85,7 @@ Token_Kind :: enum u8 {
 
 	// Keywords
 	Again,
+	As,
 	Break,
 	Case,
 	Const,
@@ -150,6 +151,7 @@ Error :: struct {
 keyword_kind :: proc(s: string) -> (Token_Kind, bool) {
 	switch s {
 	case "again":       return .Again, true
+	case "as":          return .As, true
 	case "break":       return .Break, true
 	case "case":        return .Case, true
 	case "const":       return .Const, true

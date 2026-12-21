@@ -187,7 +187,7 @@ skip_block_comment :: proc(l: ^Lexer) {
 			advance(l)
 		}
 	}
-	error_at(l, start, "block comment is not closed; missing `*/`")
+	error_at(l, start, "expected `*/` to close the block comment, got the end of the file")
 }
 
 // note_newline records a line break at the current position. Only the first
@@ -383,7 +383,7 @@ scan_operator :: proc(l: ^Lexer, start: Pos) -> bool {
 			case '=': kind, size = .Range_Full, 3
 			case:
 				// `..` alone is not a token. Skip it so lexing can go on.
-				error_at(l, start, "`..` is not an operator; use `..<` or `..=`")
+				error_at(l, start, "expected `..<` or `..=`, got `..`")
 				advance(l)
 				advance(l)
 				return true

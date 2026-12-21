@@ -108,6 +108,21 @@ expect_il :: proc(t: ^testing.T, src, want: string, loc := #caller_location) {
 	testing.expectf(t, il == want, "src %q\n--- got ---\n%s--- want ---\n%s", src, il, want, loc = loc)
 }
 
+// expect_emit_message expects an error at line:column with exactly the given message.
+expect_emit_message :: proc(t: ^testing.T, src: string, line, column: int, message: string, loc := #caller_location) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	_, errors := emit_src(t, src, loc)
+	for e in errors {
+		if e.pos.line == line && e.pos.column == column {
+			testing.expectf(t, e.message == message, "src %q at %d:%d\n  got:  %s\n  want: %s", src, line, column, e.message, message, loc = loc)
+			return
+		}
+	}
+	testing.expectf(t, false, "src %q: want an error at %d:%d, got %v", src, line, column, errors[:], loc = loc)
+}
+
 expect_emit_error :: proc(t: ^testing.T, src: string, line, column: int, loc := #caller_location) {
 	context.allocator = context.temp_allocator
 	defer free_all(context.temp_allocator)
@@ -168,6 +183,16 @@ missing_main :: proc(t: ^testing.T) {
 	expect_emit_error(t, "Greet :: proc()\n;", 1, 1)
 	expect_emit_error(t, "main :: proc()\n;", 1, 1) // must be `Main`
 	expect_emit_error(t, "", 1, 1)
+}
+
+@(test)
+messages_have_no_special_cases :: proc(t: ^testing.T) {
+	// A `main` gets the same error as no Main at all, and a missing fmt
+	// import the same error as any unknown package (NIDO_DESIGN.md,
+	// "Compiler messages").
+	expect_emit_message(t, "main :: proc()\n;", 1, 1, "the program needs a `Main` proc to start from")
+	expect_emit_message(t, "Main :: proc()\n\tfmt.Println(\"x\")\n;", 2, 2, "`fmt` is not an imported package")
+	expect_emit_message(t, with_fmt(`con.WriteLine("x")`), 3, 2, "`con` is not an imported package")
 }
 
 @(test)

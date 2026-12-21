@@ -159,6 +159,10 @@ check_reports_project_problems :: proc(t: ^testing.T) {
 	defer os.remove_all(p2)
 	diags = check(bad_name, context.temp_allocator)
 	testing.expectf(t, len(diags) == 1 && diags[0].pos.line == 0, "want one project-level diagnostic, got %v", diags[:])
+	if len(diags) == 1 {
+		want := "the folder name `2d-game` doesn't make a valid program name: after dashes and spaces are removed, a program name must start with a letter and contain only letters, digits and underscores"
+		testing.expectf(t, diags[0].message == want, "\n  got:  %s\n  want: %s", diags[0].message, want)
+	}
 }
 
 @(test)
@@ -221,7 +225,7 @@ build_does_not_assemble_a_broken_program :: proc(t: ^testing.T) {
 @(test)
 build_and_run_hello_world :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	if _, found := assembler.find_ilasm(context.temp_allocator); !found {
+	if _, found, _ := assembler.find_ilasm(context.temp_allocator); !found {
 		log.warn("skipped: Microsoft's ilasm was not found")
 		return
 	}
@@ -262,7 +266,7 @@ EXAMPLES_DIR :: #directory + "/../../examples"
 @(test)
 examples_produce_their_expected_output :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	if _, found := assembler.find_ilasm(context.temp_allocator); !found {
+	if _, found, _ := assembler.find_ilasm(context.temp_allocator); !found {
 		log.warn("skipped: Microsoft's ilasm was not found")
 		return
 	}

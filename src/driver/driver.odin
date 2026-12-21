@@ -147,9 +147,9 @@ build :: proc(dir: string, allocator := context.allocator) -> (result: Build_Res
 		return
 	}
 
-	ilasm, found := assembler.find_ilasm(allocator)
+	ilasm, found, search := assembler.find_ilasm(allocator)
 	if !found {
-		report_at(&result.diagnostics, dir, "can't find Microsoft's ilasm; install it (see README.md) or set NIDO_ILASM to its path")
+		report_at(&result.diagnostics, dir, assembler.ilasm_not_found_message(search, allocator))
 		return
 	}
 	dll_path := strings.concatenate({strings.trim_suffix(emitted.il_path, ".il"), ".dll"}, allocator)
@@ -188,7 +188,7 @@ compile :: proc(dir: string, allocator := context.allocator) -> (name: string, i
 	ok: bool
 	name, ok = program_name(folder, allocator)
 	if !ok {
-		report(&diagnostics, dir, {}, fmt.aprintf("the folder name `%s` can't be made into a program name; rename the folder so it starts with a letter and has only letters, digits, dashes and spaces", folder, allocator = allocator))
+		report(&diagnostics, dir, {}, fmt.aprintf("the folder name `%s` doesn't make a valid program name: after dashes and spaces are removed, a program name must start with a letter and contain only letters, digits and underscores", folder, allocator = allocator))
 		return
 	}
 

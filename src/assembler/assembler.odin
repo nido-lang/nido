@@ -94,13 +94,34 @@ ilasm_command :: proc(ilasm, il_path, dll_path: string, allocator := context.all
 	return cmd
 }
 
+// What find_ilasm found in each place it looked, for the error message
+// when it finds nothing.
+Ilasm_Search :: struct {
+	nido_ilasm:     string, // the NIDO_ILASM value
+	nido_ilasm_set: bool,   // NIDO_ILASM is set (and names a missing file)
+	path_ilasm:     enum {Missing, Not_Microsoft}, // the `ilasm` on PATH
+	nuget_dir:      string, // the NuGet packages folder searched, as shown; "" if none could be worked out
+}
+
 // find_ilasm finds Microsoft's ilasm: the NIDO_ILASM environment variable,
 // then `ilasm` on PATH if it is Microsoft's, then the newest copy in the
-// NuGet package cache.
-find_ilasm :: proc(allocator := context.allocator) -> (path: string, ok: bool) {
-	// 1. An explicit choice.
-	if explicit, found := os.lookup_env("NIDO_ILASM", allocator); found && os.exists(explicit) {
-		return explicit, true
+// NuGet package cache. If it finds nothing, `search` says what each place
+// held; ilasm_not_found_message turns it into the error.
+find_ilasm :: proc(allocator := context.allocator) -> (path: string, ok: bool, search: Ilasm_Search) {
+	nido_ilasm, set := os.lookup_env("NIDO_ILASM", allocator)
+	return find_ilasm_from(nido_ilasm, set, allocator)
+}
+
+// find_ilasm_from is find_ilasm with NIDO_ILASM's value passed in, so tests
+// don't have to change the environment.
+find_ilasm_from :: proc(nido_ilasm: string, nido_ilasm_set: bool, allocator := context.allocator) -> (path: string, ok: bool, search: Ilasm_Search) {
+	// 1. An explicit choice. If it names a missing file, that is the answer:
+	// the search stops rather than quietly using a different ilasm.
+	if nido_ilasm_set {
+		if os.exists(nido_ilasm) {
+			return nido_ilasm, true, {}
+		}
+		return "", false, Ilasm_Search{nido_ilasm = nido_ilasm, nido_ilasm_set = true}
 	}
 
 	// 2. `ilasm` on PATH, but only Microsoft's: Mono's older ilasm is often
@@ -108,12 +129,31 @@ find_ilasm :: proc(allocator := context.allocator) -> (path: string, ok: bool) {
 	{
 		state, stdout, stderr, err := os.process_exec({command = {"ilasm", "-?"}}, allocator)
 		if err == nil && state.exited && (is_microsoft_ilasm(string(stdout)) || is_microsoft_ilasm(string(stderr))) {
-			return "ilasm", true
+			return "ilasm", true, {}
 		}
+		search.path_ilasm = .Missing if err != nil else .Not_Microsoft
 	}
 
 	// 3. The NuGet package cache, where restoring Microsoft.NETCore.ILAsm puts it.
-	return find_ilasm_in_nuget(allocator)
+	path, ok, search.nuget_dir = find_ilasm_in_nuget(allocator)
+	return
+}
+
+// ilasm_not_found_message lists each place find_ilasm looked and what it
+// found there (NIDO_DESIGN.md, "Compiler messages").
+ilasm_not_found_message :: proc(search: Ilasm_Search, allocator := context.allocator) -> string {
+	if search.nido_ilasm_set {
+		return fmt.aprintf("can't find Microsoft's ilasm: `NIDO_ILASM` is `%s`, which doesn't exist", search.nido_ilasm, allocator = allocator)
+	}
+	path_part := "there is no `ilasm` on PATH"
+	if search.path_ilasm == .Not_Microsoft {
+		path_part = "the `ilasm` on PATH is not Microsoft's"
+	}
+	nuget_part := "neither `NUGET_PACKAGES` nor a home folder is set"
+	if search.nuget_dir != "" {
+		nuget_part = fmt.aprintf("`%s` has no `Microsoft.NETCore.ILAsm`", search.nuget_dir, allocator = allocator)
+	}
+	return fmt.aprintf("can't find Microsoft's ilasm: `NIDO_ILASM` is not set, %s, and %s", path_part, nuget_part, allocator = allocator)
 }
 
 // The runtime identifier and file name of ilasm in its NuGet package.
@@ -133,33 +173,41 @@ when ODIN_ARCH == .arm64 {
 	RID :: RID_OS + "-x64"
 }
 
+// find_ilasm_in_nuget looks in the NuGet package cache. `shown` is the
+// packages folder as an error message should name it: the NUGET_PACKAGES
+// path when that is set, otherwise `~/.nuget/packages`.
 @(private)
-find_ilasm_in_nuget :: proc(allocator := context.allocator) -> (path: string, ok: bool) {
+find_ilasm_in_nuget :: proc(allocator := context.allocator) -> (path: string, ok: bool, shown: string) {
 	packages, found := os.lookup_env("NUGET_PACKAGES", allocator)
+	shown = packages
 	if !found {
 		home, has_home := os.lookup_env("HOME", allocator)
 		if !has_home {
 			home, has_home = os.lookup_env("USERPROFILE", allocator)
 		}
 		if !has_home {
-			return "", false
+			return "", false, ""
 		}
 		packages = strings.concatenate({home, "/.nuget/packages"}, allocator)
+		shown = "~/.nuget/packages"
 	}
 
 	package_dir := strings.concatenate({packages, "/runtime.", RID, ".microsoft.netcore.ilasm"}, allocator)
 	entries, err := os.read_all_directory_by_path(package_dir, allocator)
 	if err != nil {
-		return "", false
+		return "", false, shown
 	}
 	names := make([dynamic]string, 0, len(entries), allocator)
 	for entry in entries {
 		append(&names, entry.name)
 	}
-	version := newest_version(names[:]) or_return
+	version, has_version := newest_version(names[:])
+	if !has_version {
+		return "", false, shown
+	}
 
 	path = strings.concatenate({package_dir, "/", version, "/runtimes/", RID, "/native/", ILASM_FILE}, allocator)
-	return path, os.exists(path)
+	return path, os.exists(path), shown
 }
 
 // assemble runs ilasm. On failure, `output` holds what ilasm printed.

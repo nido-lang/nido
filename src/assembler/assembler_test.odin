@@ -54,6 +54,36 @@ ilasm_command_line :: proc(t: ^testing.T) {
 	testing.expectf(t, ok, "got %v, want %v", cmd, want)
 }
 
+@(test)
+ilasm_not_found_messages :: proc(t: ^testing.T) {
+	// The message lists each place that was searched and what was found
+	// there (NIDO_DESIGN.md, "Compiler messages").
+	check :: proc(t: ^testing.T, search: Ilasm_Search, want: string, loc := #caller_location) {
+		got := ilasm_not_found_message(search, context.temp_allocator)
+		testing.expectf(t, got == want, "\n  got:  %s\n  want: %s", got, want, loc = loc)
+	}
+	defer free_all(context.temp_allocator)
+
+	check(t, {path_ilasm = .Not_Microsoft, nuget_dir = "~/.nuget/packages"},
+		"can't find Microsoft's ilasm: `NIDO_ILASM` is not set, the `ilasm` on PATH is not Microsoft's, and `~/.nuget/packages` has no `Microsoft.NETCore.ILAsm`")
+	check(t, {path_ilasm = .Missing, nuget_dir = "/opt/nuget"},
+		"can't find Microsoft's ilasm: `NIDO_ILASM` is not set, there is no `ilasm` on PATH, and `/opt/nuget` has no `Microsoft.NETCore.ILAsm`")
+	check(t, {path_ilasm = .Missing, nuget_dir = ""},
+		"can't find Microsoft's ilasm: `NIDO_ILASM` is not set, there is no `ilasm` on PATH, and neither `NUGET_PACKAGES` nor a home folder is set")
+	check(t, {nido_ilasm = "/x/ilasm", nido_ilasm_set = true},
+		"can't find Microsoft's ilasm: `NIDO_ILASM` is `/x/ilasm`, which doesn't exist")
+}
+
+@(test)
+nido_ilasm_naming_a_missing_file_is_reported :: proc(t: ^testing.T) {
+	// Even if ilasm exists elsewhere, a NIDO_ILASM that names a missing file
+	// stops the search instead of being silently skipped.
+	defer free_all(context.temp_allocator)
+	path, found, search := find_ilasm_from("/no/such/ilasm", true, context.temp_allocator)
+	testing.expectf(t, !found, "want not found, got %q", path)
+	testing.expect(t, search.nido_ilasm_set && search.nido_ilasm == "/no/such/ilasm", "want NIDO_ILASM recorded")
+}
+
 // --- Running ilasm ----------------------------------------------------------
 
 GOOD_IL :: `.assembly extern System.Runtime
@@ -78,7 +108,7 @@ GOOD_IL :: `.assembly extern System.Runtime
 
 @(test)
 assembles_il :: proc(t: ^testing.T) {
-	ilasm, found := find_ilasm(context.temp_allocator)
+	ilasm, found, _ := find_ilasm(context.temp_allocator)
 	defer free_all(context.temp_allocator)
 	if !found {
 		log.warn("skipped: Microsoft's ilasm was not found")
@@ -102,7 +132,7 @@ assembles_il :: proc(t: ^testing.T) {
 
 @(test)
 reports_ilasm_errors :: proc(t: ^testing.T) {
-	ilasm, found := find_ilasm(context.temp_allocator)
+	ilasm, found, _ := find_ilasm(context.temp_allocator)
 	defer free_all(context.temp_allocator)
 	if !found {
 		log.warn("skipped: Microsoft's ilasm was not found")

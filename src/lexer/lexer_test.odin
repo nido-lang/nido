@@ -40,6 +40,22 @@ expect_tokens :: proc(t: ^testing.T, src: string, want: []Expect, loc := #caller
 
 // expect_error lexes `src` and checks that at least one error is reported at
 // the given line and column.
+// expect_message lexes `src` and expects an error at line:column with
+// exactly the given message.
+expect_message :: proc(t: ^testing.T, src: string, line, column: int, message: string, loc := #caller_location) {
+	tokens, errors := tokenize(src)
+	defer delete(tokens)
+	defer delete(errors)
+
+	for e in errors {
+		if e.pos.line == line && e.pos.column == column {
+			testing.expectf(t, e.message == message, "src %q at %d:%d\n  got:  %s\n  want: %s", src, line, column, e.message, message, loc = loc)
+			return
+		}
+	}
+	testing.expectf(t, false, "src %q: want an error at %d:%d, got %v", src, line, column, errors[:], loc = loc)
+}
+
 expect_error :: proc(t: ^testing.T, src: string, line, column: int, loc := #caller_location) {
 	tokens, errors := tokenize(src)
 	defer delete(tokens)
@@ -106,6 +122,7 @@ block_comments_nest :: proc(t: ^testing.T) {
 unterminated_block_comment :: proc(t: ^testing.T) {
 	expect_error(t, "a /* x", 1, 3)
 	expect_error(t, "/* /* */", 1, 1)
+	expect_message(t, "a /* x", 1, 3, "expected `*/` to close the block comment, got the end of the file")
 }
 
 @(test)
@@ -135,7 +152,7 @@ all_keywords :: proc(t: ^testing.T) {
 		kind: Token_Kind,
 	}
 	cases := []Case{
-		{"again", .Again}, {"break", .Break}, {"case", .Case}, {"const", .Const},
+		{"again", .Again}, {"as", .As}, {"break", .Break}, {"case", .Case}, {"const", .Const},
 		{"defer", .Defer}, {"distinct", .Distinct}, {"do", .Do}, {"else", .Else},
 		{"enum", .Enum}, {"fallthrough", .Fallthrough}, {"false", .False}, {"for", .For},
 		{"func", .Func}, {"if", .If}, {"import", .Import}, {"in", .In},
@@ -199,6 +216,7 @@ longest_match :: proc(t: ^testing.T) {
 lone_double_dot_is_an_error :: proc(t: ^testing.T) {
 	// `..` on its own is not a token; only `..<` and `..=` are.
 	expect_error(t, "a .. b", 1, 3)
+	expect_message(t, "a .. b", 1, 3, "expected `..<` or `..=`, got `..`")
 }
 
 // --- Integer literals -------------------------------------------------------

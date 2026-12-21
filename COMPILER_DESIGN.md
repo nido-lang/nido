@@ -63,8 +63,8 @@ Each milestone adds one usable slice of the language through every stage, and is
 
 ### Before milestone 2
 
-- [ ] Commit the pending doc changes: `as` declarations and the compiler-messages rule.
-- [ ] Make the matching compiler changes: `as` as a keyword, and error messages that follow the rule.
+- [x] Commit the pending doc changes: `as` declarations and the compiler-messages rule.
+- [x] Make the matching compiler changes: `as` as a keyword, and error messages that follow the rule.
 - [ ] One script that runs every test suite.
 - [ ] Decide how the checker records types (see "Open decisions"). Recommended: side tables keyed by node, so the AST stays purely about syntax.
 
@@ -96,7 +96,7 @@ What milestone 1 can build, and the shortcuts it takes until later stages replac
 
 **Finding ilasm**
 
-Microsoft's ilasm ships as a NuGet package, not with the SDK. The assembler looks for it in this order: the `NIDO_ILASM` environment variable; `ilasm` on `PATH`, but only if `ilasm -?` reports ".NET IL Assembler" (Mono's older ilasm is skipped); then the newest version in the NuGet cache (`~/.nuget/packages`, or `NUGET_PACKAGES`). README.md explains how to download it.
+Microsoft's ilasm ships as a NuGet package, not with the SDK. The assembler looks for it in this order: the `NIDO_ILASM` environment variable (if set, it must name an existing file; otherwise the search stops there); `ilasm` on `PATH`, but only if `ilasm -?` reports ".NET IL Assembler" (Mono's older ilasm is skipped); then the newest version in the NuGet cache (`~/.nuget/packages`, or `NUGET_PACKAGES`). README.md explains how to download it. If it isn't found, the error lists what each place held (NIDO_DESIGN.md, "Compiler messages").
 
 **Parser error recovery**
 

@@ -116,10 +116,6 @@ check_main :: proc(e: ^Emitter) {
 	if "Main" in e.procs {
 		return
 	}
-	if d, found := e.procs["main"]; found {
-		error_at(e, d.pos, "the program needs a `Main` proc to start from; `main` must be written `Main`")
-		return
-	}
 	error_at(e, lexer.Pos{line = 1, column = 1}, "the program needs a `Main` proc to start from")
 }
 
@@ -242,11 +238,7 @@ write_package_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, callee: ^ast.Selec
 		return
 	}
 	if !(pkg.name in e.fmt_names) {
-		if pkg.name == "fmt" {
-			error_at(e, pkg.pos, "`fmt` is not imported; add `import \"core:fmt\"`")
-		} else {
-			error_at(e, pkg.pos, fmt.aprintf("`%s` is not an imported package", pkg.name, allocator = e.allocator))
-		}
+		error_at(e, pkg.pos, fmt.aprintf("`%s` is not an imported package", pkg.name, allocator = e.allocator))
 		return
 	}
 	if callee.field.name != "Println" {

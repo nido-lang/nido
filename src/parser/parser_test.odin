@@ -301,6 +301,7 @@ error_messages :: proc(t: ^testing.T) {
 	expect_message(t, `import "a" "b"`, 1, 12, "expected a new line after the import, got `\"b\"`")
 	expect_message(t, in_main("f() g()"), 2, 6, "expected a new line after the statement, got `g`")
 	expect_message(t, in_main("+ x"), 2, 2, "expected an expression, got `+`")
+	expect_message(t, "import 5", 1, 8, "expected an import path, got `5`")
 }
 
 // --- Step 5: positions and whole programs -----------------------------------

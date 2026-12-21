@@ -48,7 +48,7 @@ Use your platform's runtime identifier: `linux-x64`, `linux-arm64`, `osx-arm64`,
 
 Nido looks for `ilasm` in this order:
 
-1. The `NIDO_ILASM` environment variable, if it names a file.
+1. The `NIDO_ILASM` environment variable. If it is set, it must name the file: a missing file is an error rather than a reason to look elsewhere.
 2. `ilasm` on your `PATH`, if it is Microsoft's.
 3. The newest version in the NuGet cache (`~/.nuget/packages`, or `NUGET_PACKAGES` if set).
 
