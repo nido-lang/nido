@@ -467,11 +467,49 @@ is_assign_op :: proc(kind: lexer.Token_Kind) -> bool {
 
 // --- Expressions ------------------------------------------------------------
 
-// Expr = UnaryExpr | Expr binary_op Expr .
-// Binary operators are parsed by precedence (GRAMMAR.md, "Operator
-// precedence"). Returns nil after reporting an error.
+// Expr = BinaryExpr [ "?" Expr ":" Expr ] .
+// The conditional expression binds loosest of all and groups to the right:
+// `a ? 1 : b ? 2 : 3` is `a ? 1 : (b ? 2 : 3)`. Binary operators are parsed
+// by precedence (GRAMMAR.md, "Operator precedence"). Returns nil after
+// reporting an error.
 parse_expr :: proc(p: ^Parser) -> ast.Expr {
-	return parse_binary_expr(p, 1)
+	cond := parse_binary_expr(p, 1)
+	if cond == nil {
+		return nil
+	}
+	if p.bracket_depth > 0 {
+		skip_newlines(p)
+	}
+	if p.tok.kind != .Question {
+		return cond
+	}
+	next(p) // ?
+	if p.bracket_depth > 0 {
+		skip_newlines(p)
+	}
+	t := new_node(p, ast.Ternary_Expr)
+	t.pos = ast.expr_pos(cond)
+	t.cond = cond
+	t.then_value = parse_expr(p)
+	if t.then_value == nil {
+		return nil
+	}
+	if p.bracket_depth > 0 {
+		skip_newlines(p)
+	}
+	if p.tok.kind != .Colon {
+		error_here(p, fmt.aprintf("expected `:` in the conditional expression, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	next(p) // :
+	if p.bracket_depth > 0 {
+		skip_newlines(p)
+	}
+	t.else_value = parse_expr(p)
+	if t.else_value == nil {
+		return nil
+	}
+	return t
 }
 
 // binary_precedence returns a binary operator's precedence, from 1 (`||`,
@@ -542,14 +580,14 @@ parse_unary_expr :: proc(p: ^Parser) -> ast.Expr {
 }
 
 // PrimaryExpr = Operand { Selector | Arguments } .
-// Operand     = identifier | int_lit | float_lit | string_lit | "true" | "false" | "(" Expr ")" .
+// Operand     = identifier | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "(" Expr ")" .
 // Selector    = "." identifier .
 parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 	expr: ast.Expr
 	#partial switch p.tok.kind {
 	case .Ident:
 		expr = parse_ident(p)
-	case .Int, .Float, .String, .Raw_String, .UTF8_String, .True, .False:
+	case .Int, .Float, .String, .Raw_String, .UTF8_String, .True, .False, .Zero:
 		expr = parse_basic_lit(p)
 	case .Open_Paren:
 		expr = parse_paren_expr(p)

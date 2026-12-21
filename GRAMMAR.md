@@ -304,13 +304,14 @@ ExprStmt     = Expr .
 ### Expressions
 
 ```
-Expr         = UnaryExpr | Expr binary_op Expr .
+Expr         = BinaryExpr [ "?" Expr ":" Expr ] .
+BinaryExpr   = UnaryExpr | BinaryExpr binary_op BinaryExpr .
 UnaryExpr    = PrimaryExpr | unary_op UnaryExpr .
 binary_op    = "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">="
              | "+" | "-" | "|" | "~" | "*" | "/" | "%" | "<<" | ">>" | "&" | "&~" .
 unary_op     = "-" | "+" | "!" | "~" .
 PrimaryExpr  = Operand { Selector | Arguments } .
-Operand      = identifier | int_lit | float_lit | string_lit | "true" | "false" | "(" Expr ")" .
+Operand      = identifier | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "(" Expr ")" .
 Selector     = "." identifier .
 Arguments    = "(" [ ExprList [ "," ] ] ")" .
 ExprList     = Expr { "," Expr } .
@@ -318,7 +319,7 @@ ExprList     = Expr { "," Expr } .
 
 A trailing comma is allowed in argument lists, which matters once arguments span several lines.
 
-Binary operators bind according to the precedence table in Part 1, and operators of equal precedence group left: `1 - 2 - 3` is `(1 - 2) - 3`. Parentheses only group; they leave no node in the tree. A conversion such as `f64(x)` has the same syntax as a call; the checker tells them apart by what the name refers to. Integer and decimal literals, `true`, `false`, operators and parentheses were added in milestone 2.
+Binary operators bind according to the precedence table in Part 1, and operators of equal precedence group left: `1 - 2 - 3` is `(1 - 2) - 3`. The conditional expression binds loosest and groups right: `a ? 1 : b ? 2 : 3` is `a ? 1 : (b ? 2 : 3)`, and its branches may hold further conditional expressions. Parentheses only group; they leave no node in the tree. A conversion such as `f64(x)` has the same syntax as a call; the checker tells them apart by what the name refers to. Integer and decimal literals, `true`, `false`, `zero`, operators, the conditional expression and parentheses were added in milestone 2.
 
 ### Milestone 1 notes
 

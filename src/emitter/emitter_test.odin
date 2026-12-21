@@ -389,6 +389,49 @@ helpers_for_division_shifts_and_decimals :: proc(t: ^testing.T) {
 	testing.expect(t, !strings.contains(il, "__div_i32"), "want a plain div for a constant divisor")
 }
 
+// --- Strings, ? : and zero ---------------------------------------------------
+
+@(test)
+string_joining :: proc(t: ^testing.T) {
+	// String.Concat treats a null string as "", as Nido does.
+	expect_il(t, with_fmt("name := \"Nido\"\n\tgreeting := \"Hello, \" + name"), class_with(main_method(
+		"    .locals init (string 'name', string 'greeting')\n" +
+		"    ldstr \"Nido\"\n    stloc 0\n" +
+		"    ldstr \"Hello, \"\n    ldloc 0\n" +
+		"    call string [System.Runtime]System.String::Concat(string, string)\n    stloc 1\n")))
+}
+
+@(test)
+string_comparisons :: proc(t: ^testing.T) {
+	// Each string that might be null goes through a helper that turns null
+	// into "", then op_Equality or CompareOrdinal compares by character code.
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	il := emit_src(t, with_fmt("a := \"x\"\n\tb := \"y\"\n\tfmt.Println(a == b, a < b, a >= \"m\")"))
+	for want in ([]string{
+		"call string 'Hello'::'__str'(string)",
+		"call bool [System.Runtime]System.String::op_Equality(string, string)",
+		"call int32 [System.Runtime]System.String::CompareOrdinal(string, string)",
+		".method private static string '__str'(string s) cil managed",
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL", want)
+	}
+}
+
+@(test)
+conditional_expression_branches :: proc(t: ^testing.T) {
+	// Only the branch that is picked is worked out.
+	expect_il(t, with_fmt("a := 17\n\tb := 5\n\tc := a > b ? a : b"), class_with(main_method(
+		"    .locals init (int32 'a', int32 'b', int32 'c')\n" +
+		"    ldc.i4 17\n    stloc 0\n" +
+		"    ldc.i4 5\n    stloc 1\n" +
+		"    ldloc 0\n    ldloc 1\n    cgt\n    brfalse L0\n" +
+		"    ldloc 0\n    br L1\n" +
+		"  L0:\n    ldloc 1\n" +
+		"  L1:\n    stloc 2\n")))
+}
+
 @(test)
 println_without_arguments :: proc(t: ^testing.T) {
 	expect_il(t, with_fmt("fmt.Println()"),

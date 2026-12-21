@@ -365,6 +365,39 @@ Main :: proc()
 }
 
 @(test)
+build_and_run_strings_conditionals_and_zero :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	name := "Nido"
+	empty: string
+	fmt.Println("Hello, " + name + "!")
+	fmt.Println(empty == "", empty == zero, name < "Odin", name > "Nid", "b" >= "a", name != "nido")
+	s := "a"
+	s += "b"
+	s += s
+	fmt.Println(s)
+	a := 17
+	b := 5
+	fmt.Println(a > b ? a : b, a < b ? "less" : "more")
+	z := 0
+	fmt.Println(z == 0 ? 0 : 10 / z)
+	x: int = zero
+	x = zero
+	fmt.Println(x, zero == x)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "Hello, Nido!\ntrue true true true true true\nabab\n17 more\n0\n0 true\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

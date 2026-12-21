@@ -126,6 +126,14 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		strings.write_byte(b, ' ')
 		write_expr(b, e.right)
 		strings.write_byte(b, ')')
+	case ^Ternary_Expr:
+		strings.write_string(b, "(? ")
+		write_expr(b, e.cond)
+		strings.write_byte(b, ' ')
+		write_expr(b, e.then_value)
+		strings.write_byte(b, ' ')
+		write_expr(b, e.else_value)
+		strings.write_byte(b, ')')
 	case:
 		strings.write_string(b, "<nil>")
 	}

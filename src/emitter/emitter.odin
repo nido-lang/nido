@@ -42,6 +42,7 @@ Helper :: enum u8 {
 	Shl_I32, Shr_I32, Shr_U32,          // counts of 32 or more follow Go's rule
 	Shl_I64, Shr_I64, Shr_U64,
 	F32_Text, F64_Text,                 // decimals in the shortest exact form
+	Str,                                // a null string as "", before comparing
 }
 
 // emit_file writes IL for a whole program. `name` is the program's
@@ -429,14 +430,38 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		}
 
 	case ^ast.Binary_Expr:
+		left_type := checker.type_of(e.info, n.left)
 		#partial switch n.op.kind {
 		case .Cmp_And, .Cmp_Or:
 			write_logical(e, n)
+		case .Cmp_Eq, .Not_Eq, .Lt, .Lt_Eq, .Gt, .Gt_Eq:
+			if left_type.kind == .String {
+				write_string_comparison(e, n)
+				return
+			}
+			fallthrough
 		case:
 			write_expr(e, n.left)
 			write_expr(e, n.right)
-			write_binary_op(e, n.op.kind, checker.type_of(e.info, n.left), n.right)
+			write_binary_op(e, n.op.kind, left_type, n.right)
 		}
+
+	case ^ast.Ternary_Expr:
+		// Only the picked branch is worked out. With a constant condition,
+		// only that branch is written at all.
+		if cond, is_constant := checker.value_of(e.info, n.cond); is_constant {
+			write_expr(e, n.then_value if cond.(bool) else n.else_value)
+			return
+		}
+		otherwise, done := new_label(e), new_label(e)
+		write_expr(e, n.cond)
+		opf(e, -1, "brfalse L%d", otherwise)
+		write_expr(e, n.then_value)
+		opf(e, 0, "br L%d", done)
+		write_label(e, otherwise)
+		e.stack -= 1 // this path arrives without the first branch's value
+		write_expr(e, n.else_value)
+		write_label(e, done)
 
 	case ^ast.Call_Expr:
 		to := e.info.calls[n].(^checker.Type)
@@ -496,6 +521,13 @@ write_binary_op :: proc(e: ^Emitter, kind: lexer.Token_Kind, t: ^checker.Type, r
 	wide := checker.bits(t) == 64
 	right_value, right_is_constant := checker.value_of(e.info, right)
 	right_int, right_is_int := right_value.(i128)
+
+	if t.kind == .String {
+		// The only operator on strings that isn't a comparison: `+`.
+		// String.Concat treats a null string as "", as Nido does.
+		op(e, "call string [System.Runtime]System.String::Concat(string, string)", -1)
+		return
+	}
 
 	#partial switch kind {
 	case .Add: op(e, "add", -1); wrap_small(e, t)
@@ -567,6 +599,38 @@ write_binary_op :: proc(e: ^Emitter, kind: lexer.Token_Kind, t: ^checker.Type, r
 		op(e, "ceq", -1)
 	case:
 		panic("emitter: an operator it can't write")
+	}
+}
+
+// write_string_comparison compares two strings exactly, by character code
+// (UTF-16 code unit), never by the user's language settings. A string that
+// might be null first becomes "", since Nido treats them as the same.
+write_string_comparison :: proc(e: ^Emitter, n: ^ast.Binary_Expr) {
+	for side in ([]ast.Expr{n.left, n.right}) {
+		write_expr(e, side)
+		if _, is_constant := checker.value_of(e.info, side); !is_constant {
+			call_helper(e, .Str)
+		}
+	}
+	#partial switch n.op.kind {
+	case .Cmp_Eq, .Not_Eq:
+		op(e, "call bool [System.Runtime]System.String::op_Equality(string, string)", -1)
+		if n.op.kind == .Not_Eq {
+			op(e, "ldc.i4 0", +1)
+			op(e, "ceq", -1)
+		}
+	case:
+		// CompareOrdinal gives a negative number, 0 or a positive number.
+		op(e, "call int32 [System.Runtime]System.String::CompareOrdinal(string, string)", -1)
+		op(e, "ldc.i4 0", +1)
+		#partial switch n.op.kind {
+		case .Lt: op(e, "clt", -1)
+		case .Gt: op(e, "cgt", -1)
+		case .Lt_Eq, .Gt_Eq:
+			op(e, "cgt" if n.op.kind == .Lt_Eq else "clt", -1)
+			op(e, "ldc.i4 0", +1)
+			op(e, "ceq", -1)
+		}
 	}
 }
 
@@ -652,6 +716,7 @@ helper_info :: proc(h: Helper) -> Helper_Info {
 	case .Shr_U64:  return {"__shr_u64", "int64 '%s'::'__shr_u64'(int64, uint64)", 2}
 	case .F32_Text: return {"__f32_text", "string '%s'::'__f32_text'(float32)", 1}
 	case .F64_Text: return {"__f64_text", "string '%s'::'__f64_text'(float64)", 1}
+	case .Str:      return {"__str", "string '%s'::'__str'(string)", 1}
 	}
 	return {}
 }
@@ -704,6 +769,10 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 			fmt.sbprintf(b, "    %s 0\n    ret\n", "ldc.i8" if wide else "ldc.i4")
 		}
 		fmt.sbprintf(b, "  L0:\n    ldarg.0\n    ldarg.1\n    conv.i4\n    %s\n    ret\n  }}\n", instruction)
+
+	case .Str:
+		strings.write_string(b, "  .method private static string '__str'(string s) cil managed\n  {\n    .maxstack 8\n")
+		strings.write_string(b, "    ldarg.0\n    dup\n    brtrue L0\n    pop\n    ldstr \"\"\n  L0:\n    ret\n  }\n")
 
 	case .F32_Text, .F64_Text:
 		// .NET's shortest exact form with the invariant culture, with `e` for

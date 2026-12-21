@@ -280,6 +280,34 @@ declaration_errors :: proc(t: ^testing.T) {
 }
 
 @(test)
+conditional_expressions :: proc(t: ^testing.T) {
+	// `? :` binds loosest of all and groups to the right (GRAMMAR.md,
+	// "Operator precedence"). Trees: (? condition then else).
+	expect_ast(t, in_main("f(a ? b : c)"), main_tree("(call f (? a b c))"))
+	expect_ast(t, in_main("f(a || b ? 1 : 2)"), main_tree("(call f (? (|| a b) 1 2))"))
+	expect_ast(t, in_main("f(a ? 1 : b ? 2 : 3)"), main_tree("(call f (? a 1 (? b 2 3)))"))
+	expect_ast(t, in_main("f(a ? b ? 1 : 2 : 3)"), main_tree("(call f (? a (? b 1 2) 3))"))
+	expect_ast(t, in_main("f(a ? x + 1 : y * 2)"), main_tree("(call f (? a (+ x 1) (* y 2)))"))
+	expect_ast(t, in_main("bigger := a > b ? a : b"), main_tree("(var bigger = (? (> a b) a b))"))
+	// Across lines: after `?` or `:` the line continues; inside brackets a
+	// line may also start with them.
+	expect_ast(t, in_main("f(a ?\n\t\t1 :\n\t\t2)"), main_tree("(call f (? a 1 2))"))
+	expect_ast(t, in_main("f(a\n\t\t? 1\n\t\t: 2)"), main_tree("(call f (? a 1 2))"))
+}
+
+@(test)
+conditional_expression_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main("f(a ? 1)"), 2, 9, "expected `:` in the conditional expression, got `)`")
+	expect_message(t, in_main("f(a ? : 2)"), 2, 8, "expected an expression, got `:`")
+}
+
+@(test)
+zero_keyword :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("f(zero, x == zero)"), main_tree("(call f zero (== x zero))"))
+	expect_ast(t, in_main("x: int = zero"), main_tree("(var x : int = zero)"))
+}
+
+@(test)
 selector_call :: proc(t: ^testing.T) {
 	expect_ast(t, in_main(`fmt.Println("Hello!")`), main_tree(`(call (. fmt Println) "Hello!")`))
 }

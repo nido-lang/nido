@@ -32,6 +32,7 @@ Type_Kind :: enum u8 {
 	F32, F64,
 	Bool,
 	String,
+	Zero, // `zero` before its surroundings give it a type; it has none of its own
 }
 
 Type :: struct {
@@ -57,6 +58,7 @@ Type :: struct {
 @(rodata) t_f64_value           := Type{.F64, "f64"}
 @(rodata) t_bool_value          := Type{.Bool, "bool"}
 @(rodata) t_string_value        := Type{.String, "string"}
+@(rodata) t_zero_value          := Type{.Zero, "zero"}
 
 t_invalid       := &t_invalid_value
 t_untyped_int   := &t_untyped_int_value
@@ -73,6 +75,9 @@ t_f32           := &t_f32_value
 t_f64           := &t_f64_value
 t_bool          := &t_bool_value
 t_string        := &t_string_value
+t_zero          := &t_zero_value
+
+ZERO_HAS_NO_TYPE :: "`zero` has no type of its own, and nothing here gives it one"
 t_int           := &t_i32_value
 t_uint          := &t_u32_value
 
@@ -248,6 +253,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Call_Expr:     return n
 	case ^ast.Unary_Expr:    return n
 	case ^ast.Binary_Expr:   return n
+	case ^ast.Ternary_Expr:  return n
 	}
 	return nil
 }
@@ -527,6 +533,10 @@ check_declaration_value :: proc(c: ^Checker, d: ^ast.Var_Decl) -> (t: ^Type, val
 	if vt == t_invalid || declared == t_invalid {
 		return t_invalid, nil, false
 	}
+	if vt == t_zero && declared == nil {
+		error_at(c, ast.expr_pos(d.value), ZERO_HAS_NO_TYPE)
+		return t_invalid, nil, false
+	}
 	switch {
 	case declared != nil:
 		t = assign_to(c, d.value, vt, declared)
@@ -576,6 +586,9 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 assign_to :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 	if vt == t_invalid || target == t_invalid {
 		return t_invalid
+	}
+	if vt == t_zero {
+		return convert_zero(c, e, target)
 	}
 	if is_untyped(vt) && is_number(target) {
 		return convert_constant(c, e, target)
@@ -704,6 +717,9 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 // becomes an `int`, and an untyped decimal an `f64`.
 use_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> ^Type {
 	#partial switch t.kind {
+	case .Zero:
+		error_at(c, ast.expr_pos(e), ZERO_HAS_NO_TYPE)
+		return t_invalid
 	case .Untyped_Int:   return convert_constant(c, e, t_int)
 	case .Untyped_Float: return convert_constant(c, e, t_f64)
 	}
@@ -717,6 +733,25 @@ convert_constant :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
 	value, ok := convert_value(c, e, c.info.values[key], to)
 	if !ok {
 		return t_invalid
+	}
+	c.info.values[key] = value
+	c.info.types[key] = to
+	return to
+}
+
+// convert_zero gives `zero` the type `to`: its value becomes that type's zero
+// value.
+convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
+	key := expr_key(e)
+	value: Constant
+	#partial switch to.kind {
+	case .Untyped_Float, .F32, .F64: value = f64(0)
+	case .Bool:                      value = false
+	case .String:                    value = ""
+	case .Zero:
+		error_at(c, ast.expr_pos(e), ZERO_HAS_NO_TYPE)
+		return t_invalid
+	case:                            value = i128(0)
 	}
 	c.info.values[key] = value
 	c.info.types[key] = to
@@ -827,6 +862,9 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	case ^ast.Binary_Expr:
 		return check_binary(c, n)
 
+	case ^ast.Ternary_Expr:
+		return check_ternary(c, n)
+
 	case ^ast.Ident:
 		entity := lookup(c.scope, n.name)
 		if entity == nil {
@@ -899,6 +937,9 @@ check_literal :: proc(c: ^Checker, lit: ^ast.Basic_Lit) -> ^Type {
 		c.info.values[lit] = lit.kind == .True
 		return t_bool
 
+	case .Zero:
+		return t_zero // its value comes from the type it is given
+
 	case .String, .Raw_String:
 		value, ok := lexer.unquote_string(lit.text, c.allocator)
 		if !ok {
@@ -929,6 +970,10 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 	if from == t_invalid {
 		return t_invalid
 	}
+	if from == t_zero {
+		error_at(c, ast.expr_pos(arg), ZERO_HAS_NO_TYPE)
+		return t_invalid
+	}
 	if !is_number(from) || !is_number(to) {
 		errorf(c, ast.expr_pos(arg), "expected a number to convert to `%s`, got %s", name, a_type(c, from))
 		return t_invalid
@@ -956,6 +1001,10 @@ check_unary :: proc(c: ^Checker, u: ^ast.Unary_Expr) -> ^Type {
 		return t_invalid
 	}
 	operand_pos := ast.expr_pos(u.operand)
+	if t == t_zero {
+		error_at(c, operand_pos, ZERO_HAS_NO_TYPE)
+		return t_invalid
+	}
 
 	if u.op.kind == .Not {
 		if t != t_bool {
@@ -1020,6 +1069,36 @@ check_binary :: proc(c: ^Checker, b: ^ast.Binary_Expr) -> ^Type {
 check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string, left: ast.Expr, lt: ^Type, right: ast.Expr, rt: ^Type) -> ^Type {
 	if lt == t_invalid || rt == t_invalid {
 		return t_invalid
+	}
+	lt, rt := lt, rt
+
+	// `zero` takes the type of the other side, which must have one.
+	if lt == t_zero || rt == t_zero {
+		zero_side, other := left, rt
+		if rt == t_zero {
+			zero_side, other = right, lt
+		}
+		if lt == t_zero && rt == t_zero {
+			zero_side = left
+		}
+		if other == t_zero || is_untyped(other) {
+			error_at(c, ast.expr_pos(zero_side), ZERO_HAS_NO_TYPE)
+			return t_invalid
+		}
+		convert_zero(c, zero_side, other)
+		lt, rt = other, other
+	}
+
+	// Strings: `+` joins them, and comparisons order them by character code.
+	if lt == t_string {
+		#partial switch kind {
+		case .Add, .Cmp_Eq, .Not_Eq, .Lt, .Lt_Eq, .Gt, .Gt_Eq:
+			if rt != t_string {
+				errorf(c, ast.expr_pos(right), "expected a `string` on the right of `%s`, got %s", op_text, a_type(c, rt))
+				return t_invalid
+			}
+			return t_string if kind == .Add else t_bool
+		}
 	}
 
 	require_number :: proc(c: ^Checker, e: ast.Expr, t: ^Type, side, op: string) -> bool {
@@ -1116,10 +1195,6 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 			errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op_text, a_type(c, rt))
 			return t_invalid
 		}
-		if lt == t_string {
-			errorf(c, ast.expr_pos(left), "expected a number on the left of `%s`, got a `string`", op_text)
-			return t_invalid // string comparison comes with this milestone's string feature
-		}
 		return t_bool
 
 	case .Cmp_And, .Cmp_Or:
@@ -1160,6 +1235,19 @@ as_float :: proc(v: Constant) -> f64 {
 // fold_binary works out the value of an operation on two constants and
 // records it. It reports whether that worked.
 fold_binary :: proc(c: ^Checker, b: ^ast.Binary_Expr, result: ^Type, lv, rv: Constant) -> bool {
+	if x, is_string := lv.(string); is_string {
+		y := rv.(string)
+		#partial switch b.op.kind {
+		case .Add:    c.info.values[b] = strings.concatenate({x, y}, c.allocator)
+		case .Cmp_Eq: c.info.values[b] = x == y
+		case .Not_Eq: c.info.values[b] = x != y
+		case .Lt:     c.info.values[b] = compare_utf16(x, y) < 0
+		case .Lt_Eq:  c.info.values[b] = compare_utf16(x, y) <= 0
+		case .Gt:     c.info.values[b] = compare_utf16(x, y) > 0
+		case .Gt_Eq:  c.info.values[b] = compare_utf16(x, y) >= 0
+		}
+		return true
+	}
 	if result == t_bool {
 		value: bool
 		_, left_is_float := lv.(f64)
@@ -1249,4 +1337,105 @@ record_int :: proc(c: ^Checker, e: ast.Expr, t: ^Type, value: i128, op: lexer.To
 	}
 	c.info.values[expr_key(e)] = value
 	return true
+}
+
+// compare_utf16 orders two strings by their UTF-16 code units, as .NET's
+// String.CompareOrdinal does while the program runs, so a constant
+// comparison gives the same answer as one worked out at runtime.
+compare_utf16 :: proc(a, b: string) -> int {
+	units :: proc(s: string, buf: ^[dynamic]u16) {
+		for r in s {
+			if r < 0x10000 {
+				append(buf, u16(r))
+			} else {
+				v := u32(r) - 0x10000
+				append(buf, u16(0xD800 + (v >> 10)), u16(0xDC00 + (v & 0x3FF)))
+			}
+		}
+	}
+	ua := make([dynamic]u16, context.temp_allocator)
+	ub := make([dynamic]u16, context.temp_allocator)
+	units(a, &ua)
+	units(b, &ub)
+	for i in 0 ..< min(len(ua), len(ub)) {
+		if ua[i] != ub[i] {
+			return -1 if ua[i] < ub[i] else 1
+		}
+	}
+	return len(ua) - len(ub)
+}
+
+// --- Conditional expressions ------------------------------------------------
+
+// check_ternary checks `cond ? a : b`. Both branches must have the same type;
+// an untyped constant or `zero` in one branch takes the other's type. If the
+// condition is a constant, so is the result when the picked branch is.
+check_ternary :: proc(c: ^Checker, n: ^ast.Ternary_Expr) -> ^Type {
+	ct := check_value(c, n.cond)
+	tt := check_value(c, n.then_value)
+	et := check_value(c, n.else_value)
+	if ct == t_invalid || tt == t_invalid || et == t_invalid {
+		return t_invalid
+	}
+	if ct != t_bool {
+		errorf(c, ast.expr_pos(n.cond), "expected a `bool` before `?`, got %s", a_type(c, ct))
+		return t_invalid
+	}
+
+	// `zero` takes the other branch's type.
+	if tt == t_zero && et == t_zero {
+		error_at(c, ast.expr_pos(n.then_value), ZERO_HAS_NO_TYPE)
+		return t_invalid
+	}
+	if tt == t_zero {
+		tt = convert_zero(c, n.then_value, et)
+	}
+	if et == t_zero {
+		et = convert_zero(c, n.else_value, tt)
+	}
+
+	result: ^Type
+	switch {
+	case is_untyped(tt) && is_untyped(et):
+		result = common_number(tt, et)
+		if result.kind == .Untyped_Float {
+			for branch in ([]ast.Expr{n.then_value, n.else_value}) {
+				if v, is_constant := value_of(c.info, branch); is_constant {
+					c.info.values[expr_key(branch)] = as_float(v)
+				}
+			}
+		}
+	case is_untyped(tt) && is_number(et):
+		if assign_to(c, n.then_value, tt, et) == t_invalid {
+			return t_invalid
+		}
+		result = et
+	case is_untyped(et) && is_number(tt):
+		if assign_to(c, n.else_value, et, tt) == t_invalid {
+			return t_invalid
+		}
+		result = tt
+	case tt != et:
+		errorf(c, ast.expr_pos(n.else_value), "expected %s after `:`, got %s", a_type(c, tt), a_type(c, et))
+		return t_invalid
+	case:
+		result = tt
+	}
+
+	cond, cond_is_constant := value_of(c.info, n.cond)
+	if !cond_is_constant {
+		// The result is only known while running, so it can't stay untyped:
+		// each branch gets the default type.
+		if is_untyped(result) {
+			use_value(c, n.then_value, result)
+			use_value(c, n.else_value, result)
+			result = t_f64 if result.kind == .Untyped_Float else t_int
+		}
+		return result
+	}
+	picked := n.then_value if cond.(bool) else n.else_value
+	if v, is_constant := value_of(c.info, picked); is_constant {
+		c.info.values[n] = v
+	}
+	return result
 }

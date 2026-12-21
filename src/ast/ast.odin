@@ -90,6 +90,7 @@ Expr :: union {
 	^Call_Expr,
 	^Unary_Expr,
 	^Binary_Expr,
+	^Ternary_Expr,
 }
 
 Ident :: struct {
@@ -100,7 +101,7 @@ Ident :: struct {
 // A literal, kept as written (quotes and escapes included).
 Basic_Lit :: struct {
 	pos:  Pos,
-	kind: lexer.Token_Kind, // .Int, .Float, .Rune, .String, .Raw_String, .UTF8_String, .True or .False
+	kind: lexer.Token_Kind, // .Int, .Float, .Rune, .String, .Raw_String, .UTF8_String, .True, .False or .Zero
 	text: string,
 }
 
@@ -136,6 +137,14 @@ Binary_Expr :: struct {
 	right: Expr,
 }
 
+// cond ? then_value : else_value
+Ternary_Expr :: struct {
+	pos:        Pos, // start of `cond`
+	cond:       Expr,
+	then_value: Expr,
+	else_value: Expr,
+}
+
 // expr_pos returns the starting position of any expression.
 expr_pos :: proc(e: Expr) -> Pos {
 	switch n in e {
@@ -145,6 +154,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Call_Expr:     return n.pos
 	case ^Unary_Expr:    return n.pos
 	case ^Binary_Expr:   return n.pos
+	case ^Ternary_Expr:  return n.pos
 	}
 	return {}
 }

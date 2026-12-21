@@ -299,8 +299,6 @@ operator_type_errors :: proc(t: ^testing.T) {
 	expect_message(t, in_println("true < false"), 3, 14, "expected a number on the left of `<`, got a `bool`")
 	expect_message(t, in_println("1 == true"), 3, 19, "expected an `int` on the right of `==`, got a `bool`")
 	expect_message(t, in_println("1 << -1"), 3, 19, "the shift count is negative")
-	// Strings get their operators later, in this milestone's string feature.
-	expect_message(t, in_println(`"a" + "b"`), 3, 14, "expected a number on the left of `+`, got a `string`")
 }
 
 // --- Variables --------------------------------------------------------------
@@ -355,7 +353,6 @@ assignment_errors :: proc(t: ^testing.T) {
 	expect_message(t, in_main_fmt("const N := 1", "N = 2"), 4, 2, "`N` can't be changed: it is a `const`")
 	expect_message(t, in_main_fmt("Greet = 1"), 3, 2, "expected a variable on the left of `=`, got the proc `Greet`")
 	expect_message(t, in_main_fmt("1 = 2"), 3, 2, "expected a variable on the left of `=`")
-	expect_message(t, in_main_fmt("s := \"a\"", "s += 1"), 4, 2, "expected a number on the left of `+=`, got a `string`")
 	expect_message(t, in_main_fmt("x := 1", "x += 3000000000"), 4, 7, "`3000000000` doesn't fit in `int`")
 }
 
@@ -462,4 +459,75 @@ conversions :: proc(t: ^testing.T) {
 	expect_message(t, in_println("int(true)"), 3, 18, "expected a number to convert to `int`, got a `bool`")
 	expect_message(t, in_println("int(1, 2)"), 3, 14, "a conversion to `int` takes exactly one value")
 	expect_message(t, in_println("int()"), 3, 14, "a conversion to `int` takes exactly one value")
+}
+
+// --- Strings ----------------------------------------------------------------
+
+@(test)
+string_operators :: proc(t: ^testing.T) {
+	expect_value(t, `"Hello, " + "Nido" + "!"`, "Hello, Nido!", t_string)
+	expect_value(t, `"a" == "a"`, true, t_bool)
+	expect_value(t, `"a" != "b"`, true, t_bool)
+	expect_value(t, `"abc" < "abd"`, true, t_bool)
+	expect_value(t, `"Nido" > "Nid"`, true, t_bool)
+	expect_value(t, `"b" >= "a"`, true, t_bool)
+	expect_value(t, `"Z" < "a"`, true, t_bool) // by character code, not alphabetically
+	// Ordered by UTF-16 code unit, as .NET's CompareOrdinal does: U+FF00 is
+	// one unit (FF00), the emoji two (D83D DE00), so U+FF00 comes after it.
+	expect_value(t, `"\uFF00" > "\U0001F600"`, true, t_bool)
+	expect_ok(t, in_main_fmt("s := \"a\"", "s += \"b\"", "s = s + s", "fmt.Println(s, s < \"b\")"))
+}
+
+@(test)
+string_operator_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_println(`"a" + 1`), 3, 20, "expected a `string` on the right of `+`, got an `int`")
+	expect_message(t, in_println(`1 + "a"`), 3, 18, "expected a number on the right of `+`, got a `string`")
+	expect_message(t, in_println(`"a" - "b"`), 3, 14, "expected a number on the left of `-`, got a `string`")
+	expect_message(t, in_println(`"a" == 1`), 3, 21, "expected a `string` on the right of `==`, got an `int`")
+	expect_message(t, in_main_fmt("s := \"a\"", "s += 1"), 4, 7, "expected a `string` on the right of `+=`, got an `int`")
+}
+
+// --- Conditional expressions ------------------------------------------------
+
+@(test)
+conditional_expressions :: proc(t: ^testing.T) {
+	expect_value(t, "1 < 2 ? 10 : 20", i128(10), t_int)
+	expect_value(t, "1 > 2 ? 10 : 20", i128(20), t_int)
+	expect_value(t, `true ? "yes" : "no"`, "yes", t_string)
+	expect_value(t, "false ? 1 : 2.5", f64(2.5), t_f64)
+	expect_value(t, "true ? 1 : 2.5", f64(1), t_f64) // both untyped: the result is a decimal
+	expect_ok(t, in_main_fmt("a := 17", "b := 5", "bigger := a > b ? a : b", "fmt.Println(bigger, a < b ? \"less\" : \"more\")"))
+}
+
+@(test)
+conditional_expression_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_println("1 ? 2 : 3"), 3, 14, "expected a `bool` before `?`, got an `int`")
+	expect_message(t, in_println(`true ? 1 : "a"`), 3, 25, "expected an `int` after `:`, got a `string`")
+	expect_message(t, in_main_fmt("x := 1", "y := x > 0 ? x : 2.5"), 4, 19, "expected an `int`, got the decimal `2.5`")
+}
+
+// --- zero -------------------------------------------------------------------
+
+@(test)
+zero_takes_the_expected_type :: proc(t: ^testing.T) {
+	// `zero` has no type of its own, like nil; it is the zero value of the
+	// type its surroundings expect (NIDO_DESIGN.md, "Syntax basics").
+	expect_ok(t, in_main_fmt(
+		"x: int = zero", "f: f64 = zero", "b: bool = zero", "s: string = zero",
+		"x = zero", "const c: int = zero",
+		"fmt.Println(x, f, b, s, c, s == zero, x + zero, zero == x, true ? zero : 5)"))
+	expect_value(t, "1 < 2 ? zero : 7", i128(0), t_int)
+}
+
+@(test)
+zero_needs_a_type_from_its_surroundings :: proc(t: ^testing.T) {
+	MESSAGE :: "`zero` has no type of its own, and nothing here gives it one"
+	expect_message(t, in_main_fmt("foo := zero"), 3, 9, MESSAGE)
+	expect_message(t, in_main_fmt("foo :: zero"), 3, 9, MESSAGE)
+	expect_message(t, in_main_fmt("const bar := zero"), 3, 15, MESSAGE)
+	expect_message(t, in_println("zero"), 3, 14, MESSAGE)
+	expect_message(t, in_println("zero + zero"), 3, 14, MESSAGE)
+	expect_message(t, in_println("1 + zero"), 3, 18, MESSAGE)
+	expect_message(t, in_println("-zero"), 3, 15, MESSAGE)
+	expect_message(t, in_println("int(zero)"), 3, 18, MESSAGE)
 }
