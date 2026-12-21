@@ -80,10 +80,11 @@ Errors are printed as `file:line:column: error: message`.
 
 ## Running the tests
 
-Each part of the compiler has its own tests:
-
 ```sh
-for pkg in lexer parser emitter assembler driver nido; do odin test src/$pkg; done
+./test.sh                 # every test suite
+./test.sh lexer parser    # only these packages
 ```
+
+It prints one line per package and the full output of any that fails, and exits with 1 if any suite failed. A single suite also runs on its own with `odin test src/<package>`.
 
 The tests that need `ilasm` or `dotnet` skip themselves, with a log message, when the tools aren't installed.

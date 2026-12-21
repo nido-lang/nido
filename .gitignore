@@ -10,3 +10,5 @@
 
 # Example output
 examples/*/build/
+# Test binaries from test.sh
+/.test-bin/

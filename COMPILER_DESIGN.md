@@ -65,12 +65,12 @@ Each milestone adds one usable slice of the language through every stage, and is
 
 - [x] Commit the pending doc changes: `as` declarations and the compiler-messages rule.
 - [x] Make the matching compiler changes: `as` as a keyword, and error messages that follow the rule.
-- [ ] One script that runs every test suite.
+- [x] One script that runs every test suite: `./test.sh`.
 - [ ] Decide how the checker records types (see "Open decisions"). Recommended: side tables keyed by node, so the AST stays purely about syntax.
 
 ## Where the code is
 
-Each part is a package under `src/`: `lexer`, `parser`, `ast`, `emitter`, `assembler`, `driver`, and `nido` (the command). Milestone 1 has no loader, metadata or checker yet; the emitter does the few checks milestone 1 needs. Each package has its tests next to it, run with `odin test src/<package>`.
+Each part is a package under `src/`: `lexer`, `parser`, `ast`, `emitter`, `assembler`, `driver`, and `nido` (the command). Milestone 1 has no loader, metadata or checker yet; the emitter does the few checks milestone 1 needs. Each package has its tests next to it. `./test.sh` runs every suite (or the packages it is given) and exits with 1 if any fails; `odin test src/<package>` runs one.
 
 ## Milestone 1: how it works today
 
