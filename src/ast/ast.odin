@@ -67,6 +67,25 @@ Stmt :: union {
 	^Var_Decl,
 	^Assign_Stmt,
 	^If_Stmt,
+	^For_Stmt,
+	^Branch_Stmt,
+}
+
+// [label:] for [cond] <body>
+// With no condition the loop runs until a `break`. A one-line `for … do
+// stmt` has a body holding that one statement.
+For_Stmt :: struct {
+	pos:   Pos,    // `for`
+	label: ^Ident, // nil when the loop has no label
+	cond:  Expr,   // nil for a loop that runs forever
+	body:  ^Block,
+}
+
+// break [label] or again [label]
+Branch_Stmt :: struct {
+	pos:   Pos,              // the keyword
+	kind:  lexer.Token_Kind, // .Break or .Again
+	label: ^Ident,           // nil for the innermost loop
 }
 
 // if cond <then> [else if … | else <else>] ;

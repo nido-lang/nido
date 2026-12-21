@@ -440,6 +440,57 @@ Main :: proc()
 }
 
 @(test)
+build_and_run_loops :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	n := 27
+	steps := 0
+	for n != 1
+		n = n % 2 == 0 ? n / 2 : 3 * n + 1
+		steps += 1
+	;
+	fmt.Println("Collatz steps for 27:", steps)
+
+	count := 0
+	for
+		count += 1
+		if count % 2 == 0 do again
+		if count > 7 do break
+	;
+	fmt.Println("count", count)
+
+	// break and again with labels, on nested loops.
+	a := 0
+	outer: for a < 20
+		a += 1
+		b := a
+		for b < 20
+			b += 1
+			if a * a + b * b == 13 * 13
+				fmt.Println("found", a, b)
+				break outer
+			;
+			if b > 15 do again outer
+		;
+	;
+	x := 0
+	for x < 3 do x += 1
+	fmt.Println(x)
+	for false do fmt.Println("never")
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "Collatz steps for 27: 111\ncount 9\nfound 5 12\n3\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

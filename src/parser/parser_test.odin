@@ -352,6 +352,32 @@ if_errors :: proc(t: ^testing.T) {
 }
 
 @(test)
+for_loops :: proc(t: ^testing.T) {
+	// Trees: (for condition (body)), with `_` for a loop that runs forever,
+	// and (name: …) for a labeled loop.
+	expect_ast(t, in_main_lines("for x < 10", "\tx += 1", ";"), main_tree("(for (< x 10) ((+= x 1)))"))
+	expect_ast(t, in_main_lines("for", "\tf()", ";"), main_tree("(for _ ((call f)))"))
+	expect_ast(t, in_main("for x < 3 do x += 1"), main_tree("(for (< x 3) ((+= x 1)))"))
+	expect_ast(t, in_main_lines("for a", "\tfor b", "\t\tf()", "\t;", ";"), main_tree("(for a ((for b ((call f)))))"))
+}
+
+@(test)
+break_again_and_labels :: proc(t: ^testing.T) {
+	expect_ast(t, in_main_lines("for", "\tbreak", ";"), main_tree("(for _ ((break)))"))
+	expect_ast(t, in_main_lines("for", "\tagain", ";"), main_tree("(for _ ((again)))"))
+	expect_ast(t, in_main_lines("outer: for a", "\tfor b", "\t\tbreak outer", "\t\tagain outer", "\t;", ";"),
+		main_tree("(outer: (for a ((for b ((break outer) (again outer))))))"))
+	expect_ast(t, in_main_lines("for", "\tif done do break", ";"), main_tree("(for _ ((if done ((break)))))"))
+}
+
+@(test)
+for_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main("for x f()"), 2, 8, "expected a new line or `do` after the condition of `for`, got `f`")
+	expect_message(t, in_main_lines("search: if x", ";"), 2, 10, "expected `for` after the label `search`, got `if`")
+	expect_message(t, in_main_lines("for", "\tbreak 5", ";"), 3, 9, "expected a new line after the statement, got `5`")
+}
+
+@(test)
 selector_call :: proc(t: ^testing.T) {
 	expect_ast(t, in_main(`fmt.Println("Hello!")`), main_tree(`(call (. fmt Println) "Hello!")`))
 }

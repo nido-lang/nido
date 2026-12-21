@@ -231,6 +231,7 @@ Info :: struct {
 	uses:   map[^ast.Ident]^Entity,              // what each name in an expression refers to
 	defs:   map[^ast.Var_Decl]^Entity,           // what each declaration declares
 	locals: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's local variables, in order
+	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
 	procs:  map[string]^ast.Proc_Decl,           // every proc in the file, by name
 }
 
@@ -270,6 +271,7 @@ Checker :: struct {
 	file_scope: ^Scope,          // the file's top level
 	scope:      ^Scope,          // the scope being checked
 	proc_decl:  ^ast.Proc_Decl,  // the proc being checked, if any
+	loops:      [dynamic]^ast.For_Stmt, // the loops around the statement being checked, outermost first
 	resolving:  [dynamic]^Entity, // top-level constants being resolved, outermost first
 }
 
@@ -286,6 +288,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	info.uses = make(map[^ast.Ident]^Entity, allocator)
 	info.defs = make(map[^ast.Var_Decl]^Entity, allocator)
 	info.locals = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
+	info.branches = make(map[^ast.Branch_Stmt]^ast.For_Stmt, allocator)
 	info.procs = make(map[string]^ast.Proc_Decl, allocator)
 
 	c := Checker {
@@ -294,6 +297,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		allocator = allocator,
 		fmt_names = make(map[string]bool, allocator),
 		resolving = make([dynamic]^Entity, allocator),
+		loops     = make([dynamic]^ast.For_Stmt, allocator),
 	}
 	c.universe = new_scope(&c, nil)
 	Builtin_Type :: struct {
@@ -489,7 +493,54 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 		check_assign(c, s)
 	case ^ast.If_Stmt:
 		check_if(c, s)
+	case ^ast.For_Stmt:
+		check_for(c, s)
+	case ^ast.Branch_Stmt:
+		check_branch(c, s)
 	}
+}
+
+// check_for checks a loop: its condition must be a `bool`, and its label
+// mustn't repeat one of a loop around it.
+check_for :: proc(c: ^Checker, s: ^ast.For_Stmt) {
+	if s.label != nil {
+		for outer in c.loops {
+			if outer.label != nil && outer.label.name == s.label.name {
+				errorf(c, s.label.pos, "the label `%s` is already used by a loop around this one", s.label.name)
+				break
+			}
+		}
+	}
+	if s.cond != nil {
+		t := check_value(c, s.cond)
+		if t != t_invalid && t != t_bool {
+			errorf(c, ast.expr_pos(s.cond), "expected a `bool` after `for`, got %s", a_type(c, t))
+		}
+	}
+	append(&c.loops, s)
+	check_block(c, s.body)
+	pop(&c.loops)
+}
+
+// check_branch checks `break` and `again`, and records the loop each refers
+// to: the innermost one, or the one with the given label.
+check_branch :: proc(c: ^Checker, s: ^ast.Branch_Stmt) {
+	word := "break" if s.kind == .Break else "again"
+	if len(c.loops) == 0 {
+		errorf(c, s.pos, "`%s` can only be used inside a loop", word)
+		return
+	}
+	if s.label == nil {
+		c.info.branches[s] = c.loops[len(c.loops) - 1]
+		return
+	}
+	#reverse for loop in c.loops {
+		if loop.label != nil && loop.label.name == s.label.name {
+			c.info.branches[s] = loop
+			return
+		}
+	}
+	errorf(c, s.label.pos, "there is no loop labeled `%s` around this `%s`", s.label.name, word)
 }
 
 // check_block checks a block's statements in a scope of their own, so what

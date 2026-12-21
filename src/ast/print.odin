@@ -120,6 +120,32 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 		strings.write_byte(b, ')')
 	case ^If_Stmt:
 		write_if(b, s)
+	case ^For_Stmt:
+		// (for cond (body)), `_` for no condition, wrapped as (name: …) if labeled.
+		if s.label != nil {
+			strings.write_byte(b, '(')
+			strings.write_string(b, s.label.name)
+			strings.write_string(b, ": ")
+		}
+		strings.write_string(b, "(for ")
+		if s.cond != nil {
+			write_expr(b, s.cond)
+		} else {
+			strings.write_byte(b, '_')
+		}
+		strings.write_byte(b, ' ')
+		write_block(b, s.body)
+		strings.write_byte(b, ')')
+		if s.label != nil {
+			strings.write_byte(b, ')')
+		}
+	case ^Branch_Stmt:
+		strings.write_string(b, "(break" if s.kind == .Break else "(again")
+		if s.label != nil {
+			strings.write_byte(b, ' ')
+			strings.write_string(b, s.label.name)
+		}
+		strings.write_byte(b, ')')
 	case:
 		strings.write_string(b, "<nil>")
 	}

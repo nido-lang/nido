@@ -407,6 +407,55 @@ parse_block_body :: proc(p: ^Parser) -> ^ast.Block {
 	return b
 }
 
+// ForStmt = [ identifier ":" ] "for" [ Expr ] ( "do" Statement | Block ) .
+// Returns nil after reporting an error.
+parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
+	s := new_node(p, ast.For_Stmt)
+	s.pos = p.tok.pos
+	s.label = label
+	next(p) // for
+	if p.tok.kind != .Newline && p.tok.kind != .Do {
+		s.cond = parse_expr(p)
+		if s.cond == nil {
+			return nil
+		}
+	}
+
+	#partial switch p.tok.kind {
+	case .Do:
+		next(p)
+		stmt := parse_statement(p)
+		if stmt == nil {
+			return nil
+		}
+		s.body = new_node(p, ast.Block)
+		s.body.pos = s.pos
+		s.body.stmts = make([dynamic]ast.Stmt, 0, 1, p.allocator)
+		append(&s.body.stmts, stmt)
+	case .Newline:
+		s.body = parse_block(p)
+		if s.body == nil {
+			return nil
+		}
+	case:
+		error_here(p, fmt.aprintf("expected a new line or `do` after the condition of `for`, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	return s
+}
+
+// BranchStmt = ( "break" | "again" ) [ identifier ] .
+parse_branch :: proc(p: ^Parser) -> ^ast.Branch_Stmt {
+	s := new_node(p, ast.Branch_Stmt)
+	s.pos = p.tok.pos
+	s.kind = p.tok.kind
+	next(p)
+	if p.tok.kind == .Ident {
+		s.label = parse_ident(p)
+	}
+	return s
+}
+
 // IfStmt = "if" Expr ( "do" Statement
 //        | Block_body { "else" "if" Expr Block_body } [ "else" Block_body ] ";" ) .
 //
@@ -499,11 +548,35 @@ parse_import :: proc(p: ^Parser) -> ^ast.Import {
 // ExprStmt   = Expr .
 // Returns nil after reporting an error.
 parse_statement :: proc(p: ^Parser) -> ast.Stmt {
-	if p.tok.kind == .If {
+	#partial switch p.tok.kind {
+	case .If:
 		if s := parse_if(p); s != nil {
 			return s
 		}
 		return nil
+	case .For:
+		if s := parse_for(p, nil); s != nil {
+			return s
+		}
+		return nil
+	case .Break, .Again:
+		return parse_branch(p)
+	}
+	// `name: for …` is a labeled loop.
+	if p.tok.kind == .Ident && peek_kind(p, 1) == .Colon {
+		#partial switch peek_kind(p, 2) {
+		case .For, .If, .Break, .Again, .Return, .Defer, .Switch, .Else:
+			label := parse_ident(p)
+			next(p) // :
+			if p.tok.kind != .For {
+				error_here(p, fmt.aprintf("expected `for` after the label `%s`, got %s", label.name, describe(p, p.tok), allocator = p.allocator))
+				return nil
+			}
+			if s := parse_for(p, label); s != nil {
+				return s
+			}
+			return nil
+		}
 	}
 	if p.tok.kind == .Const {
 		if d := parse_var_decl(p); d != nil {

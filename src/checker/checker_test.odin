@@ -554,3 +554,26 @@ blocks_are_scopes :: proc(t: ^testing.T) {
 	// Inside the block the outer name is still usable until it is shadowed.
 	expect_ok(t, in_main_fmt("x := 1", "if true", "\tx = 2", ";", "fmt.Println(x)"))
 }
+
+@(test)
+for_loops_check :: proc(t: ^testing.T) {
+	expect_ok(t, in_main_fmt("n := 27", "for n != 1", "\tn = n % 2 == 0 ? n / 2 : 3 * n + 1", ";", "fmt.Println(n)"))
+	expect_ok(t, in_main_fmt("for", "\tbreak", ";"))
+	expect_ok(t, in_main_fmt("outer: for true", "\tfor true", "\t\tif true do break outer", "\t\tagain outer", "\t;", ";"))
+	expect_message(t, in_main_fmt("for 1", ";"), 3, 6, "expected a `bool` after `for`, got an `int`")
+	// The body is a scope.
+	expect_message(t, in_main_fmt("for true", "\tinside := 1", "\tbreak", ";", "fmt.Println(inside)"), 7, 14, "`inside` is not declared")
+}
+
+@(test)
+break_and_again_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main_fmt("break"), 3, 2, "`break` can only be used inside a loop")
+	expect_message(t, in_main_fmt("again"), 3, 2, "`again` can only be used inside a loop")
+	expect_message(t, in_main_fmt("if true do break"), 3, 13, "`break` can only be used inside a loop")
+	expect_message(t, in_main_fmt("for true", "\tbreak nope", ";"), 4, 9, "there is no loop labeled `nope` around this `break`")
+	expect_message(t, in_main_fmt("a: for true", "\ta: for true", "\t;", ";"), 4, 3, "the label `a` is already used by a loop around this one")
+	// A loop in Main doesn't reach into another proc.
+	expect_message(t, "Main :: proc()\n\tfor true\n\t\tHelper()\n\t;\n;\nHelper :: proc()\n\tbreak\n;", 7, 2, "`break` can only be used inside a loop")
+	// An unused label is allowed, like an unused variable.
+	expect_ok(t, in_main_fmt("unused: for true", "\tbreak", ";"))
+}

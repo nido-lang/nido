@@ -32,6 +32,14 @@ Emitter :: struct {
 	next_label: int,
 
 	helpers: bit_set[Helper], // the helper methods the program uses
+
+	// Each loop's labels: where `again` jumps (the next pass) and where
+	// `break` jumps (past the end).
+	loop_labels: map[^ast.For_Stmt]Loop_Labels,
+}
+
+Loop_Labels :: struct {
+	again, done: int,
 }
 
 // Helper methods, written into the program only when it uses them. Each
@@ -52,9 +60,10 @@ Helper :: enum u8 {
 emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator := context.allocator) -> (il: string) {
 	e := Emitter {
 		b         = strings.builder_make(allocator),
-		info      = info,
-		allocator = allocator,
-		name      = name,
+		info        = info,
+		allocator   = allocator,
+		name        = name,
+		loop_labels = make(map[^ast.For_Stmt]Loop_Labels, allocator),
 	}
 
 	write_header(&e)
@@ -285,7 +294,43 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 
 	case ^ast.If_Stmt:
 		write_if(e, s, d)
+
+	case ^ast.For_Stmt:
+		write_for(e, s, d)
+
+	case ^ast.Branch_Stmt:
+		labels := e.loop_labels[e.info.branches[s]]
+		opf(e, 0, "br L%d", labels.done if s.kind == .Break else labels.again)
 	}
+}
+
+// write_for writes a loop: the condition is tested at the top, and the body
+// jumps back to it. A constant `true` condition (or none) loops until a
+// `break`; with a constant `false` one the loop is checked but not written.
+write_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
+	// No condition is the same as a constant `true`.
+	cond_is_constant := true
+	runs := true
+	if s.cond != nil {
+		value: checker.Constant
+		value, cond_is_constant = checker.value_of(e.info, s.cond)
+		if cond_is_constant {
+			runs = value.(bool)
+		}
+	}
+	if !runs {
+		return
+	}
+	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
+	e.loop_labels[s] = labels
+	write_label(e, labels.again)
+	if !cond_is_constant {
+		write_expr(e, s.cond)
+		opf(e, -1, "brfalse L%d", labels.done)
+	}
+	write_block(e, s.body, d)
+	opf(e, 0, "br L%d", labels.again)
+	write_label(e, labels.done)
 }
 
 write_block :: proc(e: ^Emitter, b: ^ast.Block, d: ^ast.Proc_Decl) {

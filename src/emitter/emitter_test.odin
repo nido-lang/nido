@@ -470,6 +470,33 @@ constant_conditions_write_one_branch :: proc(t: ^testing.T) {
 }
 
 @(test)
+while_loop :: proc(t: ^testing.T) {
+	// The condition is tested at the top; the body jumps back to it.
+	expect_il(t, with_fmt("x := 0\n\tfor x < 3\n\t\tx += 1\n\t;"), class_with(main_method(
+		"    .locals init (int32 'x')\n" +
+		"    ldc.i4 0\n    stloc 0\n" +
+		"  L0:\n" +
+		"    ldloc 0\n    ldc.i4 3\n    clt\n    brfalse L1\n" +
+		"    ldloc 0\n    ldc.i4 1\n    add\n    stloc 0\n" +
+		"    br L0\n" +
+		"  L1:\n")))
+}
+
+@(test)
+break_and_again_jumps :: proc(t: ^testing.T) {
+	// `again` jumps back to the top, `break` past the end.
+	expect_il(t, with_fmt("n := 0\n\tfor\n\t\tn += 1\n\t\tif n == 2 do again\n\t\tif n > 3 do break\n\t;"), class_with(main_method(
+		"    .locals init (int32 'n')\n" +
+		"    ldc.i4 0\n    stloc 0\n" +
+		"  L0:\n" +
+		"    ldloc 0\n    ldc.i4 1\n    add\n    stloc 0\n" +
+		"    ldloc 0\n    ldc.i4 2\n    ceq\n    brfalse L2\n    br L0\n  L2:\n" +
+		"    ldloc 0\n    ldc.i4 3\n    cgt\n    brfalse L3\n    br L1\n  L3:\n" +
+		"    br L0\n" +
+		"  L1:\n")))
+}
+
+@(test)
 println_without_arguments :: proc(t: ^testing.T) {
 	expect_il(t, with_fmt("fmt.Println()"),
 		class_with(main_method("    call void [System.Console]System.Console::WriteLine()\n")))
