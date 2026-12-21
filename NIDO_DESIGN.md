@@ -36,7 +36,7 @@ Every block ends with `;`, and statements end at the newline.
 - **Struct fields** take no commas, since each field ends at its newline.
 - **Struct literals** keep braces, because they are values, not blocks: `Point{1, 2}`. Empty braces give the zero value: `Point{}`.
 - **`zero` is a keyword** for the zero value of whatever type is expected: all fields zeroed, numbers `0`, strings `""`, and `nil` for `^T`, .NET classes and interfaces. Like `nil`, it has **no type of its own**: it works anywhere its surroundings give it one, such as `p: Player = zero`, `x = zero`, `if name == zero`, `x + zero`, `ok ? zero : 5` and `return zero, err`. Where nothing gives it a type it is a compile error: `foo := zero`, `foo :: zero`, `const bar := zero`, `fmt.Println(zero)`, `zero + zero` and `1 + zero` (an untyped constant gives no type either). It is a value, not a type, so `foo as zero` is an error too. `zero` can't be used as a name; ported Go code that uses it as a variable must rename it. (`null` was rejected because elsewhere it means "no object," which Nido calls `nil`.)
-- **One-line `if`/`for`** use `do`: `if x > 0 do fmt.Println("positive")`.
+- **One-line `if`/`for`** use `do`: `if x > 0 do fmt.Println("positive")`. A one-line `do` takes exactly one statement and has no `else`; anything more uses a block.
 - **Conditional expression:** `cond ? a : b`, e.g. `Max :: func(a, b: int) => a > b ? a : b`. It is the only expression form of `if`.
 - **Loops** stay Odin-style: `for i in start..=end` (includes `end`), `for i in start..<end` (stops before it), `for value, index in items`. See "Loops" below for the full set.
 - **Comments:** `// to end of line` and `/* block */`. Block comments nest, as in Odin, so code that already contains comments can be commented out safely.
@@ -74,6 +74,32 @@ for                            // forever, until `break`
 - **`break`** leaves the loop; **`again`** skips to its next pass (other languages' `continue`). Ported Go and Odin code turns `continue` into `again`.
 - **Labels** name a loop so `break` and `again` can target an outer one: `search: for row in grid` … `break search`. The parser tells a label from a declaration such as `x: int` because `for` follows it.
 - Porting note: when a Go three-part loop becomes a "while" loop, its update (`i += 1`) moves to the end of the body, so an `again` would skip it. The compiler can't catch this.
+- **The loop variable is a fresh variable on each pass and can't be assigned**: `i = 5` inside the loop is an error, as for a `::` variable. (Fresh each pass is Go's rule since Go 1.22; it matters once closures capture it.)
+- **A range's bounds are worked out once**, before the loop starts; changing `n` inside `for i in 0..<n` doesn't change how many passes it makes.
+- **`step` must be a non-zero constant** for now, so the direction is known when compiling. A step that doesn't divide the range stops before passing the end: `0..=10 step 3` gives 0, 3, 6, 9. A range ending at its type's largest value doesn't wrap around into an endless loop.
+- **Ranges are over integers.** Both bounds have the same integer type (an untyped constant takes the other's type), and the loop variable gets it. Loops over slices, maps and strings arrive with those types.
+- `break` or `again` outside a loop is an error, as are an unknown label and a label on anything but a loop. An unused label is allowed.
+
+**Conditions and blocks.**
+
+- **Conditions must be `bool`**: `if n` with an `int` `n` is an error, as in Go.
+- **A block is a scope:** a variable declared inside an `if` or `for` block ends at that block's `;`, and may shadow an outer name.
+- **A setup declaration before `if` or `for`, joined with `do`,** scopes a variable to the whole statement, as Go's `if x := f(); x > 10` does (Nido can't use `;` there, since `;` only ends blocks):
+
+  ```odin
+  x := get_count() do if x > 10
+  	fmt.Println("x greater than 10")
+  else
+  	fmt.Println("x not greater than 10")
+  ;
+  // x doesn't exist here
+
+  i := 0 do for i < 10
+  	i += 3
+  ;
+  ```
+
+  The setup must be a declaration (`:=` or `::`, possibly with several names once those exist). Its names are visible in the condition and in every branch, including `else if` and `else`, and end at the statement's `;`. It works with `if` and `for` (and later `switch`), including the one-line forms: `x := f() do if x > 10 do fmt.Println(x)`. Proposed by Tausy. (Read `do` as "then": the setup always runs; it is not a condition on the setup, as `stmt if cond` is in Ruby and Perl.)
 
 **Line continuation.** A newline ends the statement, except that a line continues onto the next when it ends with an operator or comma (`+`, `&&`, `=`, `,` …), while brackets (`(`, `[`, `{`) are still open, or when the next line starts with `.` (for .NET's chained style, `query` / `.Where(...)` / `.OrderBy(...)`). Otherwise `x := a` followed by a line `+ b` is an error, not a silent split.
 

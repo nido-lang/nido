@@ -115,6 +115,95 @@ Bigger: 17
 Hello, Nido!
 ```
 
+### Milestone 3: control flow
+
+Agreed 2026-12-21. The language decisions it needed are in NIDO_DESIGN.md, "Syntax basics" ("Loops" and "Conditions and blocks"), including the `do` setup declaration proposed by Tausy.
+
+**In scope:** `if`, `else if` and `else`; every `for` form (ranges with `..<`, `..=` and a constant `step`, `for cond`, and bare `for`); `break`, `again` and labels; one-line `do` forms; block scopes; and setup declarations joined with `do`.
+
+**Not in scope:** loops over slices, maps and strings (milestone 8, with those types); `switch` (milestone 8); `defer` (milestone 5); the indentation warning, which needs the compiler to support warnings and will be its own small feature.
+
+**Target program,** added to `examples/fizzbuzz` once it works:
+
+```odin
+import "core:fmt"
+
+Main :: proc()
+	// FizzBuzz, 1 to 15
+	for i in 1..=15
+		if i % 15 == 0
+			fmt.Println("FizzBuzz")
+		else if i % 3 == 0
+			fmt.Println("Fizz")
+		else if i % 5 == 0
+			fmt.Println("Buzz")
+		else
+			fmt.Println(i)
+		;
+	;
+
+	// Counting down, and skipping
+	for i in 10..=0 step -3 do fmt.Println("countdown", i)
+	for i in 0..<10 step 4 do fmt.Println("by four", i)
+
+	// A while loop
+	n := 27
+	steps := 0
+	for n != 1
+		n = n % 2 == 0 ? n / 2 : 3 * n + 1
+		steps += 1
+	;
+	fmt.Println("Collatz steps for 27:", steps)
+
+	// break, again and labels
+	search: for a in 1..<20
+		for b in a..<20
+			if a * a + b * b == 13 * 13
+				fmt.Println("found", a, b)
+				break search
+			;
+		;
+	;
+	count := 0
+	for
+		count += 1
+		if count % 2 == 0 do again
+		if count > 7 do break
+	;
+	fmt.Println("count", count)
+;
+```
+
+It must print:
+
+```
+1
+2
+Fizz
+4
+Buzz
+Fizz
+7
+8
+Fizz
+Buzz
+11
+Fizz
+13
+14
+FizzBuzz
+countdown 10
+countdown 7
+countdown 4
+countdown 1
+by four 0
+by four 4
+by four 8
+Collatz steps for 27: 111
+found 5 12
+count 9
+```
+
 ### Milestone 6: findings from the metadata experiment
 
 From the throwaway experiment of 2026-12-21. A C# program using `System.Reflection.Metadata` dumped the public API of .NET 10's reference assemblies to text, and an Odin program loaded and indexed the dump. To be read when milestone 6 starts.
