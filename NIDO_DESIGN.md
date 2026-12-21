@@ -111,7 +111,7 @@ Planned: the compiler warns when indentation disagrees with where blocks actuall
 - **Redeclaring a name in the same scope is an error** (`x := 10` then `x := 20`), with Go's exception: `:=` with several names is allowed when at least one of them is new, and the existing ones are simply assigned. They must be in the same scope and keep their types. Error-returning code relies on this: `user, err := LoadUser(id)` then `items, err := LoadItems(user)`.
 - Locals declared with `::` compile to ordinary CIL locals; the compiler rejects any reassignment.
 - Globals declared with `::` compile to ordinary static fields, not `initonly`, and the compiler rejects any reassignment the same way. They are set from the package's `__init()` rather than a static constructor, and the CLR expects `initonly` fields to be written only in a static constructor; the optimizing JIT may also treat a `static readonly` field's current value as a constant, which could bake in a zero seen during initialization.
-- Procs, structs and interfaces are declared with `::` (`Add :: proc(...)`, `Player :: struct`), so a name bound to a proc or type can't be rebound.
+- **`::` declares a value, or a new type with a body** (`struct`, `enum`, `interface`, and later `union`): `Add :: proc(...)`, `Player :: struct`. **`as` names an existing type**, or makes a distinct one from it: `MyPlayer as Player`, `Meters as distinct f64`, `Callback as proc(cmd: string) -> int` (see "Type names: `as`"). Either way, a name bound to a proc or type can't be rebound.
 - `const` initializers must be evaluable at compile time.
 - **Immutability is shallow:** `::` locks what the variable holds. For a `^T` that is the reference: `p :: new Player{}` always points at the same player, but `p.hp = 0` and `p.Hit()` are allowed. For a plain struct the value is the whole struct, so `pt :: Point{1, 2}` can't have its fields changed, and calling a `proc` method on it (`pt.Move(1)`) is a compile error; `func` methods are fine. Deep immutability may be added later.
 - **No `&` on `::` values** for now. Read-only references (CIL `in` / `readonly ref`) are planned for later.
@@ -269,11 +269,44 @@ SetColor(.Green)
 - **Maps are built in, with Go's syntax and behavior**, compiled to .NET's `Dictionary`: `ages := map[string]int{"tausy" = 30}`, `ages["sam"] = 25`, a missing key gives zero, `a, ok := ages["sam"]`, `delete(ages, "sam")`, `for name, age in ages`. A map is a handle, so copying it shares the data. `ages["x"].hp = 5` on a map of structs is an error, as in Go (see "A struct from a .NET call is a copy"). The compiler generates fast equality and hashing for Nido structs so they work as keys.
 - **Fixed arrays `[N]T`** are plain values, like structs: `a := b` copies every element, `::` freezes them, and `==` compares elements. They are stored inline, with no separate heap object, using .NET's inline arrays (.NET 8+). Indexing is bounds-checked, and a constant out-of-range index is a compile error. `&a[2]` and `a[2].Heal(5)` work on the real element. **Slicing a fixed array (`a[:]`) is a compile error**, because a slice points into a heap array and could only be a copy, which Go code wouldn't expect; `slice_of(a)` makes the copy explicitly.
 
+**Type names: `as`**
+
+Types that have a body are declared with `::`. A name for an existing type, or for a type expression, is declared with `as`:
+
+```odin
+// Types with a body: `::`
+Player :: struct
+	Name: string
+;
+
+// Names for other types: `as`
+MyPlayer as Player
+Meters as distinct f64
+Callback as proc(cmd: string) -> int
+```
+
+- **Why `as`:** with `::`, a proc type and the header of a proc with a body looked the same (`Compare :: proc(a, b: int) -> bool` could be either, until a `;` many lines later). Now a `proc` or `func` after `Name ::` always has a body (or a `=>` body), and the parser decides from the token after the name, `::` or `as`. Rejected alternatives: `Callback : proc : (cmd: string) -> int`, which gives the type slot of `name : type : value` a different meaning; `Callback : typeid : proc(...)`, which is wordy; and marking a type with a `;` on the header line, which would let a single line break decide between a type and an empty proc and give `;` a third meaning.
+- **`as` is allowed at the top level only.**
+- **Interface members keep `Area :: func() -> f64`.** They are method signatures inside a block, not type declarations, so they aren't ambiguous.
+- **`MyInt :: int` is an error**, because `int` is an existing type. The parser sees `int` as an ordinary name, so the checker reports it: "expected a value after `::`, got the type `int`." **`Meters :: distinct f64` is an error** too, reported by the parser like any other unexpected token: "expected a value, `struct`, `enum` or `interface` after `::`, got `distinct`."
+
+**Aliases**
+
+- **Plain `as` is an alias:** the same type under a second name, so `MyPlayer` and `Player` can be used interchangeably. The CLR has no aliases, so an alias exists only in the compiler.
+- **Aliases of interfaces and of proc types are allowed** (`MyShape as Shape`, `Callback as proc(cmd: string) -> int`).
+- **Methods can't be declared through an alias.** With `MyPlayer as Player`, `MyPlayer.Heal :: proc()` is an error; every method is declared under its type's own name.
+
 **Distinct types**
 
-- `Meters :: distinct f64` makes a new type with the same representation as `f64` that can't be mixed with it, or with another distinct type like `Seconds`, without an explicit conversion (`f64(d)`).
+- `Meters as distinct f64` makes a new type with the same representation as `f64` that can't be mixed with it, or with another distinct type like `Seconds`, without an explicit conversion (`f64(d)`).
 - It always compiles to a struct with one field of the underlying type. The .NET optimizer treats such a struct almost exactly like the field itself, and an array of `Meters` takes the same memory as an array of `f64`, so it costs essentially nothing at runtime.
-- Because it is a real type, a distinct type can have methods and satisfy interfaces, as in Go's `type Celsius float64` with a `String()` method: `Celsius.String :: func() -> string => ...`. (.NET can't attach methods to a built-in type such as `double`.)
+- Because it is a real type, a distinct type can have methods and satisfy interfaces, as in Go's `type Celsius float64` with a `String()` method: `Celsius as distinct f64`, then `Celsius.String :: func() -> string => ...`. (.NET can't attach methods to a built-in type such as `double`.)
+- **Methods can be added to a distinct type by the package that declares it**, whichever package the original comes from: `MyPlayer as distinct combat.Player` in your package can have its own methods, and `combat.Player` is unchanged. A distinct type satisfies interfaces only through its own methods.
+- **A distinct struct keeps the original's fields but not its methods.** `MyPlayer as distinct Player` has `mp.Name` but starts with no methods, as in Go. `mp.Heal(5)` is an error, and for now there is no way to lend `&mp` as a `&Player`; to use `Player`'s methods, convert to a `Player` value.
+- **Converting between a distinct type and its original is explicit and copies the value:** `Player(mp)`, `MyPlayer(p)`. Converting a `^MyPlayer` to a `^Player` makes a new box holding a copy, so the two references don't share changes.
+- **`proc` methods can't be called on a conversion result,** because a conversion copies: `Player(mp).Heal(5)` would change a temporary copy, so it is a compile error, like calling a `proc` method on a copy from .NET. `func` methods are fine.
+- **`distinct` on an interface, a `^T` or a .NET class is an error.** A distinct type compiles to a struct with one field, so a distinct interface would be a struct wrapping an interface value, with no methods.
+- **`distinct` on a proc type is an error for now** (`Handler as distinct proc(cmd: string) -> int`); see "Possible future features."
 - Typical uses: units, and IDs of different kinds (`PlayerId` vs `ItemId`).
 
 **Not included:** Odin's `using`. Nested fields are always written in full (`e.pos.X`).
@@ -310,7 +343,7 @@ SetColor(.Green)
 
 **Proc values and closures**
 
-- Proc types: `Compare :: proc(a, b: int) -> bool`, or `func(...)` for pure callbacks; a `func`-typed value holds only `func`s.
+- Proc types are named with `as`: `Compare as proc(a, b: int) -> bool`, or `func(...)` for pure callbacks; a `func`-typed value holds only `func`s. (After `Compare ::`, a `proc` always has a body.)
 - Unnamed procs can be written inline: `slices.Sort(nums, proc(a, b: int) -> bool => a > b)`.
 - **Closures share the variables they use, as in Go.** In `count := 0; button.OnClick(proc() => count += 1)`, clicks change the outer `count`. The compiler moves captured variables into a small hidden heap object, as .NET does. A `func` closure can read captured variables but not change them. `&` parameters can't be captured.
 - A proc value passed to .NET converts automatically to the delegate type the method expects, wrapped in the crash catch-all (see Error handling).
@@ -403,6 +436,15 @@ if err != nil
 - **Nido always provides the catcher.** If nothing catches an exception, .NET usually ends the process without running `finally` blocks, and an exception inside a `Task.Run` task that nobody checks vanishes silently. So the compiler wraps every place Nido code starts running in a hidden catch-all: the generated entry point (around all `__init()`s and `Main`) and every Nido proc handed to .NET as a callback (threads, tasks, event handlers). With a catcher present, .NET runs every `finally`, and so every `defer`, on the way up. The catcher then prints the error and stack trace and exits with code 2, as Go does. A `try` region costs nothing until something throws, and the catch-all lives in a separate wrapper so the procs themselves stay fully optimizable.
 - `try` covers a single call; there is no `try` block, because Nido does not use exceptions for control flow.
 
+## Compiler messages
+
+Every error message states what the compiler expected and what it found, by Nido's own rules: "expected X, got Y", or a plain statement of the rule that was broken.
+
+- **Messages don't guess what the user meant, don't suggest a fix, and don't mention other languages or older forms.**
+- **A mistake gets no special-case message just because it is common;** it gets the same error as anything else in that position. A missing `Main` is reported the same way whether or not there is a `main`.
+- **Setup errors follow the same rule.** When a tool can't be found, the message lists each place the compiler looked and what it found there, rather than telling the user what to install: "can't find Microsoft's ilasm: `NIDO_ILASM` is not set, the `ilasm` on PATH is not Microsoft's, and `~/.nuget/packages` has no `Microsoft.NETCore.ILAsm`." Each part reflects what was actually found.
+- Messages are printed as `file:line:column: error: message`. How to fix a problem belongs in the documentation, not the message.
+
 ## Compiler architecture
 
 How the compiler is split into parts, and the order they are built in, is in [COMPILER_DESIGN.md](COMPILER_DESIGN.md).
@@ -451,7 +493,7 @@ The CLR's rules are binding; interop is one-way, so Nido code is lowered however
 - Generic types use Odin-style parameters: `new coll.List(string)()`.
 - .NET types can satisfy your interfaces through generated adapters. Nido types do not implement .NET interfaces or expose properties; .NET APIs that need a comparer or callback are given a Nido proc converted to a delegate.
 - **.NET properties use field syntax:** `n := list.Count` and `window.Title = "Nido"` compile to the hidden `get_`/`set_` methods. Indexers work the same way (`dict["key"]` calls `get_Item`), and `list.Capacity += 10` becomes a get, then a set. Because a property is really a method call, a `func` can never read one, and `&list.Count` is an error.
-- **A struct from a .NET call is a copy.** `players[0]` on a `List(Player)`, `dict["key"]` and `window.Size` all call hidden methods that return copies. Like a `::` value, such a copy can be read and can call `func` methods, but assigning a field or calling a `proc` method on it is a compile error, since the change would be silently lost: "`players[0]` is a copy from .NET; copy it into a variable, change it and write it back." Either do that (`p := players[0]; p.Heal(5); players[0] = p`) or store references (`List(^Player)`), where `players[0].Heal(5)` changes the shared player. Nido's own arrays don't have this problem, because the compiler can reference an array slot directly.
+- **A struct from a .NET call is a copy.** `players[0]` on a `List(Player)`, `dict["key"]` and `window.Size` all call hidden methods that return copies. Like a `::` value, such a copy can be read and can call `func` methods, but assigning a field or calling a `proc` method on it is a compile error, since the change would be silently lost: "`players[0]` is a copy returned by a .NET call; a `proc` method can't be called on a copy." To change it, copy it into a variable, change that and write it back (`p := players[0]; p.Heal(5); players[0] = p`) or store references (`List(^Player)`), where `players[0].Heal(5)` changes the shared player. Nido's own arrays don't have this problem, because the compiler can reference an array slot directly.
 - **`^T` is `object` to .NET.** A boxed Nido struct has no named CLR type, so `^Player` compiles to `object` in fields, parameters and type arguments: `List(^Player)` is `List<object>` underneath. Inside Nido this never matters, because the compiler always knows the real type. It matters only when a .NET library has to create values of your type itself, such as reading JSON into a `List(^Player)`: the library sees `object` and can't make players. For those calls use plain `T` (`List(Player)`), which .NET sees as a real type. The compiler warns when a `^` Nido type is passed as a type argument to a .NET generic method. How `^T` compiles is not promised and may change later (for example, to a generated wrapper class per struct) without affecting Nido code.
 
 ## Full example
@@ -520,6 +562,9 @@ Main :: proc()
   ;
   ```
 - **Optimizing `func` calls:** caching, reordering or parallelizing `func` calls, applied only where it can't change behavior: when every input (arguments and `self`) is a plain value all the way down (no `^T`, interfaces, `&` or .NET objects; strings are fine), and only caching results that are plain values. A `func` may read through `^T`, so with such inputs a `proc` could change what it reads between calls. Done correctly, this is invisible, so adding it later changes no code's meaning.
+- **Distinct proc types with methods.** This would allow Go's `HandlerFunc` pattern, where a method lets a plain function satisfy an interface, which matters for porting Go code. A distinct proc type would compile to a struct holding the delegate, like other distinct types, so it can have methods. To settle when it's added: calling (`h("x")` works directly, taking the delegate out of the struct); converting into it (like distinct numbers, an inline proc literal fits without conversion, as `m: Meters = 5` does, and a named proc needs `Handler(MyProc)`); and passing to .NET (convert back to the plain proc type first, as with `f64(m)`). Adding it later breaks no existing code.
+- **Explicit reference conversion for distinct types,** like Go's `(*Player)(&mp).Heal(5)` or Odin's `cast(^Player)&mp`: an explicit form that lends `&mp` as a `&Player`, changing `mp` in place. A distinct struct compiles to a struct whose one field is the original, so this costs nothing at runtime (CIL `ldflda`). It must always be written out, never automatic, so `distinct` still prevents mix-ups such as feet passed as meters. It would apply to `&` references, not `^T`: a `^MyPlayer` and a `^Player` are different boxes. The syntax is still to be chosen; adding it later breaks no existing code.
+- **Requiring methods on distinct types.** Tausy's idea: a tag on a method of the original type (say, a required `Player.Validate`) means every distinct type made from it must declare its own version. A variant builds on interfaces instead: a distinct type names an interface it must satisfy, and the compiler checks it at the declaration (`MyPlayer as distinct Player : Validator`, an error there if `MyPlayer.Validate` is missing). The interface version also gives polymorphism, since `MyPlayer` can be passed wherever a `Validator` is expected; a required tag alone doesn't, and it works like an abstract method, raising questions about whether the original's method has a body, and adding one to a library type would break every distinct type made from it in other packages. The `: Validator` spelling is a placeholder: a line ending in `:` continues onto the next, so the exact form must fit the newline rules.
 - **Guaranteed tail calls:** an explicit form such as `return tail Count(n - 1)` that emits the CIL `tail.` prefix, and is a compile error where the CLR forbids it (inside a pending `defer`, or when passing `&` to a local). Today calls are emitted normally, and the .NET JIT makes tail calls on its own when it's safe, without guaranteeing them, as in Go and Odin.
 
 ## Open questions

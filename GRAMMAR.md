@@ -70,16 +70,18 @@ identifier = letter { letter | unicode_digit } .
 All keywords are reserved from the start, including those for features not yet built, so programs written early never break when a feature arrives.
 
 ```
-again        break        case         const        defer
-distinct     do           else         enum         fallthrough
-false        for          func         if           import
-in           interface    map          new          nil
-or_else      or_return    proc         return       self
-static       step         struct       switch       true
-try          typeid       union        where        zero
+again        as           break        case         const
+defer        distinct     do           else         enum
+fallthrough  false        for          func         if
+import       in           interface    map          new
+nil          or_else      or_return    proc         return
+self         static       step         struct       switch
+true         try          typeid       union        where
+zero
 ```
 
 - `typeid`, `where` and the `$` token are reserved for writing generics later. `union` is reserved for tagged unions.
+- `as` names an existing type or makes a distinct one (`Meters as distinct f64`, `Callback as proc(cmd: string) -> int`); its syntax arrives in Part 2 with proc and distinct types.
 - `true` and `false` are keywords, so they can't be shadowed (Go lets them be).
 - **Bitwise operators follow Odin** (`~` for xor and bitwise not, `&~` for and-not), since `^` already means pointer and dereference.
 
@@ -312,10 +314,10 @@ A trailing comma is allowed in argument lists, which matters once arguments span
 Added in the build order from [COMPILER_DESIGN.md](COMPILER_DESIGN.md):
 
 1. **Expressions and locals:** all literals, unary and binary operators, the conditional expression, `:=`, `=`, `::`, `const`, typed declarations, `if`/`else if`/`else`, `for` (ranges with `step`, `for cond`, bare `for`), `break`, `again`, labels, one-line `do` forms.
-2. **Procs and structs:** parameters and return types, `=>` bodies, `return`, multiple returns, methods (`Type.Name`), `static`, `self`, struct declarations, struct literals, `new`, `^T`, `&`, `defer`, `zero`, `distinct`.
+2. **Procs and structs:** parameters and return types, `=>` bodies, `return`, multiple returns, methods (`Type.Name`), `static`, `self`, struct declarations, struct literals, `new`, `^T`, `&`, `defer`, `zero`, and `as` declarations (aliases and `distinct`).
 3. **Types in general:** slice, map and fixed-array types and literals, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`.
 4. **Interfaces and errors:** interface declarations, type switches (`switch v in x`), `x.(T)`, `or_return`, `or_else`, `try`.
-5. **Procedure values:** proc types, proc literals and closures, procedure groups (`proc{A, B}`).
+5. **Procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`).
 
 ## Open questions
 
