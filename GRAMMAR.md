@@ -178,13 +178,17 @@ Nido has no statement separator: **a newline ends a statement**, and `;` only en
    other:             ,  .  (  [  {  ->  =>  ?  ..<  ..=
    ```
    `^` is deliberately **not** in this list, because a postfix dereference can end a statement (`snapshot := player^`).
-3. **Continuation before a leading dot:** no `NEWLINE` is produced when the first token on the next line is `.`, `..<` or `..=`. This allows .NET's chained style:
+3. **Continuation before a leading dot or arrow:** no `NEWLINE` is produced when the first token on the next line is `.`, `..<`, `..=`, `->` or `=>`. This allows .NET's chained style, and a proc header that breaks before its result type or expression body:
    ```odin
    names := query
    	.Where(...)
    	.OrderBy(...)
+
+   quick :: proc(a, b: int)
+   	-> (int, int)
+   	=> divmod(a, b)
    ```
-   No statement can start with `.`, so this never joins two real statements.
+   No statement can start with any of these tokens, so this never joins two real statements.
 4. **End of file** produces a final `NEWLINE` if the last line didn't end with one.
 
 **Inside brackets.** Within brackets (call arguments, a parenthesized expression, index expressions, and the elements of a composite literal), the **parser** skips `NEWLINE` tokens between elements, before the closing bracket, and before and after a binary operator, so a line inside brackets may also start with an operator. This is done by the parser rather than the lexer so that a block inside the brackets, such as a multi-line proc literal passed as an argument, still has its statements ended by newlines:

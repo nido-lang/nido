@@ -220,8 +220,10 @@ flush_newline :: proc(l: ^Lexer, next: Token_Kind) {
 		if continues_line(l.tokens[len(l.tokens) - 1].kind) {
 			return
 		}
-		// ...and before a line that starts with `.`, `..<` or `..=`.
-		if next == .Period || next == .Range_Half || next == .Range_Full {
+		// ...and before a line that starts with `.`, `..<`, `..=`, `->` or
+		// `=>`, none of which can start a statement.
+		#partial switch next {
+		case .Period, .Range_Half, .Range_Full, .Arrow, .Fat_Arrow:
 			return
 		}
 	}

@@ -423,6 +423,17 @@ continuation_before_leading_dot :: proc(t: ^testing.T) {
 }
 
 @(test)
+continuation_before_leading_arrow :: proc(t: ^testing.T) {
+	// A proc header may break before `->` or `=>`.
+	expect_tokens(t, "f :: proc()\n\t-> int\n\t\t=> 1",
+		{{.Ident, "f"}, {.Double_Colon, "::"}, {.Proc, "proc"}, {.Open_Paren, "("}, {.Close_Paren, ")"},
+		 {.Arrow, "->"}, {.Ident, "int"}, {.Fat_Arrow, "=>"}, {.Int, "1"}, NL})
+	expect_tokens(t, "f :: proc()\n\n// note\n=> g()",
+		{{.Ident, "f"}, {.Double_Colon, "::"}, {.Proc, "proc"}, {.Open_Paren, "("}, {.Close_Paren, ")"},
+		 {.Fat_Arrow, "=>"}, {.Ident, "g"}, {.Open_Paren, "("}, {.Close_Paren, ")"}, NL})
+}
+
+@(test)
 leading_operator_does_not_continue :: proc(t: ^testing.T) {
 	// Only a leading `.` continues a line; `x := a` then `+ b` is two lines.
 	expect_tokens(t, "x := a\n+ b",

@@ -223,6 +223,14 @@ several_results :: proc(t: ^testing.T) {
 }
 
 @(test)
+headers_broken_before_arrows :: proc(t: ^testing.T) {
+	expect_ast(t, "pass :: proc(a, b: int)\n\t-> (int, int)\n\t\t=> divmod(a, b)", "(file (proc pass (params (a int) (b int)) (results int int) (=> (call divmod a b))))")
+	expect_ast(t, "quick :: proc(\n\ta,\n\tb: int\n)\n\t=> divmod(a, b)", "(file (proc quick (params (a int) (b int)) (=> (call divmod a b))))")
+	// A block body still starts on the line after the header.
+	expect_ast(t, "two :: proc()\n\t-> int\n\treturn 2\n;", "(file (proc two (result int) (return 2)))")
+}
+
+@(test)
 several_results_errors :: proc(t: ^testing.T) {
 	expect_message(t, "F :: proc() -> ()\n;", 1, 17, "expected a type, got `)`")
 	expect_message(t, "F :: proc() -> (int bool)\n;", 1, 21, "expected `,` or `)` in the result list, got `bool`")
