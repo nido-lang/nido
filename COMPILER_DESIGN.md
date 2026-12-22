@@ -13,13 +13,15 @@ The compiler is a native Odin program. Each part is its own Odin package, listed
 | 3 | **AST** | The syntax tree's data types, shared by every later stage | — |
 | 4 | **Loader** | Finds the project root, its package folders and the `lib:` and `core:` packages; builds the import graph and reports import cycles | project folder → parsed packages in import order |
 | 5 | **Metadata** | Loads the .NET metadata cache and answers questions such as "what methods does `text.StringBuilder` have?" | cache files → .NET type information |
-| 6 | **Checker** | Name resolution, type checking, overload resolution, interface matching, `func` purity, `&` and `::` rules, copy-from-.NET errors, global initialization order | AST + metadata → typed program |
-| 7 | **Emitter** | Writes IL text, including the generated pieces: entry point, `__init()`s, crash catch-all wrappers, the built-in `Error` | typed program → `.il` file |
-| 8 | **Assembler** | Finds Microsoft's `ilasm` and runs it; provides the `.runtimeconfig.json`; later copies `.dll`s from `lib/dotnet/` | `.il` → runnable program |
-| 9 | **Driver** | Runs the stages in order (`check`, `emit`, `build`); the `nido` command (`build`, `run`, `check`, `emit`) is a thin wrapper around it | command line → all of the above |
+| 6 | **.NET view** | Translates .NET into Nido terms, in one place: which types, procs and fields Nido code sees for each .NET member, and how each is really called | .NET type information → Nido declarations + how to call them |
+| 7 | **Checker** | Name resolution, type checking, overload resolution, interface matching, `func` purity, `&` and `::` rules, copy-from-.NET errors, global initialization order | AST + .NET view → typed program |
+| 8 | **Emitter** | Writes IL text, including the generated pieces: entry point, `__init()`s, crash catch-all wrappers, the built-in `Error` | typed program → `.il` file |
+| 9 | **Assembler** | Finds Microsoft's `ilasm` and runs it; provides the `.runtimeconfig.json`; later copies `.dll`s from `lib/dotnet/` | `.il` → runnable program |
+| 10 | **Driver** | Runs the stages in order (`check`, `emit`, `build`); the `nido` command (`build`, `run`, `check`, `emit`) is a thin wrapper around it | command line → all of the above |
 
 - **The lexer and parser are separate** so each can be tested on its own.
 - **The AST has its own package** because every later stage reads it; it doesn't belong to the parser.
+- **The .NET view keeps every interop rule in one place** (added 2026-12-22). It turns each .NET type and member into what Nido code sees, as if a Nido package had declared it: .NET classes become `^T`, properties are used like fields (`list.Count`), `char` becomes `u16`, generic types take Odin-style parameters, and overloads stay grouped under one name for the checker to choose from. Next to each, it records how the emitter really calls it, such as "this field is `get_Count()`". So the checker checks `io.File.ReadAllText(path)` as it would a Nido proc, and reads only the few facts the .NET rules need (a struct from a .NET call is a copy; .NET members count as `proc`). Changing a rule, such as how small number types match overloads, changes only this part. It can also print a namespace in Nido syntax (a command such as `nido view dotnet:System.IO`), which helps test the translation and serves as documentation. User code can't change the translation for now; override files for single members of a library may come later if needed. Built in milestone 6.
 
 ## Shared
 
@@ -49,12 +51,12 @@ Each milestone adds one usable slice of the language through every stage, and is
 | # | Adds | Target program |
 | --- | --- | --- |
 | 1 | The pipeline end to end: `Main`, procs without parameters, `fmt.Println` with string literals | Hello world (done) |
-| 2 | **A first checker** (part 6): names and types. `int`, `f64`, `bool` and `string` values, variables (`:=`, `=`, `::`, `const`), arithmetic and comparisons, and printing any of these | A calculator (done) |
+| 2 | **A first checker** (part 7): names and types. `int`, `f64`, `bool` and `string` values, variables (`:=`, `=`, `::`, `const`), arithmetic and comparisons, and printing any of these | A calculator (done) |
 | 3 | Control flow: `if`/`else if`/`else`, every `for` form, `break`, `again`, labels | FizzBuzz (done) |
 | 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes (done) |
 | 5a | Structs as plain values: declarations, literals (`Point{1, 2}`, `Point{}`), fields, methods with `self`, `static` methods | A bank account |
 | 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct`) | A small game with shared players |
-| 6 | **`dotnet:` imports**: the metadata helper and metadata (part 5): .NET classes, methods, properties and overloads | Reading and writing a file |
+| 6 | **`dotnet:` imports**: the metadata helper, metadata and the .NET view (parts 5 and 6): .NET classes, methods, properties and overloads | Reading and writing a file |
 | 7 | Multiple files and packages: the loader (part 4), and global variables, set up by each package's `__init()` in dependency order | A multi-package project |
 | 8 | Slices, maps, fixed arrays, enums, `switch`; `rune`, `len`, `append`, `min`, `max`; loops over strings, slices and maps; `u8"…"` strings | Word count |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), and `core:fmt` as a real Nido package (revisit when decimals switch to exponent form; see "Decisions") | Shapes behind an interface |
@@ -311,6 +313,106 @@ primes below 30: 10
 -7 / 2 = -3
 in order: 4 9
 square of 12: 144
+```
+
+### Milestone 5a: structs as plain values (agreed)
+
+Agreed 2026-12-22. The language decisions are in NIDO_DESIGN.md, "Types and memory" ("Structs"), "Procedures and methods" ("Methods") and "Printing".
+
+**In scope:** struct declarations, with grouped fields and structs inside structs; the check that a struct doesn't contain itself; zero values (`a: Account`, `Account{}`, `zero`); literals, by position or by field name; reading and assigning fields at any depth; `==` and `!=`; printing structs; methods with `self`, as `proc` or `func`; `static` methods; and the rules for what can change (`::` values, parameters, call results, `self` in a `func`).
+
+**Not in scope:** `^T`, `new`, `&` parameters and `as` declarations (milestone 5b); privacy of fields and methods across packages (milestone 7); structs used through interfaces (milestone 9a); method values (milestone 10).
+
+**Build order,** one commit each, tests first:
+
+1. Struct declarations, zero values, and reading and assigning fields
+2. Literals
+3. `==` and `!=`
+4. Printing
+5. Methods with `self`
+6. `static` methods
+7. The example and the docs
+
+**Target program,** to become `examples/bank`:
+
+```odin
+import "core:fmt"
+
+Date :: struct
+	Year, Month, Day: int
+;
+
+Account :: struct
+	Owner:   string
+	Opened:  Date
+	balance: i64    // in cents
+	count:   int    // transactions so far
+;
+
+Account.Open :: static func(owner: string, opened: Date) -> Account
+	=> Account{Owner = owner, Opened = opened}
+
+Account.Deposit :: proc(cents: i64)
+	self.balance += cents
+	self.count += 1
+;
+
+Account.Withdraw :: proc(cents: i64) -> bool
+	if cents > self.balance do return false
+	self.balance -= cents
+	self.count += 1
+	return true
+;
+
+Account.AddInterest :: proc(percent: i64)
+	self.Deposit(self.balance * percent / 100)
+;
+
+Account.Balance :: func() -> i64 => self.balance
+Account.IsEmpty :: func() -> bool => self.balance == 0
+
+show :: proc(a: Account) => fmt.Println(a)
+
+Main :: proc()
+	a := Account.Open("Tausy", Date{2026, 12, 22})
+	a.Deposit(10000)
+	a.Deposit(2550)
+	fmt.Println("withdrew 5000:", a.Withdraw(5000))
+	fmt.Println("too much:", a.Withdraw(1000000))
+	fmt.Println(a.Owner, "has", a.Balance(), "cents after", a.count, "transactions")
+
+	// A struct is a plain value: `b` is a separate copy.
+	b := a
+	b.Deposit(100)
+	fmt.Println(a.Balance(), b.Balance(), a == b)
+	fmt.Println(a.Opened == Date{2026, 12, 22})
+	show(a)
+
+	empty: Account
+	fmt.Println(empty.IsEmpty(), empty == zero)
+
+	s := Account.Open("Sam", Date{Year = 2025, Month = 1, Day = 1})
+	s.Deposit(100000)
+	for year in 1..=3
+		s.AddInterest(5)
+		fmt.Println("year", year, s.Balance())
+	;
+;
+```
+
+It must print:
+
+```
+withdrew 5000: true
+too much: false
+Tausy has 7550 cents after 3 transactions
+7550 7650 false
+true
+Account{Owner = "Tausy", Opened = Date{Year = 2026, Month = 12, Day = 22}, balance = 7550, count = 3}
+true true
+year 1 105000
+year 2 110250
+year 3 115762
 ```
 
 ### Milestone 6: findings from the metadata experiment

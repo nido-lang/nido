@@ -239,6 +239,16 @@ Every type is a struct (a CLR value type); `^T` is for references you keep, and 
 | `^T` | A heap reference made by `new T{}` | Yes | Yes | Boxed `T` (CLR boxing) |
 | `&x` | A temporary reference passed to a proc | No | No | CLR managed `ref` |
 
+**Structs** (rules for plain values agreed for milestone 5a, 2026-12-22)
+
+- **Declared at the top level only,** one field per line, with grouped fields allowed: `Year, Month, Day: int`. An empty struct is allowed. A field can be another struct.
+- **A struct can't contain itself,** directly or through other structs' fields, since a plain value would have no end: "`Node` contains itself: `Node` → `Link` → `Node`". A link to another value of the same type needs `^T`.
+- **Literals follow Go's rules.** `Date{2026, 12, 22}` gives every field, in order. `Date{Year = 2026}` names fields, and the ones left out are zero. One literal can't mix the two forms or name a field twice. A literal can span several lines, with a trailing comma allowed. `Date{}` is the zero value.
+- **What can change:** a field of a variable, and of `self` in a `proc` method, can be assigned, at any depth: `a.Opened.Day = 1`. A field of a `::` value, a parameter, a call result, or `self` in a `func` can't, and a `proc` method can't be called on them either. `func` methods can be called on anything. `self` itself can't be assigned, like a parameter; its fields can.
+- **`==` and `!=` compare field by field,** in declaration order. Every struct whose fields can all be compared can be compared, which today is every struct. `p == zero` checks for the zero value.
+- **Copies:** assigning, passing and returning a struct copies the whole value.
+- **Visibility:** fields and methods follow the uppercase rule, which matters only across packages (milestone 7).
+
 **`^T` rules**
 
 - Comes only from `new T{}`. `&` never produces a `^`, so no escape analysis is needed.
@@ -395,6 +405,9 @@ Callback as proc(cmd: string) -> int
 - `self` is implicit and is a `&T`, so changes stick whether called on a value or through a `^T`. `self` is a reserved keyword.
 - Static methods: `Type.Name :: static proc(...)`, with no `self`; using `self` there is a compile error.
 - Methods must be in the same package as the type, and a method can't share a name with a field.
+- **Nothing is implied inside a method:** another method or field of the same value is always written `self.Deposit(…)` or `self.balance`, and a static method `Account.Open(…)`.
+- **A static method is called only through its type:** `Account.Open(…)`, never `a.Open(…)`.
+- Methods may be declared in any order, before or after their type. Using a method without calling it (`f := a.Balance`) is an error until proc values arrive.
 
 **Proc values and closures**
 
@@ -477,6 +490,7 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 - **Integers:** in decimal, with a leading `-` for negative values.
 - **Decimals:** with `.` as the decimal point, never `,`, in the shortest form that reads back as exactly the same number: `62.5`, `3` for 3.0, and `0.30000000000000004` for 0.1 + 0.2. Infinity and not-a-number print as `+Inf`, `-Inf` and `NaN`. Very large and very small values switch to exponent form, following .NET's shortest round-trip format with a lowercase `e`: `1e+20`, `1e-05`. Values up to about 10¹⁵ are written out in full (`1000000`); Go switches to exponents much earlier (`1e+06`).
 - **Strings:** as they are.
+- **Structs:** the way the value would be written, with field names and strings in quotes: `Account{Owner = "Tausy", Opened = Date{Year = 2026, Month = 12, Day = 22}, balance = 7550, count = 3}`.
 
 `fmt.Print` and formatted printing arrive with the real `core:fmt` package.
 
