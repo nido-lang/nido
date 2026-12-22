@@ -173,7 +173,8 @@ Entity :: struct {
 	value:     Constant,       // constants
 	immutable: bool,           // a variable declared with `::`
 	loop_var:  bool,           // a range loop's variable, which can't be assigned
-	local:     int,            // a variable: its index among its proc's locals
+	param:     bool,           // a proc's parameter, which can't be assigned
+	local:     int,            // a variable: its index among its proc's locals, or a parameter's among the parameters
 	decl:      ^ast.Var_Decl,  // variables and constants declared in the source
 	proc_decl: ^ast.Proc_Decl, // procs
 
@@ -232,6 +233,7 @@ Info :: struct {
 	uses:   map[^ast.Ident]^Entity,              // what each name in an expression refers to
 	defs:   map[^ast.Var_Decl]^Entity,           // what each declaration declares
 	locals: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's local variables, in order
+	params: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's parameters, in order
 	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
 	loop_vars: map[^ast.For_Stmt]^Entity,         // each range loop's variable
 	procs:  map[string]^ast.Proc_Decl,           // every proc in the file, by name
@@ -290,6 +292,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	info.uses = make(map[^ast.Ident]^Entity, allocator)
 	info.defs = make(map[^ast.Var_Decl]^Entity, allocator)
 	info.locals = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
+	info.params = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.branches = make(map[^ast.Branch_Stmt]^ast.For_Stmt, allocator)
 	info.loop_vars = make(map[^ast.For_Stmt]^Entity, allocator)
 	info.procs = make(map[string]^ast.Proc_Decl, allocator)
@@ -319,8 +322,15 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 
 	check_imports(&c, file)
 	collect_top_level(&c, file)
-	if !("Main" in info.procs) {
+	for decl in file.decls {
+		if d, is_proc := decl.(^ast.Proc_Decl); is_proc {
+			check_signature(&c, d)
+		}
+	}
+	if main, found := info.procs["Main"]; !found {
 		error_at(&c, lexer.Pos{line = 1, column = 1}, "the program needs a `Main` proc to start from")
+	} else if len(main.params) > 0 {
+		error_at(&c, main.params[0].name.pos, "`Main` must have no parameters")
 	}
 
 	// Top-level constants, in any order; each is resolved when first needed.
@@ -467,13 +477,36 @@ resolve_constant :: proc(c: ^Checker, e: ^Entity) {
 
 // --- Procs and statements ---------------------------------------------------
 
+// check_signature works out a proc's parameter types, before any body is
+// checked, so a call can be checked wherever the proc is declared. Grouped
+// parameters share one type expression, which is resolved once.
+check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
+	params := make([dynamic]^Entity, c.allocator)
+	t: ^Type
+	for param, i in d.params {
+		if i == 0 || param.type != d.params[i - 1].type {
+			t = resolve_type(c, param.type)
+		}
+		e := new_entity(c, .Variable, param.name.name, param.name.pos, t)
+		e.param = true
+		e.local = i
+		append(&params, e)
+	}
+	c.info.params[d] = params
+}
+
 check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	if d.body == nil {
 		return
 	}
 	c.info.locals[d] = make([dynamic]^Entity, c.allocator)
 	c.proc_decl = d
+	// The parameters are in the body's own scope, as in Go, so the body
+	// can't declare one of their names again.
 	c.scope = new_scope(c, c.file_scope)
+	for param in c.info.params[d] {
+		declare(c, c.scope, param)
+	}
 	for stmt in d.body.stmts {
 		check_statement(c, stmt)
 	}
@@ -802,6 +835,9 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 	case e.loop_var:
 		errorf(c, id.pos, "`%s` can't be changed: it is a loop variable", id.name)
 		return
+	case e.param:
+		errorf(c, id.pos, "`%s` can't be changed: it is a parameter", id.name)
+		return
 	case e.immutable:
 		errorf(c, id.pos, "`%s` can't be changed: it is declared with `::`", id.name)
 		return
@@ -857,12 +893,8 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 			errorf(c, callee.pos, "expected a proc to call, got %s", describe_entity(c, e))
 			return false
 		}
-		if len(call.args) > 0 {
-			error_at(c, ast.expr_pos(call.args[0]), "procs can't take arguments yet")
-			return false
-		}
 		c.info.calls[call] = e.proc_decl
-		return true
+		return check_arguments(c, call, e.proc_decl)
 
 	case ^ast.Selector_Expr:
 		pkg, is_ident := callee.expr.(^ast.Ident)
@@ -888,6 +920,45 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 	}
 	error_at(c, call.pos, "only calls to procs and to fmt.Println are supported in this version of Nido")
 	return false
+}
+
+// check_arguments checks a call's arguments against the proc's parameters:
+// the same number, each of its parameter's type.
+check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) -> bool {
+	params := c.info.params[d]
+	if len(call.args) != len(params) {
+		// Too many: at the first extra argument. Too few: at the `)`.
+		pos := call.close
+		if len(call.args) > len(params) {
+			pos = ast.expr_pos(call.args[len(params)])
+		}
+		errorf(c, pos, "expected %s to `%s`, got %s", count_of(c, len(params), "argument"), d.name.name, number_or_none(c, len(call.args)))
+		return false
+	}
+	ok := true
+	for arg, i in call.args {
+		if assign_to(c, arg, check_value(c, arg), params[i].type) == t_invalid {
+			ok = false
+		}
+	}
+	return ok
+}
+
+// count_of says how many of something there are: "no arguments",
+// "1 argument", "2 arguments".
+count_of :: proc(c: ^Checker, n: int, noun: string) -> string {
+	switch n {
+	case 0: return fmt.aprintf("no %ss", noun, allocator = c.allocator)
+	case 1: return fmt.aprintf("1 %s", noun, allocator = c.allocator)
+	}
+	return fmt.aprintf("%d %ss", n, noun, allocator = c.allocator)
+}
+
+number_or_none :: proc(c: ^Checker, n: int) -> string {
+	if n == 0 {
+		return "none"
+	}
+	return fmt.aprintf("%d", n, allocator = c.allocator)
 }
 
 // --- Expressions ------------------------------------------------------------

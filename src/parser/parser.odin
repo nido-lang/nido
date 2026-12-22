@@ -328,8 +328,9 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 	return parse_ident(p)
 }
 
-// ProcDecl  = identifier "::" "proc" Signature Block .
-// Signature = "(" ")" .
+// ProcDecl   = identifier "::" "proc" Signature Block .
+// Signature  = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
+// ParamGroup = identifier { "," identifier } ":" Type .
 // Returns nil after reporting an error in the header. An error inside the
 // block still returns the declaration, with as much of the block as parsed.
 parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
@@ -343,10 +344,11 @@ parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
 	if !expect(p, .Proc, "`proc`") {
 		return nil
 	}
-	if !expect(p, .Open_Paren, "`(`") {
+	if p.tok.kind != .Open_Paren {
+		error_here(p, fmt.aprintf("expected `(`, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
-	if !expect(p, .Close_Paren, "`)`") {
+	if !parse_params(p, d) {
 		return nil
 	}
 
@@ -355,6 +357,65 @@ parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
 		return nil
 	}
 	return d
+}
+
+// parse_params parses a signature's parameter list, from `(` to `)`.
+// Newlines inside the parentheses are skipped, as in a call.
+parse_params :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> bool {
+	d.params = make([dynamic]^ast.Param, p.allocator)
+	p.bracket_depth += 1
+	defer p.bracket_depth -= 1
+	next(p) // (
+	skip_newlines(p)
+
+	for p.tok.kind != .Close_Paren {
+		if p.tok.kind != .Ident {
+			error_here(p, fmt.aprintf("expected a parameter name or `)`, got %s", describe(p, p.tok), allocator = p.allocator))
+			return false
+		}
+		// The names of one group, up to the `:` and its type.
+		first := len(d.params)
+		for {
+			param := new_node(p, ast.Param)
+			param.name = parse_ident(p)
+			append(&d.params, param)
+			skip_newlines(p)
+			if p.tok.kind == .Colon {
+				break
+			}
+			if p.tok.kind != .Comma {
+				error_here(p, fmt.aprintf("expected `,` or `:` after the parameter `%s`, got %s", param.name.name, describe(p, p.tok), allocator = p.allocator))
+				return false
+			}
+			next(p) // ,
+			skip_newlines(p)
+			if p.tok.kind != .Ident {
+				error_here(p, fmt.aprintf("expected a parameter name, got %s", describe(p, p.tok), allocator = p.allocator))
+				return false
+			}
+		}
+		next(p) // :
+		type := parse_type(p)
+		if type == nil {
+			return false
+		}
+		for param in d.params[first:] {
+			param.type = type
+		}
+		skip_newlines(p)
+
+		if p.tok.kind == .Comma {
+			next(p)
+			skip_newlines(p)
+			continue
+		}
+		if p.tok.kind != .Close_Paren {
+			error_here(p, fmt.aprintf("expected `,` or `)` in the parameter list, got %s", describe(p, p.tok), allocator = p.allocator))
+			return false
+		}
+	}
+	next(p) // )
+	return true
 }
 
 // --- Blocks -----------------------------------------------------------------

@@ -119,8 +119,52 @@ statement_errors :: proc(t: ^testing.T) {
 	expect_error(t, with_fmt("42"), 3, 2)
 	// Only Println from core:fmt.
 	expect_message(t, with_fmt(`fmt.Printf("x")`), 3, 2, "only `Println` from core:fmt is supported in this version of Nido")
-	// Procs can't take arguments yet.
-	expect_message(t, "import \"core:fmt\"\nMain :: proc()\n\tGreet(\"x\")\n;\nGreet :: proc()\n;", 3, 8, "procs can't take arguments yet")
+}
+
+// with_procs puts `main_body` (one statement per line) in Main after
+// `import "core:fmt"`, so its first line is line 3, and adds `procs` after it.
+with_procs :: proc(main_body: string, procs: string) -> string {
+	return strings.concatenate({"import \"core:fmt\"\nMain :: proc()\n\t", main_body, "\n;\n", procs}, context.temp_allocator)
+}
+
+@(test)
+parameters :: proc(t: ^testing.T) {
+	show := "Show :: proc(label: string, n: int)\n\tfmt.Println(label, n)\n;"
+	expect_ok(t, with_procs(`Show("n", 5)`, show))
+	// Grouped parameters, and an untyped constant taking the parameter's type.
+	expect_ok(t, with_procs("Add(1, 2)", "Add :: proc(a, b: i64)\n\tfmt.Println(a + b)\n;"))
+	expect_ok(t, with_procs("x: u8 = 3\n\tTake(x, 1.5, true)", "Take :: proc(a: u8, f: f32, ok: bool)\n;"))
+	// `zero` takes the parameter's type.
+	expect_ok(t, with_procs(`Show(zero, zero)`, show))
+	// A parameter is visible in the body, and an inner block may shadow it.
+	expect_ok(t, with_procs("F(1)", "F :: proc(n: int)\n\tif n > 0\n\t\tn := \"inner\"\n\t\tfmt.Println(n)\n\t;\n;"))
+	// Calls may go to a proc declared further down, or to itself.
+	expect_ok(t, with_procs("Down(3)", "Down :: proc(n: int)\n\tif n > 0 do Down(n - 1)\n;"))
+}
+
+@(test)
+parameter_errors :: proc(t: ^testing.T) {
+	show := "Show :: proc(label: string, n: int)\n;"
+	// The number of arguments must match.
+	expect_message(t, with_procs(`Show("n")`, show), 3, 10, "expected 2 arguments to `Show`, got 1")
+	expect_message(t, with_procs(`Show("n", 1, 2)`, show), 3, 15, "expected 2 arguments to `Show`, got 3")
+	expect_message(t, with_procs("Greet(1)", "Greet :: proc()\n;"), 3, 8, "expected no arguments to `Greet`, got 1")
+	expect_message(t, with_procs("One()", "One :: proc(n: int)\n;"), 3, 6, "expected 1 argument to `One`, got none")
+	// Each argument must have its parameter's type; nothing converts implicitly.
+	expect_message(t, with_procs("Show(1, 2)", show), 3, 7, "expected a `string`, got an `int`")
+	expect_message(t, with_procs(`Show("n", 1.5)`, show), 3, 12, "expected an `int`, got the decimal `1.5`")
+	expect_message(t, with_procs("x: i64 = 1\n\tShow(\"n\", x)", show), 4, 12, "expected an `int`, got an `i64`")
+	// A parameter can't be assigned.
+	expect_message(t, with_procs("F(1)", "F :: proc(n: int)\n\tn = 5\n;"), 6, 2, "`n` can't be changed: it is a parameter")
+	expect_message(t, with_procs("F(1)", "F :: proc(n: int)\n\tn += 5\n;"), 6, 2, "`n` can't be changed: it is a parameter")
+	// Parameters share the body's scope, so the body can't declare one again.
+	expect_message(t, with_procs("F(1)", "F :: proc(n: int)\n\tn := 2\n;"), 6, 2, "`n` is already declared")
+	expect_message(t, with_procs("F(1, 2)", "F :: proc(n, n: int)\n;"), 5, 14, "`n` is already declared")
+	// Parameter types must be types.
+	expect_message(t, with_procs("F(1)", "F :: proc(n: foo)\n;"), 5, 14, "`foo` is not declared")
+	expect_message(t, with_procs("F(1)", "F :: proc(n: Main)\n;"), 5, 14, "expected a type, got the proc `Main`")
+	// Main takes no parameters.
+	expect_message(t, "Main :: proc(args: string)\n;", 1, 14, "`Main` must have no parameters")
 }
 
 // --- Values -----------------------------------------------------------------

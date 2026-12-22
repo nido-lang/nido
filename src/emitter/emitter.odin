@@ -161,7 +161,16 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	strings.write_string(&e.b, access)
 	strings.write_string(&e.b, " static void ")
 	write_name(e, name)
-	strings.write_string(&e.b, "() cil managed\n  {\n")
+	strings.write_byte(&e.b, '(')
+	for param, i in e.info.params[d] {
+		if i > 0 {
+			strings.write_string(&e.b, ", ")
+		}
+		strings.write_string(&e.b, il_type(param.type))
+		strings.write_byte(&e.b, ' ')
+		write_name(e, param.name)
+	}
+	strings.write_string(&e.b, ") cil managed\n  {\n")
 	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
 	all_locals := make([dynamic]Temp, e.allocator)
 	for local in e.info.locals[d] {
@@ -487,14 +496,25 @@ write_range_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	switch target in e.info.calls[call] {
 	case ^ast.Proc_Decl:
+		for arg in call.args {
+			write_expr(e, arg)
+		}
+		params := e.info.params[target]
 		b := strings.builder_make(e.allocator)
 		strings.write_string(&b, "call void ")
 		strings.write_byte(&b, '\'')
 		strings.write_string(&b, e.name)
 		strings.write_string(&b, "'::'")
 		strings.write_string(&b, target.name.name)
-		strings.write_string(&b, "'()")
-		op(e, strings.to_string(b), 0)
+		strings.write_string(&b, "'(")
+		for param, i in params {
+			if i > 0 {
+				strings.write_string(&b, ", ")
+			}
+			strings.write_string(&b, il_type(param.type))
+		}
+		strings.write_byte(&b, ')')
+		op(e, strings.to_string(b), -len(params))
 	case checker.Builtin:
 		switch target {
 		case .Println:
@@ -619,7 +639,8 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 	}
 	#partial switch n in expr {
 	case ^ast.Ident:
-		opf(e, +1, "ldloc %d", e.info.uses[n].local)
+		entity := e.info.uses[n]
+		opf(e, +1, "%s %d", "ldarg" if entity.param else "ldloc", entity.local)
 
 	case ^ast.Unary_Expr:
 		write_expr(e, n.operand)

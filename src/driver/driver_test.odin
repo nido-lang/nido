@@ -582,6 +582,49 @@ Main :: proc()
 }
 
 @(test)
+build_and_run_parameters :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	show("sum", 2, 3)
+	count_down(3)
+	small: u8 = 250
+	add_u8(small, 10)
+	describe(1.5, true, "text")
+;
+
+show :: proc(label: string, a, b: int)
+	fmt.Println(label, a + b)
+;
+
+count_down :: proc(n: int)
+	if n == 0
+		fmt.Println("liftoff")
+	else
+		fmt.Println(n)
+		count_down(n - 1)
+	;
+;
+
+add_u8 :: proc(a, b: u8)
+	fmt.Println("u8 sum", a + b)
+;
+
+describe :: proc(f: f64, ok: bool, s: string)
+	fmt.Println(f, ok, s)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "sum 5\n3\n2\n1\nliftoff\nu8 sum 4\n1.5 true text\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

@@ -153,6 +153,27 @@ proc_errors :: proc(t: ^testing.T) {
 	expect_error(t, "5", 1, 1)                  // not a declaration
 }
 
+@(test)
+proc_parameters :: proc(t: ^testing.T) {
+	expect_ast(t, "Greet :: proc(name: string)\n;", "(file (proc Greet (params (name string))))")
+	// Grouped names share one type.
+	expect_ast(t, "Add :: proc(a, b: int, label: string)\n;", "(file (proc Add (params (a int) (b int) (label string))))")
+	// Parameters may be spread over lines, with a trailing comma.
+	expect_ast(t, "Add :: proc(\n\ta: int,\n\tb: int,\n)\n;", "(file (proc Add (params (a int) (b int))))")
+	// The body follows as before.
+	expect_ast(t, "Show :: proc(n: int)\n\tf(n)\n;", "(file (proc Show (params (n int)) (call f n)))")
+}
+
+@(test)
+proc_parameter_errors :: proc(t: ^testing.T) {
+	expect_message(t, "F :: proc(a)\n;", 1, 12, "expected `,` or `:` after the parameter `a`, got `)`")
+	expect_message(t, "F :: proc(a: )\n;", 1, 14, "expected a type, got `)`")
+	expect_message(t, "F :: proc(5)\n;", 1, 11, "expected a parameter name or `)`, got `5`")
+	expect_message(t, "F :: proc(a: int b: int)\n;", 1, 18, "expected `,` or `)` in the parameter list, got `b`")
+	expect_message(t, "F :: proc(a, : int)\n;", 1, 14, "expected a parameter name, got `:`")
+	expect_message(t, "Main :: proc(\n;", 2, 1, "expected a parameter name or `)`, got `;`")
+}
+
 // --- Step 3: expressions and statements -------------------------------------
 
 @(test)

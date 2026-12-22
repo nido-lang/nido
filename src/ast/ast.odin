@@ -30,11 +30,19 @@ Decl :: union {
 	^Var_Decl, // only `const` is supported at the top level so far
 }
 
-// Name :: proc() <block>
+// Name :: proc(params) <block>
 Proc_Decl :: struct {
-	pos:  Pos, // the name
+	pos:    Pos, // the name
+	name:   ^Ident,
+	params: [dynamic]^Param,
+	body:   ^Block,
+}
+
+// One parameter. Grouped names (`a, b: int`) become one Param each, sharing
+// the same type expression.
+Param :: struct {
 	name: ^Ident,
-	body: ^Block,
+	type: Expr,
 }
 
 Var_Kind :: enum u8 {

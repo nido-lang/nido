@@ -41,6 +41,18 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 	case ^Proc_Decl:
 		strings.write_string(b, "(proc ")
 		strings.write_string(b, d.name.name if d.name != nil else "<nil>")
+		if len(d.params) > 0 {
+			// (params (a int) (b int))
+			strings.write_string(b, " (params")
+			for param in d.params {
+				strings.write_string(b, " (")
+				strings.write_string(b, param.name.name)
+				strings.write_byte(b, ' ')
+				write_expr(b, param.type)
+				strings.write_byte(b, ')')
+			}
+			strings.write_byte(b, ')')
+		}
 		if d.body != nil {
 			for stmt in d.body.stmts {
 				strings.write_byte(b, ' ')

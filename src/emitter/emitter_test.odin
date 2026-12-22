@@ -87,12 +87,20 @@ class_with :: proc(methods: ..string) -> string {
 // if any), each line indented by four spaces and ending in a newline; `ret`
 // is added at the end.
 method :: proc(access, name: string, body: string) -> string {
+	return method_with_params(access, name, "", body)
+}
+
+// method_with_params is `method` with a parameter list, as IL writes it:
+// "int32 'a', string 'b'".
+method_with_params :: proc(access, name, params: string, body: string) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, "  .method ")
 	strings.write_string(&b, access)
 	strings.write_string(&b, " static void '")
 	strings.write_string(&b, name)
-	strings.write_string(&b, "'() cil managed\n  {\n")
+	strings.write_string(&b, "'(")
+	strings.write_string(&b, params)
+	strings.write_string(&b, ") cil managed\n  {\n")
 	strings.write_string(&b, "    .maxstack 8\n")
 	strings.write_string(&b, body)
 	strings.write_string(&b, "    ret\n  }\n")
@@ -185,6 +193,18 @@ names_that_are_il_keywords :: proc(t: ^testing.T) {
 		main_method("    call void 'Hello'::'add'()\n    call void 'Hello'::'ret'()\n"),
 		method("assembly", "add", ""),
 		method("assembly", "ret", ""),
+	))
+}
+
+@(test)
+parameters_and_arguments :: proc(t: ^testing.T) {
+	// Parameters are read with `ldarg`; arguments are pushed left to right,
+	// and an untyped constant is written with its parameter's type.
+	src := "import \"core:fmt\"\nMain :: proc()\n\tadd(2, 3)\n;\nadd :: proc(a: i64, b: i64)\n\tx := a + b\n;"
+	expect_il(t, src, class_with(
+		main_method("    ldc.i8 2\n    ldc.i8 3\n    call void 'Hello'::'add'(int64, int64)\n"),
+		method_with_params("assembly", "add", "int64 'a', int64 'b'",
+			"    .locals init (int64 'x')\n    ldarg 0\n    ldarg 1\n    add\n    stloc 0\n"),
 	))
 }
 
