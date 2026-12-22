@@ -1,0 +1,26 @@
+fib 0 0 0
+fib 1 1 1
+fib 2 1 1
+fib 3 2 2
+fib 4 3 3
+fib 5 5 5
+fib 6 8 8
+fib 7 13 13
+fib 8 21 21
+fib 9 34 34
+fib 40: 102334155
+prime 2
+prime 3
+prime 5
+prime 7
+prime 11
+prime 13
+prime 17
+prime 19
+prime 23
+prime 29
+primes below 30: 10
+17 / 5 = 3 remainder 2
+-7 / 2 = -3
+in order: 4 9
+square of 12: 144

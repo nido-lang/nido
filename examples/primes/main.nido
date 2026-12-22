@@ -1,0 +1,60 @@
+import "core:fmt"
+
+Main :: proc()
+	// Recursive and iterative Fibonacci
+	for i in 0..<10 do fmt.Println("fib", i, fib(i), fib_fast(i))
+	fmt.Println("fib 40:", fib_fast(40))
+
+	// Primes below 30
+	count := 0
+	for n in 1..<30
+		if is_prime(n)
+			show("prime", n)
+			count += 1
+		;
+	;
+	fmt.Println("primes below 30:", count)
+
+	// Several results
+	q, r := divmod(17, 5)
+	fmt.Println("17 / 5 =", q, "remainder", r)
+	q, _ = divmod(-7, 2)
+	fmt.Println("-7 / 2 =", q)
+	lo, hi := order(9, 4)
+	fmt.Println("in order:", lo, hi)
+	fmt.Println("square of 12:", square(12))
+;
+
+fib :: func(n: int) -> int => n < 2 ? n : fib(n - 1) + fib(n - 2)
+
+fib_fast :: func(n: int) -> int
+	a, b := 0, 1
+	for _ in 0..<n
+		a, b = b, a + b
+	;
+	return a
+;
+
+is_prime :: func(n: int) -> bool
+	if n < 2 do return false
+	for d := 2, d * d <= n
+		if n % d == 0 do return false
+		d += 1
+	;
+	return true
+;
+
+divmod :: func(a, b: int) -> (q, r: int)
+	q = a / b
+	r = a % b
+	return
+;
+
+order :: func(a, b: int) -> (int, int)
+	if a < b do return a, b
+	return b, a
+;
+
+square :: func(x: int) => x * x
+
+show :: proc(label: string, n: int) => fmt.Println(label, n)

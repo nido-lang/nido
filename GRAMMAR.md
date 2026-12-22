@@ -5,7 +5,7 @@ The formal grammar of Nido. The language's meaning is specified in [NIDO_DESIGN.
 **Status:**
 
 - **Part 1, lexical grammar:** complete for the whole language as designed. It is settled up front because keywords, tokens and newline rules are global and painful to change later.
-- **Part 2, syntax:** covers only what has been built. It currently covers milestones 1 to 3 and grows feature by feature, in the build order.
+- **Part 2, syntax:** covers only what has been built. It currently covers milestones 1 to 4 and grows feature by feature, in the build order.
 
 ## Notation
 
@@ -240,7 +240,7 @@ Part 2 grows with the compiler. Each section says which milestone it belongs to.
 
 ## The syntax so far
 
-Everything milestones 1 to 3 can parse: hello world (milestone 1); values, operators, variables and constants (milestone 2), as in [examples/calculator](examples/calculator/main.nido); and control flow (milestone 3), as in [examples/fizzbuzz](examples/fizzbuzz/main.nido):
+Everything milestones 1 to 4 can parse: hello world (milestone 1); values, operators, variables and constants (milestone 2), as in [examples/calculator](examples/calculator/main.nido); control flow (milestone 3), as in [examples/fizzbuzz](examples/fizzbuzz/main.nido); and procs with parameters and results (milestone 4), as in [examples/primes](examples/primes/main.nido):
 
 ```odin
 import "core:fmt"
@@ -328,7 +328,7 @@ ExprStmt     = Expr .
 - A statement starting with `const`, or with a list of names followed by `:=`, `::` or `:`, is a declaration.
 - An assignment with several targets (`a, b = b, a`) uses `=`; a compound form such as `+=` changes one variable.
 - An expression statement must be a call, and the left side of an assignment must be a variable; the checker enforces both, not the grammar.
-- Declarations and assignments were added in milestone 2, and `if`, `for`, `break`, `again` and setups in milestone 3.
+- Declarations and assignments were added in milestone 2; `if`, `for`, `break`, `again` and setups in milestone 3; and `return`, several names and `_` in milestone 4.
 - `for cond` repeats while `cond` is true; a bare `for` repeats until a `break`; `for i in start ..< end` (or `..=`, optionally with `step`) counts through a range. A `for` followed by a name and `in` is a range loop.
 - A **setup** is a declaration followed by a comma at the start of an `if`, `else if` or `for` header: `if x := f(), x > 10`. Its names belong to that statement and end at its `;`; an `else if` setup's names are visible from there to the end of the chain (NIDO_DESIGN.md, "Conditions and blocks"). The parser recognizes one by a list of names followed by `:=`, `::` or `:`, which no condition can start with. A `for` with a setup must also have a condition or a range, and a setup can't be `const`. The comma-separated values run on into the condition, so the last expression is the condition (in a `for`, possibly the name that starts a range): `if a, b := f(), g(), a < b`, `for n := len(s), i in 0..<n`.
 - A label (`name:`) can only come before `for`. The parser tells `name: for` apart from a typed declaration such as `x: int` by the keyword after the `:`.
@@ -365,7 +365,6 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 4, procs:** parameters and return types, `func`, `=>` bodies, `return`, several results (named or not), declarations and assignments with several names (`a, b := 1, 2`), and `_`.
 - **Milestone 5, structs:** struct declarations and literals, methods (`Type.Name`), `static`, `self`, `new`, `^T`, `&`, `defer`, and `as` declarations (aliases and `distinct`).
 - **Milestone 6, .NET:** `dotnet:` imports.
 - **Milestone 8, more types:** slice, map and fixed-array types and literals, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
