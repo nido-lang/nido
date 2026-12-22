@@ -42,6 +42,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 1. **Start the milestone.** Agree on the target program, and settle the design questions it raises. Design changes are made here, in NIDO_DESIGN.md and GRAMMAR.md, not in the middle of building.
 2. **Build one feature at a time**, through every stage it touches (grammar, lexer, parser, checker, emitter), tests first. Each feature is one commit, reviewed before it is made.
 3. **Finish the milestone.** The target example passes, the docs match what was built, and `master` is fast-forwarded to `dev`.
+4. **Review the plan.** Check the milestones still ahead against what was learned, and change them before the next one starts.
 
 ### Milestones
 
@@ -51,14 +52,18 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 2 | **A first checker** (part 6): names and types. `int`, `f64`, `bool` and `string` values, variables (`:=`, `=`, `::`, `const`), arithmetic and comparisons, and printing any of these | A calculator (done) |
 | 3 | Control flow: `if`/`else if`/`else`, every `for` form, `break`, `again`, labels | FizzBuzz (done) |
 | 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes (done) |
-| 5 | Structs, methods, `^T`, `&`, `new`, `as` declarations (aliases and `distinct`) | A small bank or game |
-| 6 | **`dotnet:` imports**: the metadata helper and metadata (part 5) | Reading and writing a file |
-| 7 | Multiple files and packages: the loader (part 4), and `core:fmt` as a real Nido package (revisit when decimals switch to exponent form; see "Decisions") | A multi-package project |
-| 8 | Slices, maps, fixed arrays, enums, `switch` | Word count |
-| 9 | Interfaces, type switches, errors as values, `or_return`, `or_else`, `try`, `defer` | A config file parser |
-| 10 | Proc values and closures | Sorting with a callback |
+| 5a | Structs as plain values: declarations, literals (`Point{1, 2}`, `Point{}`), fields, methods with `self`, `static` methods | A bank account |
+| 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct`) | A small game with shared players |
+| 6 | **`dotnet:` imports**: the metadata helper and metadata (part 5): .NET classes, methods, properties and overloads | Reading and writing a file |
+| 7 | Multiple files and packages: the loader (part 4), and global variables, set up by each package's `__init()` in dependency order | A multi-package project |
+| 8 | Slices, maps, fixed arrays, enums, `switch`; `rune`, `len`, `append`, `min`, `max`; loops over strings, slices and maps; `u8"…"` strings | Word count |
+| 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), and `core:fmt` as a real Nido package (revisit when decimals switch to exponent form; see "Decisions") | Shapes behind an interface |
+| 9b | Errors as values, `or_return`, `or_else`, `try`, `defer` (Go's rules), `Main :: proc() -> Error` | A config file parser |
+| 10 | Proc values, closures and procedure groups | Sorting with a callback |
 
 - **The checker arrives in milestone 2** because the emitter can't write IL for anything past string literals without types: `a + b` is the `add` instruction for numbers but `String.Concat` for strings, `fmt.Println(x)` calls a different `WriteLine` for each type, and .NET requires every local's type up front. It starts small and each later milestone adds its own rules.
+- **Plan review after milestone 4** (2026-12-22): milestones 5 and 9 were each split in two (5a/5b, 9a/9b) to keep milestones a similar size. `core:fmt` moved from milestone 7 to 9a, since writing `Println` in Nido needs `any` and variadic parameters. `defer` settled in 9b, now with Go's rules. Global variables, `rune` and string loops, `min`/`max`/`append` and procedure groups, which were designed but not scheduled, got milestones, and warnings got a step of their own before 5a.
+- **Milestone 6 works around two later features:** failures in .NET calls (a missing file, say) are panics until `try` arrives in 9b, and .NET methods that take or return arrays wait for slices and arrays in milestone 8. The target program uses `File.ReadAllText` and `File.WriteAllText`, which need neither.
 - **A short metadata experiment came right after milestone 2** (done 2026-12-21): reading .NET's reference assemblies from Odin, through a C# helper like the planned one, to find problems in the riskiest piece while they are cheap to fix. Its code was throwaway; its findings are in "Milestone 6: findings from the metadata experiment".
 
 ### Milestone 2: a first checker (done)
@@ -121,7 +126,7 @@ Agreed and finished 2026-12-21; the program is [examples/fizzbuzz](examples/fizz
 
 **In scope:** `if`, `else if` and `else`; every `for` form (ranges with `..<`, `..=` and a constant `step`, `for cond`, and bare `for`); `break`, `again` and labels; one-line `do` forms; block scopes; and setup declarations (`if x := f(), x > 10`).
 
-**Not in scope:** loops over slices, maps and strings (milestone 8, with those types); `switch` (milestone 8); `defer` (milestone 5); the indentation warning, which needs the compiler to support warnings and will be its own small feature.
+**Not in scope:** loops over slices, maps and strings (milestone 8, with those types); `switch` (milestone 8); `defer` (milestone 9b, after the plan review); the indentation warning, which needs the compiler to support warnings and will be its own small feature.
 
 **Target program,** now `examples/fizzbuzz`:
 
@@ -210,7 +215,7 @@ Agreed and finished 2026-12-22; the program is [examples/primes](examples/primes
 
 **In scope:** parameters, including grouped ones (`a, b: int`); results with `->`, one or several, named or not; `return`, including a bare `return` with named results; `func` and its checks (it may call only `func`s, and its results can't be ignored); `=>` bodies, with return type inference for private, non-recursive procs; declarations and assignments with several names (`a, b := 1, 2`, `a, b = b, a`, Go's rule that a `:=` with several names needs at least one new one); `_`; the missing-`return` check; and calls between procs in any order, including recursion.
 
-**Not in scope:** methods, `self` and `&` parameters (milestone 5); how `defer` interacts with named results (milestone 5, with `defer`); `Main :: proc() -> Error` (milestone 9); proc values and procedure groups (milestone 10).
+**Not in scope:** methods and `self` (milestone 5a) and `&` parameters (5b); how `defer` interacts with named results (decided in the plan review: as in Go; built in 9b); `Main :: proc() -> Error` (milestone 9b); proc values and procedure groups (milestone 10).
 
 **Target program,** now `examples/primes`:
 
@@ -335,6 +340,10 @@ From the throwaway experiment of 2026-12-21. A C# program using `System.Reflecti
 - [ ] **Calling .NET with small or mismatched number types.** There is no `Console.WriteLine` for `i8`, `i16`, `u8` or `u16`, so under the rule that number types never mix, `console.WriteLine(small)` matches no overload. Either require an explicit conversion (`console.WriteLine(int(small))`), or allow only widening conversions when choosing a .NET overload.
 - [ ] **Generic methods.** 2,579 public methods are generic (`Array.Empty<T>()`, LINQ's `Select`, much of `Enumerable`). NIDO_DESIGN.md covers using .NET's generic *types* (`List(string)`), but not generic *methods*: how they are written, and whether their type arguments are inferred from the arguments.
 
+### Before milestone 5a: warnings
+
+The compiler can so far only report errors. A small step of its own adds warnings, `file:line:column: warning: message`, which don't stop a build, and the first ones the design asks for: indentation that disagrees with where blocks actually close (NIDO_DESIGN.md, "Syntax basics"), and shadowing a built-in type name such as `int := 5` (GRAMMAR.md, "Keywords"). The warning for a `defer` as the last statement of its block was dropped with Odin-style `defer`.
+
 ### Before milestone 2
 
 - [x] Commit the pending doc changes: `as` declarations and the compiler-messages rule.
@@ -366,7 +375,7 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 - **Names and scopes.** Each name refers to an entity: a variable, a constant, a proc or a type. Scopes are nested: the built-in names (`int`, `bool`, `string`), the file's top level (procs and constants, usable before their declaration, in any order), each proc's body, and each block inside it, such as an `if` branch (locals, usable only after their declaration and ending at their block's `;`). A local may shadow a top-level name. A constant defined in terms of itself is reported with its chain, `A` -> `B` -> `A`.
 - **Constants are worked out at compile time** (constant folding), with Nido's rules: division rounds toward zero, `>>` keeps the sign, and dividing by a constant zero is an error. A `const` is written in place wherever it is used and gets no local. An untyped constant next to a variable takes the variable's type, so `x + 3000000000` is an error when `x` is an `int`.
 - The side tables also record what each name refers to (`uses`), what each declaration declares (`defs`), each proc's local variables in order (`locals`), and each proc's parameters, result type (a tuple for several) and named results (`params`, `results`, `named_results`). Parameters and named results share the body's scope, as in Go.
-- **`fmt.Println` is built into the checker and emitter.** `import "core:fmt"` only allows the name `fmt` (or its alias); no `core:fmt` package exists. While every argument is a constant, the emitter joins them with spaces at compile time and prints them with one `Console.WriteLine`. Once the loader, procs with parameters and `dotnet:` imports exist, `core:fmt` becomes an ordinary Nido package and the special case is removed; programs don't change.
+- **`fmt.Println` is built into the checker and emitter.** `import "core:fmt"` only allows the name `fmt` (or its alias); no `core:fmt` package exists. While every argument is a constant, the emitter joins them with spaces at compile time and prints them with one `Console.WriteLine`. Once packages, `dotnet:` imports, `any` and variadic parameters exist (milestone 9a), `core:fmt` becomes an ordinary Nido package and the special case is removed; programs don't change.
 
 **IL conventions**
 
@@ -406,7 +415,7 @@ Places where the compiler doesn't yet follow the design; each says where it will
 
 - **The checker records its results in side tables** (decided 2026-12-21). It returns tables mapping each AST node to its type and each name to the declaration it refers to, the way Go's `go/types` does, rather than filling in fields on the nodes, as Odin's compiler does. The `ast` package then stays a plain description of the source and never depends on the checker's type definitions; the checker depends on `ast`, never the reverse. A node the checker hasn't typed, for example after an error, has no entry rather than an empty field. The cost is a table lookup where the emitter needs a type.
 
-- **Decimals switch to exponent form following .NET's rule, not Go's** (decided 2026-12-21, to revisit in milestone 7). `fmt.Println` writes values up to about 10¹⁵ in full (`1000000`, `123456789012345`) and only very large or small ones as `1e+20` or `1e-05`; Go already switches at a million (`1e+06`). .NET's rule is more readable for everyday values and needs no extra code. Matching Go exactly needs a formatter of Nido's own, which is much easier to write in Nido once `core:fmt` is a real package, alongside `fmt.Printf`'s `%g`, `%e` and `%f`.
+- **Decimals switch to exponent form following .NET's rule, not Go's** (decided 2026-12-21, to revisit in milestone 9a). `fmt.Println` writes values up to about 10¹⁵ in full (`1000000`, `123456789012345`) and only very large or small ones as `1e+20` or `1e-05`; Go already switches at a million (`1e+06`). .NET's rule is more readable for everyday values and needs no extra code. Matching Go exactly needs a formatter of Nido's own, which is much easier to write in Nido once `core:fmt` is a real package, alongside `fmt.Printf`'s `%g`, `%e` and `%f`.
 
 ## Open decisions
 

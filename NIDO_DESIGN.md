@@ -9,7 +9,7 @@ Design as of Dec 15, 2026. Author: Tausy.
 - **The compiler is written in Odin.** A small C# helper reads .NET metadata (see Compiler architecture). There is no runtime library.
 - **Everything below is decided** unless it appears under "Possible future features" or "Open questions." Don't reintroduce rejected options: braces for blocks, `Result` types or exceptions for Nido errors, `using`, tagged unions (deferred), writing your own generics (deferred; using .NET generics is in), C#-facing exports (deferred), or a retargetable backend.
 - **Companion docs:** [GRAMMAR.md](GRAMMAR.md) is the formal grammar (full lexical grammar, syntax growing per milestone); [COMPILER_DESIGN.md](COMPILER_DESIGN.md) is how the compiler is split and built.
-- **Status:** milestones 1 to 4 are done: the pipeline runs end to end (lexer, parser, checker, emitter, `ilasm`, `dotnet`) for values of every built-in type, operators, conversions, variables, constants, `zero`, `if` and every `for` form with `break`, `again` and labels, setup declarations, procs and `func`s with parameters and results (several, named or not), `=>` bodies, declarations with several names, `_`, and `fmt.Println`. What it can do, its temporary shortcuts and the next stages are in [COMPILER_DESIGN.md](COMPILER_DESIGN.md); [README.md](README.md) covers building and using it, and [examples/](examples/) holds tested example programs. The next stage is milestone 5, structs and methods.
+- **Status:** milestones 1 to 4 are done: the pipeline runs end to end (lexer, parser, checker, emitter, `ilasm`, `dotnet`) for values of every built-in type, operators, conversions, variables, constants, `zero`, `if` and every `for` form with `break`, `again` and labels, setup declarations, procs and `func`s with parameters and results (several, named or not), `=>` bodies, declarations with several names, `_`, and `fmt.Println`. What it can do, its temporary shortcuts and the next stages are in [COMPILER_DESIGN.md](COMPILER_DESIGN.md); [README.md](README.md) covers building and using it, and [examples/](examples/) holds tested example programs. Next come warnings, then milestone 5a, structs.
 
 ## Overview
 
@@ -155,7 +155,7 @@ Planned: the compiler warns when indentation disagrees with where blocks actuall
 A package is a folder: its types live in a .NET namespace named after its path, and its free procs and globals live on a static class with that same full name (`combat` → namespace `Game.Combat` for its types, class `Game.Combat` for its procs and globals).
 
 - **No package line.** The folder name is the package name, with no way to override it, so the import path, the compiled name and the name used in code always agree. Two imported packages with the same name are told apart with an import alias, as in Odin: `import netutils "net/utils"`, then `netutils.Send()`.
-- **No `package main`.** A Main proc in the root package makes a runnable program: a .dll plus .runtimeconfig.json, run with dotnet (a native launcher can be added later). It must be `Main :: proc()`, with no parameters and no results; from milestone 9 it may also be `Main :: proc() -> Error`, and a returned error is printed to stderr and exits with code 1. Building without `Main` is an error for now: nothing outside Nido can use a Nido .dll (interop is one-way and Nido libraries are shared as source), and nothing would run its packages' `__init()`s. A library .dll may come later, with exports. `nido check` type-checks code without needing `Main`, so library authors can verify their library compiles.
+- **No `package main`.** A Main proc in the root package makes a runnable program: a .dll plus .runtimeconfig.json, run with dotnet (a native launcher can be added later). It must be `Main :: proc()`, with no parameters and no results; from milestone 9b it may also be `Main :: proc() -> Error`, and a returned error is printed to stderr and exits with code 1. Building without `Main` is an error for now: nothing outside Nido can use a Nido .dll (interop is one-way and Nido libraries are shared as source), and nothing would run its packages' `__init()`s. A library .dll may come later, with exports. `nido check` type-checks code without needing `Main`, so library authors can verify their library compiles.
 - **One assembly.** Every package compiles into the program's single assembly, in line with the build model under Compiler architecture.
 - **Folder names must be valid identifiers.** A folder such as `my-utils` or `2d` is a compile error. This includes library folders under `lib/`, whose names are typed in code.
 - **The project folder is the exception.** Its name only appears in compiled names and stack traces, never in code, so it is converted automatically: dashes and spaces are removed and each word is capitalized (`nido-game` → `NidoGame`). If the result still isn't valid (`2d-shooter` starts with a digit), it is an error asking you to rename the folder.
@@ -372,7 +372,7 @@ Callback as proc(cmd: string) -> int
   	…
   ```
 
-  `return` with values is always allowed. How `defer` interacts with named results (in Go, deferred code can change them after `return`) is decided with `defer`, in milestone 5.
+  `return` with values is always allowed. Deferred calls run after the results are set and can change named results, as in Go (see `defer`).
 - **A proc with results must end in a `return`**, or in a statement that can't finish normally: an `if`/`else` whose every branch ends that way, or a `for` with no condition and no `break` out of it. Otherwise it is an error ("missing `return` at the end of `f`"). This is Go's rule, so ported code needs no change.
 - **A `proc`'s results may be ignored:** calling it as a statement is fine. **Ignoring a `func`'s results is an error**, since a `func` has no side effects and the call could do nothing.
 - **`_` discards a value:** `q, _ := divmod(a, b)`, `_ = f()`, `for _ in 0..<n`. It can be assigned to but never read, and is never declared, so `a, _ := f()` still needs `a` to be new.
@@ -403,11 +403,13 @@ Callback as proc(cmd: string) -> int
 - **Closures share the variables they use, as in Go.** In `count := 0; button.OnClick(proc() => count += 1)`, clicks change the outer `count`. The compiler moves captured variables into a small hidden heap object, as .NET does. A `func` closure can read captured variables but not change them. `&` parameters can't be captured.
 - A proc value passed to .NET converts automatically to the delegate type the method expects, wrapped in the crash catch-all (see Error handling).
 
-**`defer`**
+**`defer`** (Go's rules; decided 2026-12-22, replacing the earlier Odin-style design)
 
-- **`defer` runs at the end of the block it's written in**, as in Odin, not at the end of the function as in Go. In a loop, each pass's cleanup runs at the end of that pass. It compiles to `try`/`finally` with no extra cost.
-- **The deferred statement runs later exactly as written**, using values at cleanup time (Odin's behavior; Go evaluates the arguments when the `defer` line runs).
-- **The compiler warns when a `defer` is the last statement of its block**, since it then runs immediately. That is almost always a mistake, often in ported Go code such as `if needLock { mu.Lock(); defer mu.Unlock() }`.
+- **`defer` takes a call, and runs it when the proc returns**, however it returns: by `return`, by reaching its end, or by a panic on the way up. Deferred calls run in reverse order, last deferred first: `f := open(…)` / `defer f.Close()`.
+- **The call's arguments are worked out when the `defer` line runs**, and the call itself happens later: after `x := 1`, `defer fmt.Println(x)` and `x = 2`, it prints `1`. So is what is being called, such as the `f` in `f.Close()`.
+- **A `defer` in a loop or a branch** adds a call each time it runs; all of them wait until the proc returns. Cleanup per pass of a loop goes in a proc of its own.
+- **Deferred calls run after the results are set**, so in a proc with named results a deferred call can still change them, as in Go: `defer annotate(&err)` (once `&` exists) or a deferred closure (milestone 10).
+- **Compiles to one `try`/`finally` around the proc's body**: each `defer` saves its arguments in hidden locals and marks itself as pending, and the `finally` runs the pending calls in reverse; a `defer` that can run more than once (in a loop) keeps a list instead. A proc with no `defer` has no `try`.
 
 **Procedure groups**
 
