@@ -346,6 +346,8 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		error_at(&c, main.params[0].name.pos, "`Main` must have no parameters")
 	} else if main.result != nil {
 		error_at(&c, ast.expr_pos(main.result), "`Main` must have no results")
+	} else if main.is_func {
+		error_at(&c, main.pos, "`Main` must be a `proc`")
 	}
 
 	// Top-level constants, in any order; each is resolved when first needed.
@@ -697,7 +699,13 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 			error_at(c, ast.expr_pos(s.expr), "only calls can be used as statements")
 			return
 		}
-		check_call(c, call)
+		if check_call(c, call) {
+			// A func has no side effects, so a call that drops its result
+			// can't do anything.
+			if target, is_proc := c.info.calls[call].(^ast.Proc_Decl); is_proc && target.is_func && result_of(c, target) != nil {
+				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", target.name.name)
+			}
+		}
 	case ^ast.Var_Decl:
 		check_local_decl(c, s)
 	case ^ast.Assign_Stmt:
@@ -1077,6 +1085,10 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 			errorf(c, callee.pos, "expected a proc to call, got %s", describe_entity(c, e))
 			return false
 		}
+		if in_func(c) && !e.proc_decl.is_func {
+			errorf(c, callee.pos, "`%s` is a `proc`, and a `func` can only call `func`s", callee.name)
+			return false
+		}
 		c.info.calls[call] = e.proc_decl
 		return check_arguments(c, call, e.proc_decl)
 
@@ -1093,6 +1105,10 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 			error_at(c, callee.pos, "only `Println` from core:fmt is supported in this version of Nido")
 			return false
 		}
+		if in_func(c) {
+			errorf(c, callee.pos, "`%s.Println` is a `proc`, and a `func` can only call `func`s", pkg.name)
+			return false
+		}
 		ok := true
 		for arg in call.args {
 			if use_value(c, arg, check_value(c, arg)) == t_invalid {
@@ -1104,6 +1120,11 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 	}
 	error_at(c, call.pos, "only calls to procs and to fmt.Println are supported in this version of Nido")
 	return false
+}
+
+// in_func reports whether the code being checked is in a `func`.
+in_func :: proc(c: ^Checker) -> bool {
+	return c.proc_decl != nil && c.proc_decl.is_func
 }
 
 // check_arguments checks a call's arguments against the proc's parameters:

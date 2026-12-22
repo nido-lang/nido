@@ -261,6 +261,31 @@ expression_body_errors_check :: proc(t: ^testing.T) {
 	expect_ok(t, "import \"core:fmt\"\nMain :: proc() => fmt.Println(\"hi\")")
 }
 
+@(test)
+funcs :: proc(t: ^testing.T) {
+	// A func may call other funcs, use its parameters and change its own locals.
+	expect_ok(t, with_procs("fmt.Println(sum_to(4))", "sum_to :: func(n: int) -> int\n\ttotal := 0\n\tfor i in 1..=n do total += twice(i)\n\treturn total\n;\ntwice :: func(x: int) => x * 2"))
+	// Constants and conversions are fine.
+	expect_ok(t, with_procs("fmt.Println(scaled(2))", "const Scale := 3\nscaled :: func(x: int) => f64(x * Scale)"))
+	// A proc may call a func.
+	expect_ok(t, with_procs("Show(2)", "Show :: proc(n: int)\n\tfmt.Println(twice(n))\n;\ntwice :: func(x: int) => x * 2"))
+	// A func's result can be used as a value anywhere.
+	expect_ok(t, with_procs("x := twice(1) + twice(2)\n\tif twice(x) > 3 do fmt.Println(x)", "twice :: func(x: int) => x * 2"))
+}
+
+@(test)
+func_errors :: proc(t: ^testing.T) {
+	// A func can only call funcs.
+	expect_message(t, with_procs("f()", "f :: func()\n\tfmt.Println(1)\n;"), 6, 2, "`fmt.Println` is a `proc`, and a `func` can only call `func`s")
+	expect_message(t, with_procs("f(1)", "f :: func(n: int) => Show(n)\nShow :: proc(n: int)\n;"), 5, 22, "`Show` is a `proc`, and a `func` can only call `func`s")
+	expect_message(t, with_procs("f(1)", "f :: func(n: int) -> int\n\treturn get() + n\n;\nget :: proc() -> int => 2"), 6, 9, "`get` is a `proc`, and a `func` can only call `func`s")
+	// A func's result must be used.
+	expect_message(t, with_procs("twice(2)", "twice :: func(x: int) => x * 2"), 3, 2, "`twice` is a `func`, so its result must be used")
+	expect_message(t, with_procs("F(1)", "F :: proc(n: int)\n\ttwice(n)\n;\ntwice :: func(x: int) -> int => x * 2"), 6, 2, "`twice` is a `func`, so its result must be used")
+	// Main must be a proc.
+	expect_message(t, "Main :: func()\n;", 1, 1, "`Main` must be a `proc`")
+}
+
 // --- Values -----------------------------------------------------------------
 
 @(test)

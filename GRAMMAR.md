@@ -276,7 +276,7 @@ The optional identifier is an alias (`import netutils "net/utils"`). The string 
 
 ```
 TopLevelDecl = ProcDecl | VarDecl .
-ProcDecl     = identifier "::" "proc" Signature [ "->" Type ] ( Block | "=>" Expr ) .
+ProcDecl     = identifier "::" ( "proc" | "func" ) Signature [ "->" Type ] ( Block | "=>" Expr ) .
 Signature    = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
 ParamGroup   = identifier { "," identifier } ":" Type .
 VarDecl      = [ "const" ] identifier ( ":=" Expr | "::" Expr
@@ -288,7 +288,7 @@ Type         = identifier .
 - A `VarDecl` declares a variable (`x := 5`, `x: int = 5`, `x: int`), an immutable variable (`x :: 5`, `x: int : 5`) or a constant (`const x := 5`, `const x: int = 5`). `x : = 5` and `x : : 5` are the same as `x := 5` and `x :: 5`. A constant must have a value and can't use `::`. With `x: int` and no value, the variable starts at its type's zero value.
 - One name per declaration for now; several (`a, b := 1, 2`) arrive with multiple return values.
 - At the top level the grammar accepts any `VarDecl`, but only constants are supported so far; global variables are a checker error.
-- After `Name ::`, the token `proc` makes a proc declaration; anything else is the start of a value.
+- After `Name ::`, the token `proc` or `func` makes a proc declaration; anything else is the start of a value. A `func` is written exactly like a `proc`; the checker enforces its rules.
 - `Type` is only a name so far: one of the built-in types `int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` and `string`.
 
 ### Blocks

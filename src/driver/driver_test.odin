@@ -727,6 +727,48 @@ show :: proc(label: string, n: int) => fmt.Println(label, n)
 }
 
 @(test)
+build_and_run_funcs :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+const Base := 10
+
+Main :: proc()
+	fmt.Println("gcd", gcd(48, 18), "digits", digits(12345), "sum", sum_to(100))
+	fmt.Println("clamp", clamp(-5, 0, Base), clamp(50, 0, Base), clamp(7, 0, Base))
+;
+
+gcd :: func(a, b: int) -> int => b == 0 ? a : gcd(b, a % b)
+
+digits :: func(n: int) -> int
+	count := 1
+	for rest := n / Base, rest > 0
+		count += 1
+		rest /= Base
+	;
+	return count
+;
+
+sum_to :: func(n: int) -> int
+	total := 0
+	for i in 1..=n do total += i
+	return total
+;
+
+clamp :: func(x, lo, hi: int) => min_of(max_of(x, lo), hi)
+min_of :: func(a, b: int) => a < b ? a : b
+max_of :: func(a, b: int) => a > b ? a : b
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "gcd 6 digits 5 sum 5050\nclamp 0 10 7\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

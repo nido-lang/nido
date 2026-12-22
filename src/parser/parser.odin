@@ -221,7 +221,7 @@ parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 	case .Ident:
 		#partial switch peek_kind(p, 1) {
 		case .Double_Colon:
-			if peek_kind(p, 2) == .Proc {
+			if kind := peek_kind(p, 2); kind == .Proc || kind == .Func {
 				if d := parse_proc_decl(p); d != nil {
 					return d
 				}
@@ -328,7 +328,7 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 	return parse_ident(p)
 }
 
-// ProcDecl   = identifier "::" "proc" Signature [ "->" Type ] ( Block | "=>" Expr ) .
+// ProcDecl   = identifier "::" ( "proc" | "func" ) Signature [ "->" Type ] ( Block | "=>" Expr ) .
 // Signature  = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
 // ParamGroup = identifier { "," identifier } ":" Type .
 // Returns nil after reporting an error in the header. An error inside the
@@ -341,9 +341,8 @@ parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
 	if !expect(p, .Double_Colon, "`::`") {
 		return nil
 	}
-	if !expect(p, .Proc, "`proc`") {
-		return nil
-	}
+	d.is_func = p.tok.kind == .Func
+	next(p) // proc or func
 	if p.tok.kind != .Open_Paren {
 		error_here(p, fmt.aprintf("expected `(`, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil

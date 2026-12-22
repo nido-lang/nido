@@ -206,6 +206,12 @@ expression_body_errors :: proc(t: ^testing.T) {
 	expect_message(t, "f :: proc() => 1 2", 1, 18, "expected a new line after the declaration, got `2`")
 }
 
+@(test)
+func_declarations :: proc(t: ^testing.T) {
+	expect_ast(t, "square :: func(x: int) => x * x", "(file (func square (params (x int)) (=> (* x x))))")
+	expect_ast(t, "Add :: func(a, b: int) -> int\n\treturn a + b\n;", "(file (func Add (params (a int) (b int)) (result int) (return (+ a b))))")
+}
+
 // --- Step 3: expressions and statements -------------------------------------
 
 @(test)
@@ -571,7 +577,7 @@ broken_proc_header_skips_its_body :: proc(t: ^testing.T) {
 
 @(test)
 several_broken_proc_headers :: proc(t: ^testing.T) {
-	src := "A proc()\n\tf()\n;\nB :: func()\n\tg()\n;\nC :: proc()\n\th()\n;"
+	src := "A proc()\n\tf()\n;\nB :: struct()\n\tg()\n;\nC :: proc()\n\th()\n;"
 	expect_recovery(t, src, "(file (proc C (call h)))", {{1, 3}, {4, 6}})
 }
 

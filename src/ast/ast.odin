@@ -30,11 +30,13 @@ Decl :: union {
 	^Var_Decl, // only `const` is supported at the top level so far
 }
 
-// Name :: proc(params) [-> result] <block>, or Name :: proc(params) [-> result] => expr
+// Name :: proc(params) [-> result] <block>, or Name :: proc(params) [-> result] => expr;
+// `func` in place of `proc` for a func
 Proc_Decl :: struct {
-	pos:    Pos, // the name
-	name:   ^Ident,
-	params: [dynamic]^Param,
+	pos:     Pos, // the name
+	name:    ^Ident,
+	is_func: bool, // declared with `func`: no side effects
+	params:  [dynamic]^Param,
 	result: Expr,   // the result type as written; nil if not written
 	body:   ^Block, // nil for an `=>` body
 	arrow:  Expr,   // the expression after `=>`; nil for a block body
