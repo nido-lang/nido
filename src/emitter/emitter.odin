@@ -169,7 +169,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	strings.write_string(&e.b, access)
 	result := e.info.results[d]
 	strings.write_string(&e.b, " static ")
-	strings.write_string(&e.b, il_type(result) if result != nil else "void")
+	strings.write_string(&e.b, il_type(e, result) if result != nil else "void")
 	strings.write_byte(&e.b, ' ')
 	write_name(e, name)
 	strings.write_byte(&e.b, '(')
@@ -177,7 +177,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 		if i > 0 {
 			strings.write_string(&e.b, ", ")
 		}
-		strings.write_string(&e.b, il_type(param.type))
+		strings.write_string(&e.b, il_type(e, param.type))
 		strings.write_byte(&e.b, ' ')
 		write_name(e, param.name)
 	}
@@ -198,7 +198,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 			if i > 0 {
 				strings.write_string(&e.b, ", ")
 			}
-			strings.write_string(&e.b, il_type(local.type))
+			strings.write_string(&e.b, il_type(e, local.type))
 			strings.write_byte(&e.b, ' ')
 			seen[local.name] += 1
 			if n := seen[local.name]; n > 1 {
@@ -256,8 +256,9 @@ write_entry :: proc(e: ^Emitter) {
 }
 
 // il_type is a Nido type's name in IL.
-il_type :: proc(t: ^checker.Type) -> string {
+il_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	#partial switch t.kind {
+	case .Tuple:  return tuple_type(e, t)
 	case .I8:     return "int8"
 	case .I16:    return "int16"
 	case .I32:    return "int32"
@@ -322,12 +323,13 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 		}
 
 	case ^ast.Return_Stmt:
-		if s.value != nil {
-			write_expr(e, s.value)
-			op(e, "ret", -1)
-		} else {
-			op(e, "ret", 0)
+		for value in s.values {
+			write_expr(e, value)
 		}
+		if len(s.values) > 1 {
+			write_new_tuple(e, e.info.results[d])
+		}
+		op(e, "ret", -1 if len(s.values) > 0 else 0)
 
 	case ^ast.Var_Decl:
 		if s.kind == .Constant {
@@ -340,6 +342,16 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 					opf(e, -1, "stloc %d", entity.local)
 				}
 			}
+			return
+		}
+		if len(s.values) == 1 && len(s.names) > 1 {
+			// One call with several results.
+			write_expr(e, s.values[0])
+			entities := make([]^checker.Entity, len(s.names), e.allocator)
+			for name, i in s.names {
+				entities[i] = e.info.defs[name]
+			}
+			write_unpack(e, d, checker.type_of(e.info, s.values[0]), entities)
 			return
 		}
 		// Every value is worked out before any is stored.
@@ -357,6 +369,15 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 			write_expr(e, s.values[0])
 			write_binary_op(e, checker.compound_base(s.op.kind), entity.type, s.values[0])
 			opf(e, -1, "stloc %d", entity.local)
+			return
+		}
+		if len(s.values) == 1 && len(s.targets) > 1 {
+			write_expr(e, s.values[0])
+			entities := make([]^checker.Entity, len(s.targets), e.allocator)
+			for target, i in s.targets {
+				entities[i] = e.info.uses[target.(^ast.Ident)]
+			}
+			write_unpack(e, d, checker.type_of(e.info, s.values[0]), entities)
 			return
 		}
 		for value in s.values {
@@ -475,6 +496,75 @@ write_if :: proc(e: ^Emitter, s: ^ast.If_Stmt, d: ^ast.Proc_Decl) {
 
 // new_temp adds a hidden local to the method being written and returns its
 // number.
+// Several results are a System.ValueTuple: `2<int32, string>` and so on, up
+// to 7 parts. Past 7, the 8th part is a ValueTuple of the rest, as C# does.
+MAX_TUPLE :: 7
+
+tuple_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	b := strings.builder_make(e.allocator)
+	n := min(len(t.elems), MAX_TUPLE + 1)
+	fmt.sbprintf(&b, "valuetype [System.Runtime]System.ValueTuple`%d<", n)
+	for elem, i in t.elems[:min(len(t.elems), MAX_TUPLE)] {
+		if i > 0 {
+			strings.write_string(&b, ", ")
+		}
+		strings.write_string(&b, il_type(e, elem))
+	}
+	if len(t.elems) > MAX_TUPLE {
+		strings.write_string(&b, ", ")
+		strings.write_string(&b, il_type(e, tuple_rest(e, t)))
+	}
+	strings.write_byte(&b, '>')
+	return strings.to_string(b)
+}
+
+// tuple_rest is the type of a long tuple's 8th part: the parts after the 7th.
+tuple_rest :: proc(e: ^Emitter, t: ^checker.Type) -> ^checker.Type {
+	rest := new(checker.Type, e.allocator)
+	rest.kind = .Tuple
+	rest.elems = t.elems[MAX_TUPLE:]
+	return rest
+}
+
+// write_new_tuple builds a tuple from its parts, already pushed in order:
+// the innermost rest first, then each tuple around it.
+write_new_tuple :: proc(e: ^Emitter, t: ^checker.Type) {
+	if len(t.elems) > MAX_TUPLE {
+		write_new_tuple(e, tuple_rest(e, t))
+	}
+	n := min(len(t.elems), MAX_TUPLE + 1)
+	b := strings.builder_make(e.allocator)
+	fmt.sbprintf(&b, "newobj instance void %s::.ctor(", tuple_type(e, t))
+	for i in 0..<n {
+		if i > 0 {
+			strings.write_string(&b, ", ")
+		}
+		fmt.sbprintf(&b, "!%d", i)
+	}
+	strings.write_byte(&b, ')')
+	op(e, strings.to_string(b), 1 - n)
+}
+
+// write_unpack stores the parts of the tuple on top of the stack in the
+// variables `entities`, in order; a nil entity (`_`) skips its part.
+write_unpack :: proc(e: ^Emitter, d: ^ast.Proc_Decl, t: ^checker.Type, entities: []^checker.Entity) {
+	tuple := new_temp(e, d, "__results", t)
+	opf(e, -1, "stloc %d", tuple)
+	for entity, i in entities {
+		if entity == nil {
+			continue
+		}
+		opf(e, +1, "ldloca %d", tuple)
+		part, index := t, i
+		for index >= MAX_TUPLE {
+			opf(e, 0, "ldflda !%d %s::Rest", MAX_TUPLE, tuple_type(e, part))
+			part, index = tuple_rest(e, part), index - MAX_TUPLE
+		}
+		opf(e, 0, "ldfld !%d %s::Item%d", index, tuple_type(e, part), index + 1)
+		opf(e, -1, "stloc %d", entity.local)
+	}
+}
+
 new_temp :: proc(e: ^Emitter, d: ^ast.Proc_Decl, name: string, t: ^checker.Type) -> int {
 	append(&e.temps, Temp{name, t})
 	return len(e.info.locals[d]) + len(e.temps) - 1
@@ -567,7 +657,7 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 		result := e.info.results[target]
 		b := strings.builder_make(e.allocator)
 		strings.write_string(&b, "call ")
-		strings.write_string(&b, il_type(result) if result != nil else "void")
+		strings.write_string(&b, il_type(e, result) if result != nil else "void")
 		strings.write_byte(&b, ' ')
 		strings.write_byte(&b, '\'')
 		strings.write_string(&b, e.name)
@@ -578,7 +668,7 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 			if i > 0 {
 				strings.write_string(&b, ", ")
 			}
-			strings.write_string(&b, il_type(param.type))
+			strings.write_string(&b, il_type(e, param.type))
 		}
 		strings.write_byte(&b, ')')
 		op(e, strings.to_string(b), (1 if result != nil else 0) - len(params))

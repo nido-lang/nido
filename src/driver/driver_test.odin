@@ -806,6 +806,62 @@ Main :: proc()
 }
 
 @(test)
+build_and_run_several_results :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	q, r := divmod(17, 5)
+	fmt.Println("divmod", q, r)
+	q, _ = divmod(-7, 2)
+	fmt.Println("q", q)
+	lo, hi := order(9, 4)
+	fmt.Println("order", lo, hi)
+	n, s, ok := info()
+	fmt.Println(n, s, ok)
+	a, b := pass(20, 6)
+	fmt.Println("pass", a, b)
+	c, d := quick(9, 2)
+	fmt.Println("quick", c, d)
+	divmod(1, 1)
+	if x, y := divmod(9, 3), y == 0 do fmt.Println("divides", x)
+	v1, v2, v3, v4, v5, v6, v7, v8, v9 := nine()
+	fmt.Println(v1, v2, v3, v4, v5, v6, v7, v8, v9)
+;
+
+divmod :: proc(a, b: int) -> (int, int)
+	return a / b, a % b
+;
+
+order :: proc(a, b: int) -> (int, int)
+	if a < b do return a, b
+	return b, a
+;
+
+info :: proc() -> (u8, string, bool)
+	return 255, "text", true
+;
+
+pass :: proc(a, b: int) -> (int, int)
+	return divmod(a, b)
+;
+
+quick :: proc(a, b: int) => divmod(a, b)
+
+nine :: proc() -> (int, int, int, int, int, int, int, string, bool)
+	return 1, 2, 3, 4, 5, 6, 7, "eight", true
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "divmod 3 2\nq -3\norder 4 9\n255 text true\npass 3 2\nquick 4 1\ndivides 3\n1 2 3 4 5 6 7 eight true\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

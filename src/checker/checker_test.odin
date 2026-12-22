@@ -340,6 +340,51 @@ several_names_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_fmt("a := 1\n\ta, 5 = 1, 2"), 4, 5, "expected a variable on the left of `=`")
 }
 
+DIVMOD :: "divmod :: proc(a, b: int) -> (int, int)\n\treturn a / b, a % b\n;"
+
+@(test)
+several_results_check :: proc(t: ^testing.T) {
+	expect_ok(t, with_procs("q, r := divmod(17, 5)\n\tfmt.Println(q + r)", DIVMOD))
+	expect_ok(t, with_procs("q, r := 0, 0\n\tq, r = divmod(17, 5)", DIVMOD))
+	expect_ok(t, with_procs("q, _ := divmod(17, 5)\n\t_, r := divmod(1, 2)", DIVMOD))
+	expect_ok(t, with_procs("a, b: int = divmod(1, 2)", DIVMOD))
+	// Each result has its own type, and untyped constants take them.
+	expect_ok(t, with_procs("n, s, ok := info()\n\tfmt.Println(n + 1, s + \"!\", !ok)", "info :: proc() -> (u8, string, bool)\n\treturn 200, \"x\", true\n;"))
+	// `return f()` passes on results of the same types.
+	expect_ok(t, with_procs("q, r := pass(1, 2)", DIVMOD + "\npass :: proc(a, b: int) -> (int, int)\n\treturn divmod(a, b)\n;"))
+	expect_ok(t, with_procs("q, r := pass(1, 2)", DIVMOD + "\npass :: proc(a, b: int) -> (int, int) => divmod(a, b)"))
+	expect_ok(t, with_procs("q, r := pass(1, 2)", DIVMOD + "\npass :: proc(a, b: int) => divmod(a, b)"))
+	// A proc's results may be ignored.
+	expect_ok(t, with_procs("divmod(1, 2)", DIVMOD))
+	// In a setup.
+	expect_ok(t, with_procs("if q, r := divmod(9, 3), r == 0 do fmt.Println(q)", DIVMOD))
+}
+
+@(test)
+several_results_errors_check :: proc(t: ^testing.T) {
+	// Several results can only be used whole, by as many names.
+	expect_message(t, with_procs("x := divmod(1, 2)", DIVMOD), 3, 7, "expected one value, got the 2 values of `divmod`")
+	expect_message(t, with_procs("fmt.Println(divmod(1, 2))", DIVMOD), 3, 14, "expected one value, got the 2 values of `divmod`")
+	expect_message(t, with_procs("x := divmod(1, 2) + 1", DIVMOD), 3, 7, "expected one value, got the 2 values of `divmod`")
+	expect_message(t, with_procs("a, b, c := divmod(1, 2)", DIVMOD), 3, 13, "expected 3 values, got the 2 values of `divmod`")
+	expect_message(t, with_procs("a, b := divmod(1, 2), 3", DIVMOD), 3, 10, "expected one value, got the 2 values of `divmod`")
+	expect_message(t, with_procs("a, b := 0, 0\n\ta, b = divmod(1, 2), 3", DIVMOD), 4, 9, "expected one value, got the 2 values of `divmod`")
+	// Each result keeps its type.
+	expect_message(t, with_procs("a, b: string = divmod(1, 2)", DIVMOD), 3, 17, "expected a `string`, got an `int`")
+	expect_message(t, with_procs("a, s := 0, \"\"\n\ta, s = divmod(1, 2)", DIVMOD), 4, 9, "expected a `string`, got an `int`")
+	// `return` must give every result.
+	expect_message(t, with_procs("f()", "f :: proc() -> (int, int)\n\treturn 1\n;"), 6, 2, "expected 2 values after `return`, got 1")
+	expect_message(t, with_procs("f()", "f :: proc() -> (int, int)\n\treturn 1, 2, 3\n;"), 6, 2, "expected 2 values after `return`, got 3")
+	expect_message(t, with_procs("f()", "f :: proc() -> (int, int)\n\treturn\n;"), 6, 2, "expected 2 values after `return`, got none")
+	expect_message(t, with_procs("f()", "f :: proc() -> (int, string)\n\treturn 1, 2\n;"), 6, 12, "expected a `string`, got an `int`")
+	expect_message(t, with_procs("f()", DIVMOD + "\nf :: proc() -> (int, string)\n\treturn divmod(1, 2)\n;"), 9, 9, "expected `(int, string)`, got the `(int, int)` of `divmod`")
+	expect_message(t, with_procs("f()", "f :: proc() -> int\n\treturn 1, 2\n;"), 6, 2, "expected 1 value after `return`, got 2")
+	// A func's results must be used.
+	expect_message(t, with_procs("pair()", "pair :: func() -> (int, int)\n\treturn 1, 2\n;"), 3, 2, "`pair` is a `func`, so its result must be used")
+	// Main has no results.
+	expect_message(t, "Main :: proc() -> (int, int)\n\treturn 0, 0\n;", 1, 20, "`Main` must have no results")
+}
+
 // --- Values -----------------------------------------------------------------
 
 @(test)

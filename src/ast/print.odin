@@ -53,9 +53,18 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 			}
 			strings.write_byte(b, ')')
 		}
-		if d.result != nil {
+		switch len(d.results) {
+		case 0:
+		case 1:
 			strings.write_string(b, " (result ")
-			write_expr(b, d.result)
+			write_expr(b, d.results[0].type)
+			strings.write_byte(b, ')')
+		case:
+			strings.write_string(b, " (results")
+			for r in d.results {
+				strings.write_byte(b, ' ')
+				write_expr(b, r.type)
+			}
 			strings.write_byte(b, ')')
 		}
 		if d.arrow != nil {
@@ -193,9 +202,9 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 		}
 	case ^Return_Stmt:
 		strings.write_string(b, "(return")
-		if s.value != nil {
+		for value in s.values {
 			strings.write_byte(b, ' ')
-			write_expr(b, s.value)
+			write_expr(b, value)
 		}
 		strings.write_byte(b, ')')
 	case ^Branch_Stmt:

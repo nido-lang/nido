@@ -33,32 +33,69 @@ Type_Kind :: enum u8 {
 	Bool,
 	String,
 	Zero, // `zero` before its surroundings give it a type; it has none of its own
+	Tuple, // the results of a proc with several, such as `(int, string)`
 }
 
 Type :: struct {
-	kind: Type_Kind,
-	name: string, // as written in Nido, for error messages
+	kind:  Type_Kind,
+	name:  string,  // as written in Nido, for error messages
+	elems: []^Type, // a tuple's types
+}
+
+// new_tuple makes the type of several results.
+new_tuple :: proc(c: ^Checker, elems: []^Type) -> ^Type {
+	b := strings.builder_make(c.allocator)
+	strings.write_byte(&b, '(')
+	for t, i in elems {
+		if i > 0 {
+			strings.write_string(&b, ", ")
+		}
+		strings.write_string(&b, t.name)
+	}
+	strings.write_byte(&b, ')')
+	t := new(Type, c.allocator)
+	t.kind = .Tuple
+	t.name = strings.to_string(b)
+	t.elems = elems
+	return t
+}
+
+// identical reports whether two types are the same. Built-in types are
+// compared by pointer; tuples, which are made as needed, by their parts.
+identical :: proc(a, b: ^Type) -> bool {
+	if a == b {
+		return true
+	}
+	if a.kind != .Tuple || b.kind != .Tuple || len(a.elems) != len(b.elems) {
+		return false
+	}
+	for t, i in a.elems {
+		if !identical(t, b.elems[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // The built-in types. Types are compared by pointer, so there is exactly one
 // of each. `int` is `i32` and `uint` is `u32` (NIDO_DESIGN.md, "Built-in
 // types"): the same types, shown in messages as `int` and `uint`.
-@(rodata) t_invalid_value       := Type{.Invalid, "invalid"}
-@(rodata) t_untyped_int_value   := Type{.Untyped_Int, "int"}
-@(rodata) t_untyped_float_value := Type{.Untyped_Float, "f64"}
-@(rodata) t_i8_value            := Type{.I8, "i8"}
-@(rodata) t_i16_value           := Type{.I16, "i16"}
-@(rodata) t_i32_value           := Type{.I32, "int"}
-@(rodata) t_i64_value           := Type{.I64, "i64"}
-@(rodata) t_u8_value            := Type{.U8, "u8"}
-@(rodata) t_u16_value           := Type{.U16, "u16"}
-@(rodata) t_u32_value           := Type{.U32, "uint"}
-@(rodata) t_u64_value           := Type{.U64, "u64"}
-@(rodata) t_f32_value           := Type{.F32, "f32"}
-@(rodata) t_f64_value           := Type{.F64, "f64"}
-@(rodata) t_bool_value          := Type{.Bool, "bool"}
-@(rodata) t_string_value        := Type{.String, "string"}
-@(rodata) t_zero_value          := Type{.Zero, "zero"}
+@(rodata) t_invalid_value       := Type{kind = .Invalid, name = "invalid"}
+@(rodata) t_untyped_int_value   := Type{kind = .Untyped_Int, name = "int"}
+@(rodata) t_untyped_float_value := Type{kind = .Untyped_Float, name = "f64"}
+@(rodata) t_i8_value            := Type{kind = .I8, name = "i8"}
+@(rodata) t_i16_value           := Type{kind = .I16, name = "i16"}
+@(rodata) t_i32_value           := Type{kind = .I32, name = "int"}
+@(rodata) t_i64_value           := Type{kind = .I64, name = "i64"}
+@(rodata) t_u8_value            := Type{kind = .U8, name = "u8"}
+@(rodata) t_u16_value           := Type{kind = .U16, name = "u16"}
+@(rodata) t_u32_value           := Type{kind = .U32, name = "uint"}
+@(rodata) t_u64_value           := Type{kind = .U64, name = "u64"}
+@(rodata) t_f32_value           := Type{kind = .F32, name = "f32"}
+@(rodata) t_f64_value           := Type{kind = .F64, name = "f64"}
+@(rodata) t_bool_value          := Type{kind = .Bool, name = "bool"}
+@(rodata) t_string_value        := Type{kind = .String, name = "string"}
+@(rodata) t_zero_value          := Type{kind = .Zero, name = "zero"}
 
 t_invalid       := &t_invalid_value
 t_untyped_int   := &t_untyped_int_value
@@ -234,7 +271,7 @@ Info :: struct {
 	defs:   map[^ast.Ident]^Entity,              // what each name in a declaration declares, or reuses; none for `_`
 	locals: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's local variables, in order
 	params: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's parameters, in order
-	results: map[^ast.Proc_Decl]^Type,           // each proc's result type; nil if it returns nothing
+	results: map[^ast.Proc_Decl]^Type,           // each proc's result type, a tuple if it has several; nil if it returns nothing
 	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
 	loop_vars: map[^ast.For_Stmt]^Entity,         // each range loop's variable
 	procs:  map[string]^ast.Proc_Decl,           // every proc in the file, by name
@@ -344,8 +381,8 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		error_at(&c, lexer.Pos{line = 1, column = 1}, "the program needs a `Main` proc to start from")
 	} else if len(main.params) > 0 {
 		error_at(&c, main.params[0].name.pos, "`Main` must have no parameters")
-	} else if main.result != nil {
-		error_at(&c, ast.expr_pos(main.result), "`Main` must have no results")
+	} else if len(main.results) > 0 {
+		error_at(&c, ast.expr_pos(main.results[0].type), "`Main` must have no results")
 	} else if main.is_func {
 		error_at(&c, main.pos, "`Main` must be a `proc`")
 	}
@@ -514,19 +551,29 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		append(&params, e)
 	}
 	c.info.params[d] = params
-	if d.result != nil {
-		c.info.results[d] = resolve_type(c, d.result)
+	switch len(d.results) {
+	case 0:
+	case 1:
+		c.info.results[d] = resolve_type(c, d.results[0].type)
+	case:
+		elems := make([]^Type, len(d.results), c.allocator)
+		ok := true
+		for r, i in d.results {
+			elems[i] = resolve_type(c, r.type)
+			ok = ok && elems[i] != t_invalid
+		}
+		c.info.results[d] = new_tuple(c, elems) if ok else t_invalid
 	}
 }
 
 check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	if d.arrow != nil {
-		if d.result == nil {
+		if len(d.results) == 0 {
 			infer_result(c, d) // checks the expression, if not done already
 			return
 		}
 		enter_proc(c, d)
-		assign_to(c, d.arrow, check_value(c, d.arrow), c.info.results[d])
+		assign_to(c, d.arrow, check_value_or_tuple(c, d.arrow), c.info.results[d])
 		c.scope = c.file_scope
 		c.proc_decl = nil
 		return
@@ -538,7 +585,7 @@ check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	for stmt in d.body.stmts {
 		check_statement(c, stmt)
 	}
-	if d.result != nil && !is_terminating_block(c, d.body) {
+	if len(d.results) > 0 && !is_terminating_block(c, d.body) {
 		errorf(c, d.body.end, "missing `return` at the end of `%s`", d.name.name)
 	}
 	c.scope = c.file_scope
@@ -559,7 +606,7 @@ enter_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 // result_of returns a proc's result type, or nil if it returns nothing. An
 // `=>` proc without `->` has its result worked out from its expression.
 result_of :: proc(c: ^Checker, d: ^ast.Proc_Decl) -> ^Type {
-	if d.arrow != nil && d.result == nil {
+	if d.arrow != nil && len(d.results) == 0 {
 		return infer_result(c, d)
 	}
 	return c.info.results[d]
@@ -683,16 +730,42 @@ is_terminating :: proc(c: ^Checker, stmt: ast.Stmt) -> bool {
 check_return :: proc(c: ^Checker, s: ^ast.Return_Stmt) {
 	result := c.info.results[c.proc_decl]
 	if result == nil {
-		if s.value != nil {
-			errorf(c, ast.expr_pos(s.value), "expected no value after `return`: `%s` has no results", c.proc_decl.name.name)
+		if len(s.values) > 0 {
+			errorf(c, ast.expr_pos(s.values[0]), "expected no value after `return`: `%s` has no results", c.proc_decl.name.name)
 		}
 		return
 	}
-	if s.value == nil {
-		error_at(c, s.pos, "expected 1 value after `return`, got none")
+	if result == t_invalid {
 		return
 	}
-	assign_to(c, s.value, check_value(c, s.value), result)
+	want := len(result.elems) if result.kind == .Tuple else 1
+	// `return f()` passes on all of f's results.
+	if want > 1 && len(s.values) == 1 {
+		vt := check_value_or_tuple(c, s.values[0])
+		if vt == t_invalid {
+			return
+		}
+		if vt.kind == .Tuple {
+			if !identical(vt, result) {
+				errorf(c, ast.expr_pos(s.values[0]), "expected `%s`, got the `%s` of `%s`", result.name, vt.name, call_name(c, s.values[0]))
+			}
+			return
+		}
+	}
+	if len(s.values) != want {
+		errorf(c, s.pos, "expected %s after `return`, got %s", count_of(c, want, "value"), number_or_none(c, len(s.values)))
+		for value in s.values {
+			check_value(c, value)
+		}
+		return
+	}
+	if want == 1 {
+		assign_to(c, s.values[0], check_value(c, s.values[0]), result)
+		return
+	}
+	for value, i in s.values {
+		assign_to(c, value, check_value(c, value), result.elems[i])
+	}
 }
 
 check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
@@ -917,16 +990,7 @@ check_local_decl :: proc(c: ^Checker, d: ^ast.Var_Decl) {
 	if d.type != nil {
 		declared = resolve_type(c, d.type)
 	}
-	value_types := make([]^Type, len(d.values), c.allocator)
-	for value, i in d.values {
-		value_types[i] = check_value(c, value)
-	}
-	counts_match := len(d.values) == 0 || len(d.values) == len(d.names)
-	if !counts_match {
-		// Too many: at the first extra value. Too few: at the declaration.
-		pos := d.pos if len(d.values) < len(d.names) else ast.expr_pos(d.values[len(d.names)])
-		errorf(c, pos, "expected %d values, got %d", len(d.names), len(d.values))
-	}
+	values, value_types, counts_match := check_values_for(c, d.values[:], len(d.names), d.pos)
 
 	// A `:=` with several names may reuse names declared in this same scope,
 	// as long as one is new (NIDO_DESIGN.md, "Declarations").
@@ -934,8 +998,8 @@ check_local_decl :: proc(c: ^Checker, d: ^ast.Var_Decl) {
 	new_names := 0
 	for name, i in d.names {
 		if name.name == "_" {
-			if counts_match && len(d.values) > 0 {
-				value_type_for(c, d.values[i], value_types[i], declared)
+			if counts_match && len(values) > 0 {
+				value_type_for(c, values[i], value_types[i], declared)
 			}
 			continue
 		}
@@ -952,14 +1016,14 @@ check_local_decl :: proc(c: ^Checker, d: ^ast.Var_Decl) {
 		if existing, found := c.scope.names[name.name]; found && may_reuse {
 			c.info.defs[name] = existing
 			if check_changeable(c, name, existing, ":=") && counts_match {
-				assign_to(c, d.values[i], value_types[i], existing.type)
+				assign_to(c, values[i], value_types[i], existing.type)
 			}
 			continue
 		}
 
 		t := declared if declared != nil else t_invalid
-		if counts_match && len(d.values) > 0 {
-			t = value_type_for(c, d.values[i], value_types[i], declared)
+		if counts_match && len(values) > 0 {
+			t = value_type_for(c, values[i], value_types[i], declared)
 		}
 		e := new_entity(c, .Variable, name.name, name.pos, t)
 		e.immutable = d.kind == .Immutable
@@ -975,6 +1039,44 @@ check_local_decl :: proc(c: ^Checker, d: ^ast.Var_Decl) {
 	if new_names == 0 && (may_reuse || len(d.names) == 1) && d.kind == .Variable && d.type == nil {
 		error_at(c, d.pos, "there are no new names on the left of `:=`")
 	}
+}
+
+// check_values_for checks the values for `want` names. Usually there is one
+// value per name; a single call with several results gives one per result,
+// each of them reported at the call. It returns, for each name, the
+// expression to report it at and its type, and whether the numbers match.
+// There may be no values at all (`a, b: int`).
+check_values_for :: proc(c: ^Checker, exprs: []ast.Expr, want: int, pos: lexer.Pos) -> (values: []ast.Expr, types: []^Type, counts_match: bool) {
+	if len(exprs) == 1 && want > 1 {
+		vt := check_value_or_tuple(c, exprs[0])
+		if vt == t_invalid {
+			return nil, nil, false
+		}
+		if vt.kind == .Tuple {
+			if len(vt.elems) != want {
+				errorf(c, ast.expr_pos(exprs[0]), "expected %d values, got the %d values of `%s`", want, len(vt.elems), call_name(c, exprs[0]))
+				return nil, nil, false
+			}
+			values = make([]ast.Expr, want, c.allocator)
+			for &v in values {
+				v = exprs[0]
+			}
+			return values, vt.elems, true
+		}
+		errorf(c, pos, "expected %d values, got 1", want)
+		return nil, nil, false
+	}
+	types = make([]^Type, len(exprs), c.allocator)
+	for value, i in exprs {
+		types[i] = check_value(c, value)
+	}
+	if len(exprs) != 0 && len(exprs) != want {
+		// Too many: at the first extra value. Too few: at the start.
+		at := pos if len(exprs) < want else ast.expr_pos(exprs[want])
+		errorf(c, at, "expected %d values, got %d", want, len(exprs))
+		return exprs, types, false
+	}
+	return exprs, types, true
 }
 
 // value_type_for works out the type a declared name gets from its value of
@@ -1052,7 +1154,7 @@ assign_to :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 	if is_untyped(vt) && is_number(target) {
 		return convert_constant(c, e, target)
 	}
-	if vt != target {
+	if !identical(vt, target) {
 		errorf(c, ast.expr_pos(e), "expected %s, got %s", a_type(c, target), a_type(c, vt))
 		return t_invalid
 	}
@@ -1063,18 +1165,13 @@ assign_to :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 // All values are checked first, as they are all worked out before any is
 // stored.
 check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
-	value_types := make([]^Type, len(a.values), c.allocator)
-	for value, i in a.values {
-		value_types[i] = check_value(c, value)
-	}
-	if len(a.values) != len(a.targets) {
-		pos := ast.expr_pos(a.values[len(a.targets)]) if len(a.values) > len(a.targets) else a.pos
-		errorf(c, pos, "expected %d values, got %d", len(a.targets), len(a.values))
+	values, value_types, counts_match := check_values_for(c, a.values[:], len(a.targets), a.pos)
+	if !counts_match {
 		return
 	}
 
 	for target, i in a.targets {
-		value, vt := a.values[i], value_types[i]
+		value, vt := values[i], value_types[i]
 		id, is_ident := target.(^ast.Ident)
 		if !is_ident {
 			errorf(c, ast.expr_pos(target), "expected a variable on the left of `%s`", a.op.text)
@@ -1379,11 +1476,41 @@ describe_constant :: proc(c: ^Checker, e: ast.Expr, value: Constant) -> string {
 // t_invalid after reporting an error, or quietly when the expression refers
 // to something that already had an error.
 check_value :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
+	t := check_value_or_tuple(c, e)
+	if t.kind == .Tuple {
+		errorf(c, ast.expr_pos(e), "expected one value, got the %d values of `%s`", len(t.elems), call_name(c, e))
+		return t_invalid
+	}
+	return t
+}
+
+// check_value_or_tuple is check_value where a call with several results is
+// also allowed: as the only value of a declaration, assignment or `return`
+// with as many names or results.
+check_value_or_tuple :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	t := check_value_inner(c, e)
 	if t != t_invalid {
 		c.info.types[expr_key(e)] = t
 	}
 	return t
+}
+
+// call_name names what a call calls, for error messages: `divmod` or
+// `fmt.Println`.
+call_name :: proc(c: ^Checker, e: ast.Expr) -> string {
+	call, is_call := e.(^ast.Call_Expr)
+	if !is_call {
+		return ""
+	}
+	#partial switch callee in call.callee {
+	case ^ast.Ident:
+		return callee.name
+	case ^ast.Selector_Expr:
+		if pkg, is_ident := callee.expr.(^ast.Ident); is_ident {
+			return strings.concatenate({pkg.name, ".", callee.field.name}, c.allocator)
+		}
+	}
+	return ""
 }
 
 @(private)

@@ -276,7 +276,8 @@ The optional identifier is an alias (`import netutils "net/utils"`). The string 
 
 ```
 TopLevelDecl = ProcDecl | VarDecl .
-ProcDecl     = identifier "::" ( "proc" | "func" ) Signature [ "->" Type ] ( Block | "=>" Expr ) .
+ProcDecl     = identifier "::" ( "proc" | "func" ) Signature [ "->" Results ] ( Block | "=>" Expr ) .
+Results      = Type | "(" Type { "," Type } [ "," ] ")" .
 Signature    = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
 ParamGroup   = identifier { "," identifier } ":" Type .
 VarDecl      = "const" identifier ( ":=" Expr | ":" [ Type ] "=" Expr )
@@ -287,9 +288,9 @@ ExprList     = Expr { "," Expr } .
 Type         = identifier .
 ```
 
-- Parameters that share a type are grouped: `proc(a, b: int, label: string)`. Inside the parentheses newlines are skipped, as in a call, and a trailing comma is allowed. `-> Type` gives the proc a result; several results arrive later in milestone 4. `=> Expr` is an expression body, written on the declaration's line (or after a line break following `=>`); it returns the expression's value, or just runs it if it is a call that returns nothing.
+- Parameters that share a type are grouped: `proc(a, b: int, label: string)`. Inside the parentheses newlines are skipped, as in a call, and a trailing comma is allowed. `-> Type` gives the proc a result, and `-> (int, string)` several; one type in parentheses is the same as without them. Named results arrive later in milestone 4. `=> Expr` is an expression body, written on the declaration's line (or after a line break following `=>`); it returns the expression's value, or just runs it if it is a call that returns nothing.
 - A `VarDecl` declares a variable (`x := 5`, `x: int = 5`, `x: int`), an immutable variable (`x :: 5`, `x: int : 5`) or a constant (`const x := 5`, `const x: int = 5`). `x : = 5` and `x : : 5` are the same as `x := 5` and `x :: 5`. A constant must have a value and can't use `::`. With `x: int` and no value, the variable starts at its type's zero value.
-- A declaration can have several names: `a, b := 1, "x"`, `a, b: int = 1, 2`, `a, b: int`. Each name gets the value in the same position (a call with several results arrives later in milestone 4). A constant has one name. `_` stands for a value that is thrown away (NIDO_DESIGN.md, "Parameters and results").
+- A declaration can have several names: `a, b := 1, "x"`, `a, b: int = 1, 2`, `a, b: int`. Each name gets the value in the same position, or, with a single call that has several results, the result in the same position: `q, r := divmod(a, b)`. A constant has one name. `_` stands for a value that is thrown away (NIDO_DESIGN.md, "Parameters and results").
 - At the top level the grammar accepts any `VarDecl`, but only constants are supported so far; global variables are a checker error.
 - After `Name ::`, the token `proc` or `func` makes a proc declaration; anything else is the start of a value. A `func` is written exactly like a `proc`; the checker enforces its rules.
 - `Type` is only a name so far: one of the built-in types `int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` and `string`.
@@ -309,7 +310,7 @@ Statement    = VarDecl | AssignStmt | IfStmt | ForStmt | BranchStmt | ReturnStmt
 ForStmt      = [ identifier ":" ] "for" [ [ Setup ] ( Expr | Range ) ] ( "do" Statement | BlockBody ";" ) .
 Range        = identifier "in" Expr ( "..<" | "..=" ) Expr [ "step" Expr ] .
 BranchStmt   = ( "break" | "again" ) [ identifier ] .
-ReturnStmt   = "return" [ Expr ] .
+ReturnStmt   = "return" [ ExprList ] .
 IfStmt       = "if" [ Setup ] Expr ( "do" Statement
              | BlockBody { "else" "if" [ Setup ] Expr BlockBody } [ "else" BlockBody ] ";" ) .
 Setup        = NameList ( ":=" ExprList | "::" ExprList | ":" [ Type ] ( "=" ExprList | ":" ExprList | ) ) "," .

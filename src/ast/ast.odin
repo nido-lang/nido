@@ -37,13 +37,13 @@ Proc_Decl :: struct {
 	name:    ^Ident,
 	is_func: bool, // declared with `func`: no side effects
 	params:  [dynamic]^Param,
-	result: Expr,   // the result type as written; nil if not written
+	results: [dynamic]^Param, // the result types as written (`name` is nil); empty if none are written
 	body:   ^Block, // nil for an `=>` body
 	arrow:  Expr,   // the expression after `=>`; nil for a block body
 }
 
-// One parameter. Grouped names (`a, b: int`) become one Param each, sharing
-// the same type expression.
+// One parameter, or one result. Grouped names (`a, b: int`) become one Param
+// each, sharing the same type expression. An unnamed result has no name.
 Param :: struct {
 	name: ^Ident,
 	type: Expr,
@@ -85,10 +85,10 @@ Stmt :: union {
 	^Return_Stmt,
 }
 
-// return [value]
+// return [values]
 Return_Stmt :: struct {
-	pos:   Pos,  // the `return` keyword
-	value: Expr, // nil for a bare `return`
+	pos:    Pos, // the `return` keyword
+	values: [dynamic]Expr, // empty for a bare `return`
 }
 
 // [label:] for [cond] <body>, or [label:] for var in low ..< high [step s] <body>

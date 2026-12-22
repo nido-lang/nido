@@ -212,6 +212,23 @@ func_declarations :: proc(t: ^testing.T) {
 	expect_ast(t, "Add :: func(a, b: int) -> int\n\treturn a + b\n;", "(file (func Add (params (a int) (b int)) (result int) (return (+ a b))))")
 }
 
+@(test)
+several_results :: proc(t: ^testing.T) {
+	expect_ast(t, "F :: proc() -> (int, string)\n\treturn 1, \"x\"\n;", `(file (proc F (results int string) (return 1 "x")))`)
+	// One result in parentheses is the same as without them.
+	expect_ast(t, "F :: proc() -> (int)\n\treturn 1\n;", "(file (proc F (result int) (return 1)))")
+	// The list may spread over lines, with a trailing comma.
+	expect_ast(t, "F :: proc() -> (\n\tint,\n\tbool,\n)\n\treturn 1, true\n;", "(file (proc F (results int bool) (return 1 true)))")
+	expect_ast(t, "F :: proc() -> (int, int) => g()", "(file (proc F (results int int) (=> (call g))))")
+}
+
+@(test)
+several_results_errors :: proc(t: ^testing.T) {
+	expect_message(t, "F :: proc() -> ()\n;", 1, 17, "expected a type, got `)`")
+	expect_message(t, "F :: proc() -> (int bool)\n;", 1, 21, "expected `,` or `)` in the result list, got `bool`")
+	expect_message(t, "Main :: proc()\n\treturn 1,\n;", 3, 1, "expected an expression, got `;`")
+}
+
 // --- Step 3: expressions and statements -------------------------------------
 
 @(test)

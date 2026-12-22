@@ -258,6 +258,24 @@ several_names_emit :: proc(t: ^testing.T) {
 	))
 }
 
+@(test)
+several_results_emit :: proc(t: ^testing.T) {
+	// Several results travel as one ValueTuple, built by `return` and taken
+	// apart through a hidden local.
+	TUPLE :: "valuetype [System.Runtime]System.ValueTuple`2<int32, string>"
+	src := "Main :: proc()\n\tn, s := pair()\n\tn, _ = pair()\n;\npair :: proc() -> (int, string)\n\treturn 1, \"x\"\n;"
+	expect_il(t, src, class_with(
+		main_method("    .locals init (int32 'n', string 's', " + TUPLE + " '__results', " + TUPLE + " '__results#2')\n" +
+			"    call " + TUPLE + " 'Hello'::'pair'()\n    stloc 2\n" +
+			"    ldloca 2\n    ldfld !0 " + TUPLE + "::Item1\n    stloc 0\n" +
+			"    ldloca 2\n    ldfld !1 " + TUPLE + "::Item2\n    stloc 1\n" +
+			"    call " + TUPLE + " 'Hello'::'pair'()\n    stloc 3\n" +
+			"    ldloca 3\n    ldfld !0 " + TUPLE + "::Item1\n    stloc 0\n"),
+		full_method("assembly", TUPLE, "pair", "",
+			"    ldc.i4 1\n    ldstr \"x\"\n    newobj instance void " + TUPLE + "::.ctor(!0, !1)\n    ret\n"),
+	))
+}
+
 // --- Step 2: string literals ------------------------------------------------
 
 @(test)

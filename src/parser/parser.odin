@@ -380,7 +380,8 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 	return parse_ident(p)
 }
 
-// ProcDecl   = identifier "::" ( "proc" | "func" ) Signature [ "->" Type ] ( Block | "=>" Expr ) .
+// ProcDecl   = identifier "::" ( "proc" | "func" ) Signature [ "->" Results ] ( Block | "=>" Expr ) .
+// Results    = Type | "(" Type { "," Type } [ "," ] ")" .
 // Signature  = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
 // ParamGroup = identifier { "," identifier } ":" Type .
 // Returns nil after reporting an error in the header. An error inside the
@@ -402,11 +403,20 @@ parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
 	if !parse_params(p, d) {
 		return nil
 	}
+	d.results = make([dynamic]^ast.Param, p.allocator)
 	if p.tok.kind == .Arrow {
 		next(p) // ->
-		d.result = parse_type(p)
-		if d.result == nil {
-			return nil
+		if p.tok.kind == .Open_Paren {
+			if !parse_results(p, d) {
+				return nil
+			}
+		} else {
+			r := new_node(p, ast.Param)
+			r.type = parse_type(p)
+			if r.type == nil {
+				return nil
+			}
+			append(&d.results, r)
 		}
 	}
 	if p.tok.kind == .Fat_Arrow {
@@ -479,6 +489,38 @@ parse_params :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> bool {
 			error_here(p, fmt.aprintf("expected `,` or `)` in the parameter list, got %s", describe(p, p.tok), allocator = p.allocator))
 			return false
 		}
+	}
+	next(p) // )
+	return true
+}
+
+// parse_results parses a parenthesized result list, from `(` to `)`.
+parse_results :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> bool {
+	p.bracket_depth += 1
+	defer p.bracket_depth -= 1
+	next(p) // (
+	skip_newlines(p)
+	for {
+		r := new_node(p, ast.Param)
+		r.type = parse_type(p)
+		if r.type == nil {
+			return false
+		}
+		append(&d.results, r)
+		skip_newlines(p)
+		if p.tok.kind == .Comma {
+			next(p)
+			skip_newlines(p)
+			if p.tok.kind == .Close_Paren {
+				break
+			}
+			continue
+		}
+		if p.tok.kind != .Close_Paren {
+			error_here(p, fmt.aprintf("expected `,` or `)` in the result list, got %s", describe(p, p.tok), allocator = p.allocator))
+			return false
+		}
+		break
 	}
 	next(p) // )
 	return true
@@ -739,13 +781,13 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 	case .Break, .Again:
 		return parse_branch(p)
 	case .Return:
-		// ReturnStmt = "return" [ Expr ] .
+		// ReturnStmt = "return" [ ExprList ] .
 		s := new_node(p, ast.Return_Stmt)
 		s.pos = p.tok.pos
+		s.values = make([dynamic]ast.Expr, p.allocator)
 		next(p) // return
 		if p.tok.kind != .Newline && p.tok.kind != .EOF {
-			s.value = parse_expr(p)
-			if s.value == nil {
+			if !parse_expr_list(p, &s.values) {
 				return nil
 			}
 		}
