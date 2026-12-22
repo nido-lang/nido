@@ -37,7 +37,7 @@ Every block ends with `;`, and statements end at the newline.
 - **Struct literals** keep braces, because they are values, not blocks: `Point{1, 2}`. Empty braces give the zero value: `Point{}`.
 - **`zero` is a keyword** for the zero value of whatever type is expected: all fields zeroed, numbers `0`, strings `""`, and `nil` for `^T`, .NET classes and interfaces. Like `nil`, it has **no type of its own**: it works anywhere its surroundings give it one, such as `p: Player = zero`, `x = zero`, `if name == zero`, `x + zero`, `ok ? zero : 5` and `return zero, err`. Where nothing gives it a type it is a compile error: `foo := zero`, `foo :: zero`, `const bar := zero`, `fmt.Println(zero)`, `zero + zero` and `1 + zero` (an untyped constant gives no type either). It is a value, not a type, so `foo as zero` is an error too. `zero` can't be used as a name; ported Go code that uses it as a variable must rename it. (`null` was rejected because elsewhere it means "no object," which Nido calls `nil`.)
 - **One-line `if`/`for`** use `do`: `if x > 0 do fmt.Println("positive")`. A one-line `do` takes exactly one statement and has no `else`; anything more uses a block.
-- **Conditional expression:** `cond ? a : b`, e.g. `Max :: func(a, b: int) => a > b ? a : b`. It is the only expression form of `if`.
+- **Conditional expression:** `cond ? a : b`, e.g. `Max :: func(a, b: int) -> int => a > b ? a : b`. It is the only expression form of `if`.
 - **Loops** stay Odin-style: `for i in start..=end` (includes `end`), `for i in start..<end` (stops before it), `for value, index in items`. See "Loops" below for the full set.
 - **Comments:** `// to end of line` and `/* block */`. Block comments nest, as in Odin, so code that already contains comments can be commented out safely.
 - **Literals:** `"a string"`, `'A'` (a `rune`), escapes such as `'\n'` and `"C:\\Windows"`, and raw strings in backticks with no escapes (`` `C:\Windows\notepad.exe` ``), which may span lines. A whole-number literal defaults to `int` (32-bit) and a decimal literal to `f64` when nothing else decides the type.
@@ -155,7 +155,7 @@ Planned: the compiler warns when indentation disagrees with where blocks actuall
 A package is a folder: its types live in a .NET namespace named after its path, and its free procs and globals live on a static class with that same full name (`combat` → namespace `Game.Combat` for its types, class `Game.Combat` for its procs and globals).
 
 - **No package line.** The folder name is the package name, with no way to override it, so the import path, the compiled name and the name used in code always agree. Two imported packages with the same name are told apart with an import alias, as in Odin: `import netutils "net/utils"`, then `netutils.Send()`.
-- **No `package main`.** A Main proc in the root package makes a runnable program: a .dll plus .runtimeconfig.json, run with dotnet (a native launcher can be added later). Building without `Main` is an error for now: nothing outside Nido can use a Nido .dll (interop is one-way and Nido libraries are shared as source), and nothing would run its packages' `__init()`s. A library .dll may come later, with exports. `nido check` type-checks code without needing `Main`, so library authors can verify their library compiles.
+- **No `package main`.** A Main proc in the root package makes a runnable program: a .dll plus .runtimeconfig.json, run with dotnet (a native launcher can be added later). It must be `Main :: proc()`, with no parameters and no results; from milestone 9 it may also be `Main :: proc() -> Error`, and a returned error is printed to stderr and exits with code 1. Building without `Main` is an error for now: nothing outside Nido can use a Nido .dll (interop is one-way and Nido libraries are shared as source), and nothing would run its packages' `__init()`s. A library .dll may come later, with exports. `nido check` type-checks code without needing `Main`, so library authors can verify their library compiles.
 - **One assembly.** Every package compiles into the program's single assembly, in line with the build model under Compiler architecture.
 - **Folder names must be valid identifiers.** A folder such as `my-utils` or `2d` is a compile error. This includes library folders under `lib/`, whose names are typed in code.
 - **The project folder is the exception.** Its name only appears in compiled names and stack traces, never in code, so it is converted automatically: dashes and spaces are removed and each word is capitalized (`nido-game` → `NidoGame`). If the result still isn't valid (`2d-shooter` starts with a digit), it is an error asking you to rename the folder.
@@ -356,6 +356,27 @@ Callback as proc(cmd: string) -> int
 - .NET methods count as `proc` with no exceptions, and so do .NET properties. Pure versions of common operations (math, text) are provided as real funcs by Nido's standard library, which ships with the compiler and is the only code allowed to wrap .NET calls in a func.
 - Benefit: a `func` is guaranteed by the compiler never to change anything, so it is safe to call anywhere and easy to test and reason about. The first version does not cache, reorder or parallelize `func` calls; see "Possible future features."
 
+**Parameters and results**
+
+- **Parameters can't be assigned:** inside the body they act like `::` values (Odin's rule), so `n = 5` is an error. Copy one into a variable to change it.
+- **Arguments are worked out left to right**, and their number must match the parameters exactly. Each argument must have the parameter's type; an untyped constant takes it, and nothing else converts implicitly.
+- **Several results** are written `-> (int, string)` and returned with `return a, b`. They compile to `ValueTuple`. A call with several results can only be used whole, in a declaration (`q, r := divmod(a, b)`), an assignment (`q, r = divmod(a, b)`) or a `return` of a proc with the same result types; `g(divmod(a, b))` and `divmod(a, b) + 1` are errors.
+- **Results can be named**, all or none: `-> (q, r: int)`, or `-> (n: int)` for one. Named results are ordinary variables in the body that start at their zero value, and a bare `return` returns their current values. A bare `return` is an error where a result's name is hidden by another variable, as in Go, since it would return the outer one:
+
+  ```odin
+  find :: proc(id: int) -> (name: string, err: Error)
+  	if id > 0
+  		name, err := lookup(id)
+  		return       // error: the result `name` is hidden here
+  	;
+  	…
+  ```
+
+  `return` with values is always allowed. How `defer` interacts with named results (in Go, deferred code can change them after `return`) is decided with `defer`, in milestone 5.
+- **A proc with results must end in a `return`**, or in a statement that can't finish normally: an `if`/`else` whose every branch ends that way, or a `for` with no condition and no `break` out of it. Otherwise it is an error ("missing `return` at the end of `f`"). This is Go's rule, so ported code needs no change.
+- **A `proc`'s results may be ignored:** calling it as a statement is fine. **Ignoring a `func`'s results is an error**, since a `func` has no side effects and the call could do nothing.
+- **`_` discards a value:** `q, _ := divmod(a, b)`, `_ = f()`, `for _ in 0..<n`. It can be assigned to but never read, and is never declared, so `a, _ := f()` still needs `a` to be new.
+
 **One-line bodies**
 
 - `=>` introduces an expression body that is returned implicitly: `add :: func(x, y: int) => x + y`.
@@ -364,8 +385,9 @@ Callback as proc(cmd: string) -> int
 
 **Return type inference**
 
-- Allowed on private (lowercase) procs.
-- Public procs and recursive procs need an explicit return type, so a body change can't silently change a public signature.
+- **Only an `=>` body infers its return type**, from its expression: `square :: func(x: int) => x * x` returns `int`. A block body without `->` returns nothing.
+- **Public procs need an explicit return type**, so a body change can't silently change a public signature: a public `=>` proc whose expression has a value is an error without `->`.
+- **Recursive procs need one too:** an inferred return type that depends on itself, as in `fib :: func(n: int) => n < 2 ? n : fib(n - 1) + fib(n - 2)`, is an error, including through other procs.
 
 **Methods**
 

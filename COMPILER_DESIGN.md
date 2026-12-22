@@ -204,6 +204,110 @@ found 5 12
 count 9
 ```
 
+### Milestone 4: procs (agreed)
+
+Agreed 2026-12-22. The language decisions are in NIDO_DESIGN.md, "Procedures and methods" ("Parameters and results" and "Return type inference"), and `Main`'s form in "Packages".
+
+**In scope:** parameters, including grouped ones (`a, b: int`); results with `->`, one or several, named or not; `return`, including a bare `return` with named results; `func` and its checks (it may call only `func`s, and its results can't be ignored); `=>` bodies, with return type inference for private, non-recursive procs; declarations and assignments with several names (`a, b := 1, 2`, `a, b = b, a`, Go's rule that a `:=` with several names needs at least one new one); `_`; the missing-`return` check; and calls between procs in any order, including recursion.
+
+**Not in scope:** methods, `self` and `&` parameters (milestone 5); how `defer` interacts with named results (milestone 5, with `defer`); `Main :: proc() -> Error` (milestone 9); proc values and procedure groups (milestone 10).
+
+**Target program,** to become `examples/primes`:
+
+```odin
+import "core:fmt"
+
+Main :: proc()
+	// Recursive and iterative Fibonacci
+	for i in 0..<10 do fmt.Println("fib", i, fib(i), fib_fast(i))
+	fmt.Println("fib 40:", fib_fast(40))
+
+	// Primes below 30
+	count := 0
+	for n in 1..<30
+		if is_prime(n)
+			show("prime", n)
+			count += 1
+		;
+	;
+	fmt.Println("primes below 30:", count)
+
+	// Several results
+	q, r := divmod(17, 5)
+	fmt.Println("17 / 5 =", q, "remainder", r)
+	q, _ = divmod(-7, 2)
+	fmt.Println("-7 / 2 =", q)
+	lo, hi := order(9, 4)
+	fmt.Println("in order:", lo, hi)
+	fmt.Println("square of 12:", square(12))
+;
+
+fib :: func(n: int) -> int => n < 2 ? n : fib(n - 1) + fib(n - 2)
+
+fib_fast :: func(n: int) -> int
+	a, b := 0, 1
+	for _ in 0..<n
+		a, b = b, a + b
+	;
+	return a
+;
+
+is_prime :: func(n: int) -> bool
+	if n < 2 do return false
+	for d := 2, d * d <= n
+		if n % d == 0 do return false
+		d += 1
+	;
+	return true
+;
+
+divmod :: func(a, b: int) -> (q, r: int)
+	q = a / b
+	r = a % b
+	return
+;
+
+order :: func(a, b: int) -> (int, int)
+	if a < b do return a, b
+	return b, a
+;
+
+square :: func(x: int) => x * x
+
+show :: proc(label: string, n: int) => fmt.Println(label, n)
+```
+
+It must print:
+
+```
+fib 0 0 0
+fib 1 1 1
+fib 2 1 1
+fib 3 2 2
+fib 4 3 3
+fib 5 5 5
+fib 6 8 8
+fib 7 13 13
+fib 8 21 21
+fib 9 34 34
+fib 40: 102334155
+prime 2
+prime 3
+prime 5
+prime 7
+prime 11
+prime 13
+prime 17
+prime 19
+prime 23
+prime 29
+primes below 30: 10
+17 / 5 = 3 remainder 2
+-7 / 2 = -3
+in order: 4 9
+square of 12: 144
+```
+
 ### Milestone 6: findings from the metadata experiment
 
 From the throwaway experiment of 2026-12-21. A C# program using `System.Reflection.Metadata` dumped the public API of .NET 10's reference assemblies to text, and an Odin program loaded and indexed the dump. To be read when milestone 6 starts.

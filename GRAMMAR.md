@@ -353,7 +353,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 4, procs:** parameters and return types, `func`, `=>` bodies, `return`, multiple returns, and declarations with several names (`a, b := 1, 2`).
+- **Milestone 4, procs:** parameters and return types, `func`, `=>` bodies, `return`, several results (named or not), declarations and assignments with several names (`a, b := 1, 2`), and `_`.
 - **Milestone 5, structs:** struct declarations and literals, methods (`Type.Name`), `static`, `self`, `new`, `^T`, `&`, `defer`, and `as` declarations (aliases and `distinct`).
 - **Milestone 6, .NET:** `dotnet:` imports.
 - **Milestone 8, more types:** slice, map and fixed-array types and literals, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
