@@ -231,6 +231,21 @@ headers_broken_before_arrows :: proc(t: ^testing.T) {
 }
 
 @(test)
+named_results :: proc(t: ^testing.T) {
+	expect_ast(t, "divmod :: proc(a, b: int) -> (q, r: int)\n\treturn\n;", "(file (proc divmod (params (a int) (b int)) (results (q int) (r int)) (return)))")
+	expect_ast(t, "F :: proc() -> (n: int, ok: bool)\n\treturn\n;", "(file (proc F (results (n int) (ok bool)) (return)))")
+	expect_ast(t, "F :: proc() -> (n: int)\n\treturn\n;", "(file (proc F (results (n int)) (return)))")
+	expect_ast(t, "F :: proc() -> (\n\tq,\n\tr: int,\n)\n\treturn\n;", "(file (proc F (results (q int) (r int)) (return)))")
+}
+
+@(test)
+named_result_errors :: proc(t: ^testing.T) {
+	// Either every result has a name or none does.
+	expect_message(t, "F :: proc() -> (n: int, bool)\n;", 1, 29, "expected `,` or `:` after the result `bool`, got `)`")
+	expect_message(t, "F :: proc() -> (n: int, 5)\n;", 1, 25, "expected a result name or `)`, got `5`")
+}
+
+@(test)
 several_results_errors :: proc(t: ^testing.T) {
 	expect_message(t, "F :: proc() -> ()\n;", 1, 17, "expected a type, got `)`")
 	expect_message(t, "F :: proc() -> (int bool)\n;", 1, 21, "expected `,` or `)` in the result list, got `bool`")

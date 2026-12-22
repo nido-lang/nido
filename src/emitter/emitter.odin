@@ -323,6 +323,17 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 		}
 
 	case ^ast.Return_Stmt:
+		if named, is_named := e.info.named_results[d]; is_named && len(s.values) == 0 {
+			// A bare `return` returns the named results' values.
+			for result in named {
+				opf(e, +1, "ldloc %d", result.local)
+			}
+			if len(named) > 1 {
+				write_new_tuple(e, e.info.results[d])
+			}
+			op(e, "ret", -1)
+			return
+		}
 		for value in s.values {
 			write_expr(e, value)
 		}

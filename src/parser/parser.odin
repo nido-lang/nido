@@ -381,7 +381,8 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 }
 
 // ProcDecl   = identifier "::" ( "proc" | "func" ) Signature [ "->" Results ] ( Block | "=>" Expr ) .
-// Results    = Type | "(" Type { "," Type } [ "," ] ")" .
+// Results    = Type | "(" Type { "," Type } [ "," ] ")"
+//            | "(" ParamGroup { "," ParamGroup } [ "," ] ")" .
 // Signature  = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
 // ParamGroup = identifier { "," identifier } ":" Type .
 // Returns nil after reporting an error in the header. An error inside the
@@ -443,30 +444,40 @@ parse_params :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> bool {
 	defer p.bracket_depth -= 1
 	next(p) // (
 	skip_newlines(p)
+	if !parse_groups(p, &d.params, "parameter") {
+		return false
+	}
+	next(p) // )
+	return true
+}
 
+// parse_groups parses named groups (`a, b: int, label: string`) up to the
+// closing `)`, which it leaves for the caller. `what` names them in error
+// messages: "parameter" or "result".
+parse_groups :: proc(p: ^Parser, list: ^[dynamic]^ast.Param, what: string) -> bool {
 	for p.tok.kind != .Close_Paren {
 		if p.tok.kind != .Ident {
-			error_here(p, fmt.aprintf("expected a parameter name or `)`, got %s", describe(p, p.tok), allocator = p.allocator))
+			error_here(p, fmt.aprintf("expected a %s name or `)`, got %s", what, describe(p, p.tok), allocator = p.allocator))
 			return false
 		}
 		// The names of one group, up to the `:` and its type.
-		first := len(d.params)
+		first := len(list)
 		for {
 			param := new_node(p, ast.Param)
 			param.name = parse_ident(p)
-			append(&d.params, param)
+			append(list, param)
 			skip_newlines(p)
 			if p.tok.kind == .Colon {
 				break
 			}
 			if p.tok.kind != .Comma {
-				error_here(p, fmt.aprintf("expected `,` or `:` after the parameter `%s`, got %s", param.name.name, describe(p, p.tok), allocator = p.allocator))
+				error_here(p, fmt.aprintf("expected `,` or `:` after the %s `%s`, got %s", what, param.name.name, describe(p, p.tok), allocator = p.allocator))
 				return false
 			}
 			next(p) // ,
 			skip_newlines(p)
 			if p.tok.kind != .Ident {
-				error_here(p, fmt.aprintf("expected a parameter name, got %s", describe(p, p.tok), allocator = p.allocator))
+				error_here(p, fmt.aprintf("expected a %s name, got %s", what, describe(p, p.tok), allocator = p.allocator))
 				return false
 			}
 		}
@@ -475,7 +486,7 @@ parse_params :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> bool {
 		if type == nil {
 			return false
 		}
-		for param in d.params[first:] {
+		for param in list[first:] {
 			param.type = type
 		}
 		skip_newlines(p)
@@ -486,20 +497,28 @@ parse_params :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> bool {
 			continue
 		}
 		if p.tok.kind != .Close_Paren {
-			error_here(p, fmt.aprintf("expected `,` or `)` in the parameter list, got %s", describe(p, p.tok), allocator = p.allocator))
+			error_here(p, fmt.aprintf("expected `,` or `)` in the %s list, got %s", what, describe(p, p.tok), allocator = p.allocator))
 			return false
 		}
 	}
-	next(p) // )
 	return true
 }
 
-// parse_results parses a parenthesized result list, from `(` to `)`.
+// parse_results parses a parenthesized result list, from `(` to `)`: types
+// (`(int, string)`) or named groups (`(q, r: int)`). It is a list of names
+// when its first names are followed by `:`.
 parse_results :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> bool {
 	p.bracket_depth += 1
 	defer p.bracket_depth -= 1
 	next(p) // (
 	skip_newlines(p)
+	if results_are_named(p) {
+		if !parse_groups(p, &d.results, "result") {
+			return false
+		}
+		next(p) // )
+		return true
+	}
 	for {
 		r := new_node(p, ast.Param)
 		r.type = parse_type(p)
@@ -524,6 +543,32 @@ parse_results :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> bool {
 	}
 	next(p) // )
 	return true
+}
+
+// results_are_named reports whether a result list starting here names its
+// results: identifiers separated by commas, then `:`.
+results_are_named :: proc(p: ^Parser) -> bool {
+	k := 0
+	for {
+		for peek_kind(p, k) == .Newline {
+			k += 1
+		}
+		if peek_kind(p, k) != .Ident {
+			return false
+		}
+		k += 1
+		for peek_kind(p, k) == .Newline {
+			k += 1
+		}
+		#partial switch peek_kind(p, k) {
+		case .Colon:
+			return true
+		case .Comma:
+			k += 1
+		case:
+			return false
+		}
+	}
 }
 
 // --- Blocks -----------------------------------------------------------------

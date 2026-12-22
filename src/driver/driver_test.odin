@@ -862,6 +862,48 @@ nine :: proc() -> (int, int, int, int, int, int, int, string, bool)
 }
 
 @(test)
+build_and_run_named_results :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	q, r := divmod(17, 5)
+	fmt.Println("divmod", q, r)
+	fmt.Println("sum", sum_to(4))
+	name, ok := find(-1)
+	fmt.Println("missing", name == "", ok)
+	name, ok = find(2)
+	fmt.Println("found", name, ok)
+;
+
+divmod :: proc(a, b: int) -> (q, r: int)
+	q = a / b
+	r = a % b
+	return
+;
+
+sum_to :: proc(n: int) -> (total: int)
+	for i in 1..=n do total += i
+	return
+;
+
+find :: proc(id: int) -> (name: string, ok: bool)
+	if id < 0 do return
+	name = "item"
+	ok = true
+	return
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "divmod 3 2\nsum 10\nmissing true false\nfound item true\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

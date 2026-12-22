@@ -276,6 +276,22 @@ several_results_emit :: proc(t: ^testing.T) {
 	))
 }
 
+@(test)
+named_results_emit :: proc(t: ^testing.T) {
+	// Named results are the method's first locals, zeroed by `.locals init`;
+	// a bare `return` loads them.
+	TUPLE :: "valuetype [System.Runtime]System.ValueTuple`2<int32, int32>"
+	src := "Main :: proc()\n\tdivmod(7, 2)\n;\ndivmod :: proc(a, b: int) -> (q, r: int)\n\tq = a + b\n\tr = a - b\n\treturn\n;"
+	expect_il(t, src, class_with(
+		main_method("    ldc.i4 7\n    ldc.i4 2\n    call " + TUPLE + " 'Hello'::'divmod'(int32, int32)\n    pop\n"),
+		full_method("assembly", TUPLE, "divmod", "int32 'a', int32 'b'",
+			"    .locals init (int32 'q', int32 'r')\n" +
+			"    ldarg 0\n    ldarg 1\n    add\n    stloc 0\n" +
+			"    ldarg 0\n    ldarg 1\n    sub\n    stloc 1\n" +
+			"    ldloc 0\n    ldloc 1\n    newobj instance void " + TUPLE + "::.ctor(!0, !1)\n    ret\n"),
+	))
+}
+
 // --- Step 2: string literals ------------------------------------------------
 
 @(test)

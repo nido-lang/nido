@@ -385,6 +385,37 @@ several_results_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, "Main :: proc() -> (int, int)\n\treturn 0, 0\n;", 1, 20, "`Main` must have no results")
 }
 
+@(test)
+named_results_check :: proc(t: ^testing.T) {
+	// Named results are variables that start at zero; a bare `return`
+	// returns their values.
+	expect_ok(t, with_procs("q, r := divmod(7, 2)", "divmod :: proc(a, b: int) -> (q, r: int)\n\tq = a / b\n\tr = a % b\n\treturn\n;"))
+	expect_ok(t, with_procs("n := count()", "count :: proc() -> (n: int)\n\tfor i in 0..<3 do n += i\n\treturn\n;"))
+	expect_ok(t, with_procs("s, ok := find(1)", "find :: proc(id: int) -> (name: string, ok: bool)\n\tif id < 0 do return\n\treturn \"x\", true\n;"))
+	// A hidden result is fine when the `return` gives values.
+	expect_ok(t, with_procs("n := f()", "f :: proc() -> (n: int)\n\tif true\n\t\tn := 5\n\t\treturn n\n\t;\n\treturn\n;"))
+	// A result named `_` is never declared, and starts at zero.
+	expect_ok(t, with_procs("a, b := f()", "f :: proc() -> (_: int, b: string)\n\tb = \"x\"\n\treturn\n;"))
+	// An `=>` body may name its results.
+	expect_ok(t, with_procs("q, r := pass(7, 2)", DIVMOD + "\npass :: proc(a, b: int) -> (q, r: int) => divmod(a, b)"))
+}
+
+@(test)
+named_result_errors_check :: proc(t: ^testing.T) {
+	// A bare `return` can't return a hidden result.
+	expect_message(t, with_procs("f()", "f :: proc() -> (n: int)\n\tif true\n\t\tn := 5\n\t\treturn\n\t;\n\treturn\n;"), 8, 3,
+		"a bare `return` returns the results by name, and the result `n` is hidden here")
+	// Result names share the body's scope with the parameters.
+	expect_message(t, with_procs("f(1)", "f :: proc(n: int) -> (n: int)\n\treturn\n;"), 5, 23, "`n` is already declared")
+	expect_message(t, with_procs("f()", "f :: proc() -> (n: int)\n\tn := 2\n\treturn\n;"), 6, 2, "`n` is already declared")
+	// Their types must be types.
+	expect_message(t, with_procs("f()", "f :: proc() -> (n: foo)\n\treturn\n;"), 5, 20, "`foo` is not declared")
+	// The body must still end in a `return`.
+	expect_message(t, with_procs("f()", "f :: proc() -> (n: int)\n\tn = 1\n;"), 7, 1, "missing `return` at the end of `f`")
+	// Values after `return` must match, as without names.
+	expect_message(t, with_procs("f()", "f :: proc() -> (q, r: int)\n\treturn 1\n;"), 6, 2, "expected 2 values after `return`, got 1")
+}
+
 // --- Values -----------------------------------------------------------------
 
 @(test)

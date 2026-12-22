@@ -272,6 +272,7 @@ Info :: struct {
 	locals: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's local variables, in order
 	params: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's parameters, in order
 	results: map[^ast.Proc_Decl]^Type,           // each proc's result type, a tuple if it has several; nil if it returns nothing
+	named_results: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's named results, which are also among its locals
 	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
 	loop_vars: map[^ast.For_Stmt]^Entity,         // each range loop's variable
 	procs:  map[string]^ast.Proc_Decl,           // every proc in the file, by name
@@ -339,6 +340,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	info.locals = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.params = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.results = make(map[^ast.Proc_Decl]^Type, allocator)
+	info.named_results = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.branches = make(map[^ast.Branch_Stmt]^ast.For_Stmt, allocator)
 	info.loop_vars = make(map[^ast.For_Stmt]^Entity, allocator)
 	info.procs = make(map[string]^ast.Proc_Decl, allocator)
@@ -559,7 +561,12 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		elems := make([]^Type, len(d.results), c.allocator)
 		ok := true
 		for r, i in d.results {
-			elems[i] = resolve_type(c, r.type)
+			// Grouped names share one type expression, resolved once.
+			if i > 0 && r.type == d.results[i - 1].type {
+				elems[i] = elems[i - 1]
+			} else {
+				elems[i] = resolve_type(c, r.type)
+			}
 			ok = ok && elems[i] != t_invalid
 		}
 		c.info.results[d] = new_tuple(c, elems) if ok else t_invalid
@@ -600,6 +607,24 @@ enter_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	c.scope = new_scope(c, c.file_scope)
 	for param in c.info.params[d] {
 		declare(c, c.scope, param)
+	}
+	// Named results are variables in the same scope, starting at zero.
+	if len(d.results) > 0 && d.results[0].name != nil {
+		result := c.info.results[d]
+		named := make([dynamic]^Entity, c.allocator)
+		locals := &c.info.locals[d]
+		for r, i in d.results {
+			t := t_invalid
+			if result != t_invalid {
+				t = result.elems[i] if result.kind == .Tuple else result
+			}
+			e := new_entity(c, .Variable, r.name.name, r.name.pos, t)
+			e.local = len(locals)
+			append(locals, e)
+			append(&named, e)
+			declare(c, c.scope, e)
+		}
+		c.info.named_results[d] = named
 	}
 }
 
@@ -739,6 +764,19 @@ check_return :: proc(c: ^Checker, s: ^ast.Return_Stmt) {
 		return
 	}
 	want := len(result.elems) if result.kind == .Tuple else 1
+	if len(s.values) == 0 {
+		if named, is_named := c.info.named_results[c.proc_decl]; is_named {
+			// A bare `return` returns the named results, which must not be
+			// hidden by other variables here (Go's rule).
+			for e in named {
+				if e.name != "_" && lookup(c.scope, e.name) != e {
+					errorf(c, s.pos, "a bare `return` returns the results by name, and the result `%s` is hidden here", e.name)
+					return
+				}
+			}
+			return
+		}
+	}
 	// `return f()` passes on all of f's results.
 	if want > 1 && len(s.values) == 1 {
 		vt := check_value_or_tuple(c, s.values[0])

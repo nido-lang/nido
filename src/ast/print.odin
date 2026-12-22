@@ -53,9 +53,20 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 			}
 			strings.write_byte(b, ')')
 		}
-		switch len(d.results) {
-		case 0:
-		case 1:
+		switch {
+		case len(d.results) == 0:
+		case d.results[0].name != nil:
+			// (results (q int) (r int))
+			strings.write_string(b, " (results")
+			for r in d.results {
+				strings.write_string(b, " (")
+				strings.write_string(b, r.name.name)
+				strings.write_byte(b, ' ')
+				write_expr(b, r.type)
+				strings.write_byte(b, ')')
+			}
+			strings.write_byte(b, ')')
+		case len(d.results) == 1:
 			strings.write_string(b, " (result ")
 			write_expr(b, d.results[0].type)
 			strings.write_byte(b, ')')
