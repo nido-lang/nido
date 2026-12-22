@@ -106,7 +106,8 @@ skip_broken_decl :: proc(p: ^Parser) {
 	for p.tok.kind != .EOF {
 		switch {
 		case p.tok.kind == .Import,
-		     p.tok.kind == .Ident && peek_kind(p, 1) == .Double_Colon:
+		     p.tok.kind == .Ident && peek_kind(p, 1) == .Double_Colon,
+		     p.tok.kind == .Ident && peek_kind(p, 1) == .Period && peek_kind(p, 2) == .Ident && peek_kind(p, 3) == .Double_Colon:
 			return
 		case p.tok.kind == .Semicolon:
 			skip_line(p)
@@ -220,6 +221,11 @@ parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 		return nil
 	case .Ident:
 		#partial switch peek_kind(p, 1) {
+		case .Period:
+			if d := parse_method_decl(p); d != nil {
+				return d
+			}
+			return nil
 		case .Double_Colon:
 			if kind := peek_kind(p, 2); kind == .Proc || kind == .Func {
 				if d := parse_proc_decl(p); d != nil {
@@ -386,6 +392,31 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 	return parse_ident(p)
 }
 
+// MethodDecl = identifier "." identifier "::" ( "proc" | "func" ) … , as ProcDecl.
+// Returns nil after reporting an error in the header.
+parse_method_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
+	pos := p.tok.pos
+	receiver := parse_ident(p)
+	next(p) // .
+	if p.tok.kind != .Ident {
+		error_here(p, fmt.aprintf("expected a method name after `%s.`, got %s", receiver.name, describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	name := p.tok.text
+	if peek_kind(p, 1) != .Double_Colon {
+		next(p)
+		error_here(p, fmt.aprintf("expected `::` after `%s.%s`, got %s", receiver.name, name, describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	if kind := peek_kind(p, 2); kind != .Proc && kind != .Func {
+		next(p)
+		next(p)
+		error_here(p, fmt.aprintf("expected `proc` or `func` after `%s.%s ::`, got %s", receiver.name, name, describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	return parse_proc_decl(p, receiver, pos)
+}
+
 // ProcDecl   = identifier "::" ( "proc" | "func" ) Signature [ "->" Results ] ( Block | "=>" Expr ) .
 // Results    = Type | "(" Type { "," Type } [ "," ] ")"
 //            | "(" ParamGroup { "," ParamGroup } [ "," ] ")" .
@@ -393,9 +424,13 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 // ParamGroup = identifier { "," identifier } ":" Type .
 // Returns nil after reporting an error in the header. An error inside the
 // block still returns the declaration, with as much of the block as parsed.
-parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
+parse_proc_decl :: proc(p: ^Parser, receiver: ^ast.Ident = nil, receiver_pos := lexer.Pos{}) -> ^ast.Proc_Decl {
 	d := new_node(p, ast.Proc_Decl)
 	d.pos = p.tok.pos
+	d.receiver = receiver
+	if receiver != nil {
+		d.pos = receiver_pos
+	}
 	d.name = parse_ident(p)
 
 	if !expect(p, .Double_Colon, "`::`") {
@@ -435,7 +470,11 @@ parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
 		return d
 	}
 
-	d.body = parse_block(p, fmt.aprintf("the body of `%s`", d.name.name, allocator = p.allocator), d.pos)
+	full_name := d.name.name
+	if receiver != nil {
+		full_name = fmt.aprintf("%s.%s", receiver.name, d.name.name, allocator = p.allocator)
+	}
+	d.body = parse_block(p, fmt.aprintf("the body of `%s`", full_name, allocator = p.allocator), d.pos)
 	if d.body == nil {
 		return nil
 	}
@@ -1149,6 +1188,9 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 	expr: ast.Expr
 	#partial switch p.tok.kind {
 	case .Ident:
+		expr = parse_ident(p)
+	case .Self:
+		// `self` is a name the checker declares in each method.
 		expr = parse_ident(p)
 	case .Int, .Float, .String, .Raw_String, .UTF8_String, .True, .False, .Zero:
 		expr = parse_basic_lit(p)

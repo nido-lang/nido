@@ -1104,6 +1104,67 @@ Main :: proc()
 }
 
 @(test)
+build_and_run_methods :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Account :: struct
+	Owner:   string
+	balance: i64
+	count:   int
+;
+
+Account.Deposit :: proc(cents: i64)
+	self.balance += cents
+	self.count += 1
+;
+
+Account.Withdraw :: proc(cents: i64) -> bool
+	if cents > self.balance do return false
+	self.balance -= cents
+	self.count += 1
+	return true
+;
+
+Account.AddInterest :: proc(percent: i64) => self.Deposit(self.balance * percent / 100)
+
+Account.Balance :: func() -> i64 => self.balance
+Account.IsEmpty :: func() -> bool => self.balance == 0
+Account.Copy :: func() -> Account => self
+
+Bank :: struct
+	main, spare: Account
+;
+
+Main :: proc()
+	a := Account{Owner = "Tausy"}
+	a.Deposit(10000)
+	fmt.Println(a.Withdraw(2500), a.Withdraw(1000000), a.Balance(), a.count)
+	b := a.Copy()
+	b.Deposit(1)
+	fmt.Println(a.Balance(), b.Balance())
+	a.AddInterest(10)
+	fmt.Println(a.Balance())
+	fmt.Println(open("Sam").IsEmpty(), Account{balance = 5}.IsEmpty())
+	k: Bank
+	k.spare.Deposit(7)
+	fmt.Println(k.main.Balance(), k.spare.Balance(), k.spare.count)
+	frozen :: a
+	fmt.Println(frozen.Balance())
+;
+
+open :: proc(owner: string) -> Account => Account{Owner = owner}
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "true false 7500 2\n7500 7501\n8250\ntrue false\n0 7 1\n8250\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

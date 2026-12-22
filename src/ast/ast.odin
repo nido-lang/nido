@@ -47,10 +47,12 @@ Field :: struct {
 }
 
 // Name :: proc(params) [-> result] <block>, or Name :: proc(params) [-> result] => expr;
-// `func` in place of `proc` for a func
+// `func` in place of `proc` for a func. A method is declared as
+// `Type.Name :: proc(…)`.
 Proc_Decl :: struct {
-	pos:     Pos, // the name
-	name:    ^Ident,
+	pos:      Pos,    // the name, or the type's name for a method
+	receiver: ^Ident, // a method's type; nil for a proc that isn't a method
+	name:     ^Ident,
 	is_func: bool, // declared with `func`: no side effects
 	params:  [dynamic]^Param,
 	results: [dynamic]^Param, // the result types as written (`name` is nil); empty if none are written

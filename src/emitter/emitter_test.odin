@@ -817,3 +817,34 @@ printing_structs_emit :: proc(t: ^testing.T) {
 	// Only the structs that are printed get a method.
 	testing.expect(t, !strings.contains(il, "'__text_E'"), "want no method for E")
 }
+
+@(test)
+methods_emit :: proc(t: ^testing.T) {
+	// A method is an instance method of its struct, where `self` is the
+	// address in argument 0 and the parameters follow. A call passes the
+	// value's address first; a value without one (a call's result) is
+	// stored in a hidden local whose address is passed instead.
+	C :: "valuetype 'Hello'.'Counter'"
+	src := "Main :: proc()\n\tc: Counter\n\tc.Add(2)\n\tn := c.Get() + make().Get()\n;\n" +
+		"Counter :: struct\n\tn: int\n;\nCounter.Add :: proc(by: int)\n\tself.n += by\n;\nCounter.Get :: func() -> int => self.n\n" +
+		"Counter.Copy :: func() -> Counter => self\nmake :: proc() -> Counter => zero\n"
+	expect_il(t, src, program_with(
+		{".class public sequential ansi sealed beforefieldinit 'Hello'.'Counter'\n  extends [System.Runtime]System.ValueType\n{\n" +
+			"  .field assembly int32 'n'\n\n" +
+			"  .method public instance void 'Add'(int32 'by') cil managed\n  {\n    .maxstack 8\n" +
+			"    ldarg 0\n    dup\n    ldfld int32 " + C + "::'n'\n    ldarg 1\n    add\n    stfld int32 " + C + "::'n'\n    ret\n  }\n\n" +
+			"  .method public instance int32 'Get'() cil managed\n  {\n    .maxstack 8\n" +
+			"    ldarg 0\n    ldfld int32 " + C + "::'n'\n    ret\n  }\n\n" +
+			"  .method public instance " + C + " 'Copy'() cil managed\n  {\n    .maxstack 8\n" +
+			"    ldarg 0\n    ldobj " + C + "\n    ret\n  }\n" +
+			"}\n"},
+		main_method("    .locals init (" + C + " 'c', int32 'n', " + C + " '__receiver')\n" +
+			"    ldloca 0\n    initobj " + C + "\n" +
+			"    ldloca 0\n    ldc.i4 2\n    call instance void " + C + "::'Add'(int32)\n" +
+			"    ldloca 0\n    call instance int32 " + C + "::'Get'()\n" +
+			"    call " + C + " 'Hello'::'make'()\n    stloc 2\n    ldloca 2\n    call instance int32 " + C + "::'Get'()\n" +
+			"    add\n    stloc 1\n"),
+		full_method("assembly", C, "make", "",
+			"    .locals init (" + C + " '__zero')\n    ldloca 0\n    initobj " + C + "\n    ldloc 0\n    ret\n"),
+	))
+}

@@ -109,8 +109,8 @@ unsupported_imports :: proc(t: ^testing.T) {
 @(test)
 statement_errors :: proc(t: ^testing.T) {
 	// fmt used without importing it: the same error as any unknown package.
-	expect_message(t, "Main :: proc()\n\tfmt.Println(\"x\")\n;", 2, 2, "`fmt` is not an imported package")
-	expect_message(t, with_fmt(`con.WriteLine("x")`), 3, 2, "`con` is not an imported package")
+	expect_message(t, "Main :: proc()\n\tfmt.Println(\"x\")\n;", 2, 2, "`fmt` is not declared")
+	expect_message(t, with_fmt(`con.WriteLine("x")`), 3, 2, "`con` is not declared")
 	// Unknown proc.
 	expect_message(t, with_fmt("foo()"), 3, 2, "`foo` is not declared")
 	// A statement must be a call.
@@ -1016,4 +1016,70 @@ struct_equality_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("d: Date\n\ta: Account\n\tfmt.Println(d != a)", ACCOUNT + DATE), 5, 19, "expected a `Date` on the right of `!=`, got an `Account`")
 	expect_message(t, with_procs("d, e: Date\n\tfmt.Println(d < e)", DATE), 4, 14, "expected a number on the left of `<`, got a `Date`")
 	expect_message(t, with_procs("d: Date\n\tfmt.Println(5 == d)", DATE), 4, 19, "expected an `int` on the right of `==`, got a `Date`")
+}
+
+// --- Methods ----------------------------------------------------------------
+
+COUNTER :: "Counter :: struct\n\tn: int\n;\nCounter.Add :: proc(by: int)\n\tself.n += by\n;\nCounter.Get :: func() -> int => self.n\n"
+
+@(test)
+methods_check :: proc(t: ^testing.T) {
+	expect_ok(t, with_procs("c: Counter\n\tc.Add(2)\n\tfmt.Println(c.Get())", COUNTER))
+	// A `func` method can be called on anything: a `::` value, a call's
+	// result, a literal.
+	expect_ok(t, with_procs("c: Counter\n\tc.Add(c.Get())\n\tx :: c\n\tfmt.Println(x.Get(), make().Get(), Counter{5}.Get())", COUNTER + "make :: proc() -> Counter => zero\n"))
+	// Methods may come before their struct, and call each other through `self`.
+	expect_ok(t, with_procs("c: Counter\n\tc.Twice()", "Counter.Twice :: proc()\n\tself.Add(self.Get())\n;\n" + COUNTER))
+	// A field that is a struct can have its methods called.
+	expect_ok(t, with_procs("p: Pair\n\tp.a.Add(1)\n\tfmt.Println(p.b.Get())", COUNTER + "Pair :: struct\n\ta, b: Counter\n;\n"))
+	// `self` is the value itself, which can be passed and returned.
+	expect_ok(t, with_procs("c: Counter\n\tfmt.Println(c.Copy().Get(), c.Double())", COUNTER +
+		"Counter.Copy :: func() -> Counter => self\nCounter.Double :: func() -> int => self.Get() * 2\nCounter.Show :: proc() => show(self)\nshow :: proc(c: Counter)\n;\n"))
+	// An `=>` call that returns nothing just runs, as for any proc.
+	expect_ok(t, with_procs("c: Counter\n\tc.Reset()", COUNTER + "Counter.Reset :: proc() => self.Add(-self.Get())\n"))
+	// A method may share its name with a proc, or with a method of another struct.
+	expect_ok(t, with_procs("c: Counter\n\tc.Add(1)\n\tAdd()", COUNTER + "Add :: proc()\n;\nOther :: struct\n;\nOther.Add :: proc()\n;\n"))
+}
+
+@(test)
+method_declaration_errors_check :: proc(t: ^testing.T) {
+	expect_message(t, with_procs("", "Nope.Run :: proc()\n;"), 5, 1, "`Nope` is not declared")
+	expect_message(t, with_procs("", "int.Run :: proc()\n;"), 5, 1, "expected a struct before `.Run`, got the type `int`")
+	expect_message(t, with_procs("", "Main.Run :: proc()\n;"), 5, 1, "expected a struct before `.Run`, got the proc `Main`")
+	expect_message(t, with_procs("", COUNTER + "Counter.Get :: proc()\n;"), 12, 9, "`Counter.Get` is already declared")
+	expect_message(t, with_procs("", COUNTER + "Counter.n :: proc()\n;"), 12, 9, "`Counter` already has a field `n`")
+	// The usual rules, with the method's full name.
+	expect_message(t, with_procs("", COUNTER + "Counter.Bad :: proc() -> int\n;"), 13, 1, "missing `return` at the end of `Counter.Bad`")
+	expect_message(t, with_procs("", COUNTER + "Counter.Twice :: func() => self.n * 2"), 12, 1, "`Counter.Twice` is public, so its result type must be written after `->`")
+}
+
+@(test)
+self_errors_check :: proc(t: ^testing.T) {
+	expect_message(t, with_procs("x := self", ""), 3, 7, "`self` can only be used inside a method")
+	expect_message(t, with_procs("", "f :: proc()\n\tself.n = 1\n;"), 6, 2, "`self` can only be used inside a method")
+	expect_message(t, with_procs("", COUNTER + "Counter.Clear :: proc()\n\tself = zero\n;"), 13, 2, "`self` can't be assigned; only its fields can be changed")
+	// A `func` can't change `self`.
+	expect_message(t, with_procs("", COUNTER + "Counter.Bump :: func()\n\tself.n += 1\n;"), 13, 2, "`self.n` can't be changed in a `func`")
+	expect_message(t, with_procs("", COUNTER + "Counter.Bump :: func()\n\tself.Add(1)\n;"), 13, 2, "`Counter.Add` is a `proc`, and a `func` can only call `func`s")
+}
+
+@(test)
+method_call_errors_check :: proc(t: ^testing.T) {
+	// A `proc` method changes its value, which must be a variable that can change.
+	expect_message(t, with_procs("c: Counter : zero\n\tc.Add(1)", COUNTER), 4, 2, "the `proc` method `Add` can't be called on `c`: `c` is declared with `::`")
+	expect_message(t, with_procs("", COUNTER + "f :: proc(c: Counter)\n\tc.Add(1)\n;"), 13, 2, "the `proc` method `Add` can't be called on `c`: `c` is a parameter")
+	expect_message(t, with_procs("make().Add(1)", COUNTER + "make :: proc() -> Counter => zero\n"), 3, 2, "the `proc` method `Add` can't be called on a call's result")
+	expect_message(t, with_procs("Counter{}.Add(1)", COUNTER), 3, 2, "the `proc` method `Add` can only be called on a variable")
+	// What a call names must be a method.
+	expect_message(t, with_procs("c: Counter\n\tc.Nope()", COUNTER), 4, 4, "`Counter` has no field or method `Nope`")
+	expect_message(t, with_procs("c: Counter\n\tc.n()", COUNTER), 4, 4, "expected a proc to call, got the field `Counter.n`")
+	expect_message(t, with_procs("x := 1\n\tx.Add(1)", ""), 4, 2, "expected a struct before `.Add`, got an `int`")
+	expect_message(t, with_procs("y.Add(1)", ""), 3, 2, "`y` is not declared")
+	// A method must be called to be used.
+	expect_message(t, with_procs("c: Counter\n\tf := c.Get", COUNTER), 4, 9, "expected a value, got the method `Counter.Get`")
+	// Arguments and results follow the usual rules.
+	expect_message(t, with_procs("c: Counter\n\tc.Add()", COUNTER), 4, 8, "expected 1 argument to `Counter.Add`, got none")
+	expect_message(t, with_procs("c: Counter\n\tc.Add(\"x\")", COUNTER), 4, 8, "expected an `int`, got a `string`")
+	expect_message(t, with_procs("c: Counter\n\tc.Get()", COUNTER), 4, 2, "`Counter.Get` is a `func`, so its result must be used")
+	expect_message(t, with_procs("c: Counter\n\tx := c.Add(1)", COUNTER), 4, 7, "expected a value, got a call that returns nothing")
 }

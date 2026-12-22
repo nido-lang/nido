@@ -44,15 +44,26 @@ Type :: struct {
 
 	// A struct's fields, in order, and its declaration. `cyclic` marks a
 	// struct that contains itself, which has been reported.
-	fields: [dynamic]Field,
-	decl:   ^ast.Struct_Decl,
-	cyclic: bool,
+	fields:  [dynamic]Field,
+	methods: [dynamic]^ast.Proc_Decl, // in the order declared
+	decl:    ^ast.Struct_Decl,
+	cyclic:  bool,
 }
 
 Field :: struct {
 	name: string,
 	pos:  lexer.Pos,
 	type: ^Type,
+}
+
+// find_method returns a struct's method by name, or nil.
+find_method :: proc(t: ^Type, name: string) -> ^ast.Proc_Decl {
+	for m in t.methods {
+		if m.name.name == name {
+			return m
+		}
+	}
+	return nil
 }
 
 // find_field returns a struct's field by name, and its index, or nil.
@@ -235,6 +246,7 @@ Entity :: struct {
 	immutable: bool,           // a variable declared with `::`
 	loop_var:  bool,           // a range loop's variable, which can't be assigned
 	param:     bool,           // a proc's parameter, which can't be assigned
+	is_self:   bool,           // a method's `self`: the address of its value, in argument 0
 	local:     int,            // a variable: its index among its proc's locals, or a parameter's among the parameters
 	decl:      ^ast.Var_Decl,  // variables and constants declared in the source
 	proc_decl: ^ast.Proc_Decl, // procs
@@ -301,6 +313,7 @@ Info :: struct {
 	loop_vars: map[^ast.For_Stmt]^Entity,         // each range loop's variable
 	procs:  map[string]^ast.Proc_Decl,           // every proc in the file, by name
 	structs: [dynamic]^Type,                     // every struct type, in the order declared
+	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
 }
 
 // type_of returns an expression's type, or nil if it wasn't checked.
@@ -349,6 +362,10 @@ Checker :: struct {
 	// worked out, outermost first, to catch a result that depends on itself.
 	inferring: [dynamic]^ast.Proc_Decl,
 	inferred:  map[^ast.Proc_Decl]bool,
+
+	// Methods whose type or name is wrong, which are reported once and
+	// otherwise skipped.
+	broken_methods: map[^ast.Proc_Decl]bool,
 }
 
 // check_file checks a whole program. The results and error messages are
@@ -371,6 +388,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	info.loop_vars = make(map[^ast.For_Stmt]^Entity, allocator)
 	info.procs = make(map[string]^ast.Proc_Decl, allocator)
 	info.structs = make([dynamic]^Type, allocator)
+	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
 
 	c := Checker {
 		info      = info,
@@ -382,6 +400,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		broken    = make(map[^ast.For_Stmt]bool, allocator),
 		inferring = make([dynamic]^ast.Proc_Decl, allocator),
 		inferred  = make(map[^ast.Proc_Decl]bool, allocator),
+		broken_methods = make(map[^ast.Proc_Decl]bool, allocator),
 	}
 	c.universe = new_scope(&c, nil)
 	Builtin_Type :: struct {
@@ -404,8 +423,14 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		resolve_fields(&c, t)
 	}
 	check_struct_cycles(&c)
+	// Methods, once every struct has its fields.
 	for decl in file.decls {
-		if d, is_proc := decl.(^ast.Proc_Decl); is_proc {
+		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && d.receiver != nil {
+			collect_method(&c, d)
+		}
+	}
+	for decl in file.decls {
+		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && !c.broken_methods[d] {
 			check_signature(&c, d)
 		}
 	}
@@ -429,7 +454,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		}
 	}
 	for decl in file.decls {
-		if d, is_proc := decl.(^ast.Proc_Decl); is_proc {
+		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && !c.broken_methods[d] {
 			check_proc(&c, d)
 		}
 	}
@@ -501,6 +526,9 @@ collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
 	for decl in file.decls {
 		switch d in decl {
 		case ^ast.Proc_Decl:
+			if d.receiver != nil {
+				continue // methods are added to their struct later
+			}
 			e := new_entity(c, .Proc, d.name.name, d.pos, nil)
 			e.proc_decl = d
 			if declare(c, c.file_scope, e) {
@@ -528,6 +556,44 @@ collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
 			}
 		}
 	}
+}
+
+// collect_method adds a method to its struct. The type must be a struct, and
+// the name must not repeat one of its fields or methods; otherwise the
+// method is reported and skipped.
+collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
+	c.broken_methods[d] = true
+	entity := lookup(c.file_scope, d.receiver.name)
+	if entity == nil {
+		errorf(c, d.receiver.pos, "`%s` is not declared", d.receiver.name)
+		return
+	}
+	c.info.uses[d.receiver] = entity
+	if entity.kind != .Type || entity.type.kind != .Struct {
+		errorf(c, d.receiver.pos, "expected a struct before `.%s`, got %s", d.name.name, describe_entity(c, entity))
+		return
+	}
+	t := entity.type
+	if f, _ := find_field(t, d.name.name); f != nil {
+		errorf(c, d.name.pos, "`%s` already has a field `%s`", t.name, d.name.name)
+		return
+	}
+	if find_method(t, d.name.name) != nil {
+		errorf(c, d.name.pos, "`%s.%s` is already declared", t.name, d.name.name)
+		return
+	}
+	append(&t.methods, d)
+	c.info.receivers[d] = t
+	delete_key(&c.broken_methods, d)
+}
+
+// proc_name names a proc for error messages: `Deposit`, or for a method
+// `Account.Deposit`.
+proc_name :: proc(c: ^Checker, d: ^ast.Proc_Decl) -> string {
+	if d.receiver == nil {
+		return d.name.name
+	}
+	return strings.concatenate({d.receiver.name, ".", d.name.name}, c.allocator)
 }
 
 // resolve_fields works out a struct's field types, once every type at the
@@ -654,7 +720,7 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		}
 		e := new_entity(c, .Variable, param.name.name, param.name.pos, t)
 		e.param = true
-		e.local = i
+		e.local = i + 1 if d.receiver != nil else i // a method's `self` is argument 0
 		append(&params, e)
 	}
 	c.info.params[d] = params
@@ -698,7 +764,7 @@ check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		check_statement(c, stmt)
 	}
 	if len(d.results) > 0 && !is_terminating_block(c, d.body) {
-		errorf(c, d.body.end, "missing `return` at the end of `%s`", d.name.name)
+		errorf(c, d.body.end, "missing `return` at the end of `%s`", proc_name(c, d))
 	}
 	c.scope = c.file_scope
 	c.proc_decl = nil
@@ -710,6 +776,11 @@ enter_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	c.info.locals[d] = make([dynamic]^Entity, c.allocator)
 	c.proc_decl = d
 	c.scope = new_scope(c, c.file_scope)
+	if t := c.info.receivers[d]; t != nil {
+		self := new_entity(c, .Variable, "self", d.pos, t)
+		self.is_self = true
+		declare(c, c.scope, self)
+	}
 	for param in c.info.params[d] {
 		declare(c, c.scope, param)
 	}
@@ -757,10 +828,10 @@ infer_result :: proc(c: ^Checker, d: ^ast.Proc_Decl) -> ^Type {
 		// A cycle: report it once, at the proc where it starts.
 		b := strings.builder_make(c.allocator)
 		for q in c.inferring[i:] {
-			fmt.sbprintf(&b, "`%s` -> ", q.name.name)
+			fmt.sbprintf(&b, "`%s` -> ", proc_name(c, q))
 		}
-		fmt.sbprintf(&b, "`%s`", d.name.name)
-		errorf(c, d.pos, "the result type of `%s` depends on itself: %s", d.name.name, strings.to_string(b))
+		fmt.sbprintf(&b, "`%s`", proc_name(c, d))
+		errorf(c, d.pos, "the result type of `%s` depends on itself: %s", proc_name(c, d), strings.to_string(b))
 		for q in c.inferring[i:] {
 			c.info.results[q] = t_invalid
 			c.inferred[q] = true
@@ -781,7 +852,7 @@ infer_result :: proc(c: ^Checker, d: ^ast.Proc_Decl) -> ^Type {
 		return t_invalid // marked invalid by a cycle found inside
 	}
 	if t != nil && t != t_invalid && is_public(d.name.name) {
-		errorf(c, d.pos, "`%s` is public, so its result type must be written after `->`", d.name.name)
+		errorf(c, d.pos, "`%s` is public, so its result type must be written after `->`", proc_name(c, d))
 	}
 	c.inferred[d] = true
 	c.info.results[d] = t
@@ -861,7 +932,7 @@ check_return :: proc(c: ^Checker, s: ^ast.Return_Stmt) {
 	result := c.info.results[c.proc_decl]
 	if result == nil {
 		if len(s.values) > 0 {
-			errorf(c, ast.expr_pos(s.values[0]), "expected no value after `return`: `%s` has no results", c.proc_decl.name.name)
+			errorf(c, ast.expr_pos(s.values[0]), "expected no value after `return`: `%s` has no results", proc_name(c, c.proc_decl))
 		}
 		return
 	}
@@ -923,7 +994,7 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 			// A func has no side effects, so a call that drops its result
 			// can't do anything.
 			if target, is_proc := c.info.calls[call].(^ast.Proc_Decl); is_proc && target.is_func && result_of(c, target) != nil {
-				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", target.name.name)
+				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", proc_name(c, target))
 			}
 		}
 	case ^ast.Var_Decl:
@@ -1324,7 +1395,11 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 			}
 			e := lookup(c.scope, n.name)
 			if e == nil {
-				errorf(c, n.pos, "`%s` is not declared", n.name)
+				if n.name == "self" {
+					error_at(c, n.pos, "`self` can only be used inside a method")
+				} else {
+					errorf(c, n.pos, "`%s` is not declared", n.name)
+				}
 				continue
 			}
 			c.info.uses[n] = e
@@ -1365,7 +1440,51 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 // check_field_changeable reports whether a field such as `a.Opened.Day`
 // can be assigned: the variable it belongs to must be one that can change.
 check_field_changeable :: proc(c: ^Checker, sel: ^ast.Selector_Expr, op_text: string) -> bool {
-	root := sel.expr
+	switch why, root := why_unchangeable(c, sel.expr); why {
+	case .Changeable:
+		return true
+	case .Reported:
+	case .Loop_Var, .Param, .Immutable:
+		errorf(c, sel.pos, "`%s` can't be changed: `%s` %s", selector_text(c, sel), root, unchangeable_text[why])
+	case .Self_In_Func:
+		errorf(c, sel.pos, "`%s` can't be changed in a `func`", selector_text(c, sel))
+	case .Call_Result:
+		error_at(c, sel.pos, "a field of a call's result can't be changed")
+	case .Not_Variable:
+		errorf(c, sel.pos, "expected a variable on the left of `%s`", op_text)
+	}
+	return false
+}
+
+// Why a struct value can't be changed, as worked out by why_unchangeable.
+Unchangeable :: enum u8 {
+	Changeable,
+	Reported,     // it already had an error
+	Loop_Var,
+	Param,
+	Immutable,    // declared with `::`
+	Self_In_Func, // `self` in a `func` method
+	Call_Result,
+	Not_Variable, // a literal, a conditional expression and so on
+}
+
+unchangeable_text := [Unchangeable]string {
+	.Changeable   = "",
+	.Reported     = "",
+	.Loop_Var     = "is a loop variable",
+	.Param        = "is a parameter",
+	.Immutable    = "is declared with `::`",
+	.Self_In_Func = "",
+	.Call_Result  = "",
+	.Not_Variable = "",
+}
+
+// why_unchangeable works out whether a struct value, such as `a` or
+// `a.Opened`, can be changed in place: it must be a variable that can
+// change, or a field of one at any depth. It also returns the variable's
+// name.
+why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
+	root := e
 	for {
 		inner, is_sel := root.(^ast.Selector_Expr)
 		if !is_sel {
@@ -1375,25 +1494,21 @@ check_field_changeable :: proc(c: ^Checker, sel: ^ast.Selector_Expr, op_text: st
 	}
 	#partial switch n in root {
 	case ^ast.Ident:
-		e := c.info.uses[n]
-		if e == nil || e.kind != .Variable {
-			return false // already reported
+		entity := c.info.uses[n]
+		if entity == nil || entity.kind != .Variable {
+			return .Reported, n.name
 		}
-		why: string
 		switch {
-		case e.loop_var:  why = "is a loop variable"
-		case e.param:     why = "is a parameter"
-		case e.immutable: why = "is declared with `::`"
-		case:
-			return true
+		case entity.is_self:   return .Self_In_Func if in_func(c) else .Changeable, n.name
+		case entity.loop_var:  return .Loop_Var, n.name
+		case entity.param:     return .Param, n.name
+		case entity.immutable: return .Immutable, n.name
 		}
-		errorf(c, sel.pos, "`%s` can't be changed: `%s` %s", selector_text(c, sel), n.name, why)
+		return .Changeable, n.name
 	case ^ast.Call_Expr:
-		error_at(c, sel.pos, "a field of a call's result can't be changed")
-	case:
-		errorf(c, sel.pos, "expected a variable on the left of `%s`", op_text)
+		return .Call_Result, ""
 	}
-	return false
+	return .Not_Variable, ""
 }
 
 // selector_text writes a chain of names such as `a.Opened.Day`, for error
@@ -1416,6 +1531,8 @@ check_changeable :: proc(c: ^Checker, id: ^ast.Ident, e: ^Entity, op_text: strin
 		errorf(c, id.pos, "`%s` can't be changed: it is a `const`", id.name)
 	case e.kind != .Variable:
 		errorf(c, id.pos, "expected a variable on the left of `%s`, got %s", op_text, describe_entity(c, e))
+	case e.is_self:
+		error_at(c, id.pos, "`self` can't be assigned; only its fields can be changed")
 	case e.loop_var:
 		errorf(c, id.pos, "`%s` can't be changed: it is a loop variable", id.name)
 	case e.param:
@@ -1470,12 +1587,8 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 
 	case ^ast.Selector_Expr:
 		pkg, is_ident := callee.expr.(^ast.Ident)
-		if !is_ident {
-			break
-		}
-		if !(pkg.name in c.fmt_names) {
-			errorf(c, pkg.pos, "`%s` is not an imported package", pkg.name)
-			return false
+		if !is_ident || !(pkg.name in c.fmt_names) || lookup(c.scope, pkg.name) != nil {
+			return check_method_call(c, call, callee)
 		}
 		if callee.field.name != "Println" {
 			error_at(c, callee.pos, "only `Println` from core:fmt is supported in this version of Nido")
@@ -1498,6 +1611,58 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 	return false
 }
 
+// check_method_call checks `value.Method(args)`. A `proc` method may change
+// the value, so the value must be a variable that can change, or a field of
+// one.
+check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr) -> bool {
+	t := check_value(c, callee.expr)
+	if t == t_invalid {
+		return false
+	}
+	if t == t_zero {
+		error_at(c, ast.expr_pos(callee.expr), ZERO_HAS_NO_TYPE)
+		return false
+	}
+	name := callee.field.name
+	if t.kind != .Struct {
+		errorf(c, ast.expr_pos(callee.expr), "expected a struct before `.%s`, got %s", name, a_type(c, t))
+		return false
+	}
+	m := find_method(t, name)
+	if m == nil {
+		if f, _ := find_field(t, name); f != nil {
+			errorf(c, callee.field.pos, "expected a proc to call, got the field `%s.%s`", t.name, name)
+		} else {
+			errorf(c, callee.field.pos, "`%s` has no field or method `%s`", t.name, name)
+		}
+		return false
+	}
+	if in_func(c) && !m.is_func {
+		errorf(c, callee.pos, "`%s` is a `proc`, and a `func` can only call `func`s", proc_name(c, m))
+		return false
+	}
+	if !m.is_func {
+		switch why, root := why_unchangeable(c, callee.expr); why {
+		case .Changeable:
+		case .Reported:
+			return false
+		case .Loop_Var, .Param, .Immutable:
+			errorf(c, callee.pos, "the `proc` method `%s` can't be called on `%s`: `%s` %s", name, selector_text(c, callee.expr), root, unchangeable_text[why])
+			return false
+		case .Self_In_Func:
+			return false // reported above: a `func` can't call a `proc`
+		case .Call_Result:
+			errorf(c, callee.pos, "the `proc` method `%s` can't be called on a call's result", name)
+			return false
+		case .Not_Variable:
+			errorf(c, callee.pos, "the `proc` method `%s` can only be called on a variable", name)
+			return false
+		}
+	}
+	c.info.calls[call] = m
+	return check_arguments(c, call, m)
+}
+
 // in_func reports whether the code being checked is in a `func`.
 in_func :: proc(c: ^Checker) -> bool {
 	return c.proc_decl != nil && c.proc_decl.is_func
@@ -1513,7 +1678,7 @@ check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) ->
 		if len(call.args) > len(params) {
 			pos = ast.expr_pos(call.args[len(params)])
 		}
-		errorf(c, pos, "expected %s to `%s`, got %s", count_of(c, len(params), "argument"), d.name.name, number_or_none(c, len(call.args)))
+		errorf(c, pos, "expected %s to `%s`, got %s", count_of(c, len(params), "argument"), proc_name(c, d), number_or_none(c, len(call.args)))
 		return false
 	}
 	ok := true
@@ -1738,7 +1903,11 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		entity := lookup(c.scope, n.name)
 		if entity == nil {
-			errorf(c, n.pos, "`%s` is not declared", n.name)
+			if n.name == "self" {
+				error_at(c, n.pos, "`self` can only be used inside a method")
+			} else {
+				errorf(c, n.pos, "`%s` is not declared", n.name)
+			}
 			return t_invalid
 		}
 		c.info.uses[n] = entity
@@ -1890,7 +2059,11 @@ check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 	}
 	f, _ := find_field(t, n.field.name)
 	if f == nil {
-		errorf(c, n.field.pos, "`%s` has no field `%s`", t.name, n.field.name)
+		if find_method(t, n.field.name) != nil {
+			errorf(c, n.field.pos, "expected a value, got the method `%s.%s`", t.name, n.field.name)
+		} else {
+			errorf(c, n.field.pos, "`%s` has no field `%s`", t.name, n.field.name)
+		}
 		return t_invalid
 	}
 	return f.type

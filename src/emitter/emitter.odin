@@ -98,8 +98,8 @@ emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator 
 	first := true
 	for decl in file.decls {
 		d, is_proc := decl.(^ast.Proc_Decl)
-		if !is_proc {
-			continue
+		if !is_proc || d.receiver != nil {
+			continue // methods are written with their struct
 		}
 		if !first {
 			strings.write_byte(&e.b, '\n')
@@ -212,6 +212,10 @@ write_struct :: proc(e: ^Emitter, t: ^checker.Type) {
 		write_name(e, f.name)
 		strings.write_byte(&e.b, '\n')
 	}
+	for m in t.methods {
+		strings.write_byte(&e.b, '\n')
+		write_method(e, m)
+	}
 	strings.write_string(&e.b, "}\n")
 }
 
@@ -222,8 +226,9 @@ write_type_name :: proc(e: ^Emitter, t: ^checker.Type) {
 	write_name(e, t.name)
 }
 
-// write_method writes one proc as a static method. Public procs are
-// `public`; the rest are `assembly` (internal).
+// write_method writes one proc as a static method, or a method as an
+// instance method of its struct, whose `self` is the value's address in
+// argument 0. Public names are `public`; the rest are `assembly` (internal).
 write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	e.body = strings.builder_make(e.allocator)
 	e.stack, e.max_stack, e.next_label = 0, 0, 0
@@ -250,7 +255,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	strings.write_string(&e.b, "  .method ")
 	strings.write_string(&e.b, access)
 	result := e.info.results[d]
-	strings.write_string(&e.b, " static ")
+	strings.write_string(&e.b, " instance " if d.receiver != nil else " static ")
 	strings.write_string(&e.b, il_type(e, result) if result != nil else "void")
 	strings.write_byte(&e.b, ' ')
 	write_name(e, name)
@@ -846,6 +851,10 @@ write_range_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	switch target in e.info.calls[call] {
 	case ^ast.Proc_Decl:
+		if target.receiver != nil {
+			write_method_call(e, call, target)
+			return
+		}
 		for arg in call.args {
 			write_expr(e, arg)
 		}
@@ -878,6 +887,46 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	case:
 		panic("emitter: a call the checker didn't resolve")
 	}
+}
+
+// write_method_call writes `value.Method(args)`: the value's address, then
+// the arguments, then the call. A value with no address of its own, such
+// as a call's result, is stored in a hidden local first.
+write_method_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, m: ^ast.Proc_Decl) {
+	receiver := call.callee.(^ast.Selector_Expr).expr
+	t := e.info.receivers[m]
+	if addressable(e, receiver) {
+		write_address(e, receiver)
+	} else {
+		write_expr(e, receiver)
+		temp := new_temp(e, e.proc_decl, "__receiver", t)
+		opf(e, -1, "stloc %d", temp)
+		opf(e, +1, "ldloca %d", temp)
+	}
+	for arg in call.args {
+		write_expr(e, arg)
+	}
+	params := e.info.params[m]
+	result := e.info.results[m]
+	b := strings.builder_make(e.allocator)
+	fmt.sbprintf(&b, "call instance %s %s::", il_type(e, result) if result != nil else "void", il_type(e, t))
+	write_quoted(&b, m.name.name)
+	strings.write_byte(&b, '(')
+	for param, i in params {
+		if i > 0 {
+			strings.write_string(&b, ", ")
+		}
+		strings.write_string(&b, il_type(e, param.type))
+	}
+	strings.write_byte(&b, ')')
+	op(e, strings.to_string(b), (1 if result != nil else 0) - len(params) - 1)
+}
+
+// write_quoted writes a name in single quotes into a builder.
+write_quoted :: proc(b: ^strings.Builder, name: string) {
+	strings.write_byte(b, '\'')
+	strings.write_string(b, name)
+	strings.write_byte(b, '\'')
 }
 
 // write_println writes fmt.Println: its arguments joined with spaces, then a
@@ -1057,6 +1106,12 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 	#partial switch n in expr {
 	case ^ast.Ident:
 		entity := e.info.uses[n]
+		if entity.is_self {
+			// `self` is an address; its value is copied out.
+			op(e, "ldarg 0", +1)
+			opf(e, 0, "ldobj %s", il_type(e, entity.type))
+			return
+		}
 		opf(e, +1, "%s %d", "ldarg" if entity.param else "ldloc", entity.local)
 
 	case ^ast.Basic_Lit:
@@ -1186,7 +1241,11 @@ write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 	#partial switch n in expr {
 	case ^ast.Ident:
 		entity := e.info.uses[n]
-		opf(e, +1, "%s %d", "ldarga" if entity.param else "ldloca", entity.local)
+		switch {
+		case entity.is_self: op(e, "ldarg 0", +1) // already an address
+		case entity.param:   opf(e, +1, "ldarga %d", entity.local)
+		case:                opf(e, +1, "ldloca %d", entity.local)
+		}
 	case ^ast.Selector_Expr:
 		write_address(e, n.expr)
 		opf(e, 0, "ldflda %s", field_ref(e, n))

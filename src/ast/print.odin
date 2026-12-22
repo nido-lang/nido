@@ -40,6 +40,10 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 		write_var_decl(b, d)
 	case ^Proc_Decl:
 		strings.write_string(b, "(func " if d.is_func else "(proc ")
+		if d.receiver != nil {
+			strings.write_string(b, d.receiver.name)
+			strings.write_byte(b, '.')
+		}
 		strings.write_string(b, d.name.name if d.name != nil else "<nil>")
 		if len(d.params) > 0 {
 			// (params (a int) (b int))

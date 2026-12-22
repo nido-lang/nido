@@ -800,3 +800,22 @@ struct_literal_errors :: proc(t: ^testing.T) {
 	expect_message(t, in_main("d := Date{Year = }"), 2, 19, "expected an expression, got `}`")
 	expect_message(t, in_main("d := Date{1,"), 3, 1, "expected an expression, got `;`")
 }
+
+@(test)
+method_declarations :: proc(t: ^testing.T) {
+	// Trees: (proc Type.Name …), like any other proc; `self` is a name.
+	expect_ast(t, "Account.Deposit :: proc(cents: i64)\n\tself.balance += cents\n\tself.Log()\n;",
+		"(file (proc Account.Deposit (params (cents i64)) (+= (. self balance) cents) (call (. self Log))))")
+	expect_ast(t, "Date.Next :: func() -> Date => self", "(file (func Date.Next (result Date) (=> self)))")
+	expect_ast(t, "Main :: proc()\n\tx := self\n;", main_tree("(var x = self)"))
+}
+
+@(test)
+method_declaration_errors :: proc(t: ^testing.T) {
+	expect_message(t, "Date. :: proc()\n;", 1, 7, "expected a method name after `Date.`, got `::`")
+	expect_message(t, "Date.Next proc()\n;", 1, 11, "expected `::` after `Date.Next`, got `proc`")
+	expect_message(t, "Date.Next :: 5\n;", 1, 14, "expected `proc` or `func` after `Date.Next ::`, got `5`")
+	// A broken header skips its body; the next method still parses.
+	expect_recovery(t, "A.B proc()\n\tf()\n;\nC.D :: proc()\n;", "(file (proc C.D))", {{1, 5}})
+	expect_message(t, "Date.Next :: proc()\n\tf()", 2, 5, "expected `;` to close the body of `Date.Next` from line 1, got the end of the file")
+}
