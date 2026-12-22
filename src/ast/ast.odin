@@ -55,14 +55,15 @@ Var_Kind :: enum u8 {
 	Constant,  // const x := 5, const x: int = 5
 }
 
-// A variable or constant declaration. `type` is nil when it is inferred from
-// the value, and `value` is nil when there is none (the zero value).
+// A variable or constant declaration: `a, b := 1, 2`. `type` is nil when it
+// is inferred from the values, and `values` is empty when there are none
+// (the zero value). A constant has exactly one name.
 Var_Decl :: struct {
-	pos:   Pos, // start of the declaration: the name, or `const`
-	kind:  Var_Kind,
-	name:  ^Ident,
-	type:  Expr,
-	value: Expr,
+	pos:    Pos, // start of the declaration: the first name, or `const`
+	kind:   Var_Kind,
+	names:  [dynamic]^Ident,
+	type:   Expr,
+	values: [dynamic]Expr,
 }
 
 // --- Statements -------------------------------------------------------------
@@ -126,12 +127,13 @@ If_Stmt :: struct {
 	else_block: ^Block,   // `else`
 }
 
-// target op value, where op is `=` or a compound form such as `+=`.
+// targets op values, where op is `=` or a compound form such as `+=`. A
+// compound form has exactly one target and one value.
 Assign_Stmt :: struct {
-	pos:    Pos,         // start of `target`
-	op:     lexer.Token, // the operator token, with its position
-	target: Expr,
-	value:  Expr,
+	pos:     Pos,         // start of the first target
+	op:      lexer.Token, // the operator token, with its position
+	targets: [dynamic]Expr,
+	values:  [dynamic]Expr,
 }
 
 // An expression used as a statement. The checker requires it to be a call.

@@ -231,7 +231,7 @@ Info :: struct {
 	values: map[rawptr]Constant,                  // each constant expression's value
 	calls:  map[^ast.Call_Expr]Call_Target,      // what each call refers to
 	uses:   map[^ast.Ident]^Entity,              // what each name in an expression refers to
-	defs:   map[^ast.Var_Decl]^Entity,           // what each declaration declares
+	defs:   map[^ast.Ident]^Entity,              // what each name in a declaration declares, or reuses; none for `_`
 	locals: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's local variables, in order
 	params: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's parameters, in order
 	results: map[^ast.Proc_Decl]^Type,           // each proc's result type; nil if it returns nothing
@@ -298,7 +298,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	info.values = make(map[rawptr]Constant, allocator)
 	info.calls = make(map[^ast.Call_Expr]Call_Target, allocator)
 	info.uses = make(map[^ast.Ident]^Entity, allocator)
-	info.defs = make(map[^ast.Var_Decl]^Entity, allocator)
+	info.defs = make(map[^ast.Ident]^Entity, allocator)
 	info.locals = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.params = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.results = make(map[^ast.Proc_Decl]^Type, allocator)
@@ -353,7 +353,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	// Top-level constants, in any order; each is resolved when first needed.
 	for decl in file.decls {
 		if d, is_var := decl.(^ast.Var_Decl); is_var && d.kind == .Constant {
-			if e := info.defs[d]; e != nil {
+			if e := info.defs[d.names[0]]; e != nil {
 				resolve_constant(&c, e)
 			}
 		}
@@ -393,6 +393,9 @@ new_entity :: proc(c: ^Checker, kind: Entity_Kind, name: string, pos: lexer.Pos,
 // declare adds an entity to a scope, reporting a name already declared in
 // that same scope. A name may shadow one from an outer scope.
 declare :: proc(c: ^Checker, scope: ^Scope, e: ^Entity) -> bool {
+	if e.name == "_" {
+		return true // `_` is never declared, so it can't be read
+	}
 	if e.name in scope.names {
 		errorf(c, e.pos, "`%s` is already declared", e.name)
 		return false
@@ -435,13 +438,14 @@ collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
 			}
 		case ^ast.Var_Decl:
 			if d.kind != .Constant {
-				error_at(c, d.name.pos, "global variables are not supported in this version of Nido")
+				error_at(c, d.names[0].pos, "global variables are not supported in this version of Nido")
 				continue
 			}
-			e := new_entity(c, .Constant, d.name.name, d.name.pos, nil)
+			name := d.names[0]
+			e := new_entity(c, .Constant, name.name, name.pos, nil)
 			e.decl = d
 			if declare(c, c.file_scope, e) {
-				c.info.defs[d] = e
+				c.info.defs[name] = e
 			}
 		}
 	}
@@ -892,72 +896,125 @@ check_if :: proc(c: ^Checker, s: ^ast.If_Stmt) {
 	}
 }
 
-// check_local_decl checks a declaration inside a proc. The value is checked
-// before the name is declared, so `x := x + 1` can't refer to itself.
+// check_local_decl checks a declaration inside a proc. The values are
+// checked before any name is declared, so `x := x + 1` can't refer to
+// itself and `x, y := y, x` uses the outer names.
 check_local_decl :: proc(c: ^Checker, d: ^ast.Var_Decl) {
-	t, value, ok := check_declaration_value(c, d)
-	if !ok {
-		t = t_invalid
-	}
-
-	e: ^Entity
 	if d.kind == .Constant {
-		e = new_entity(c, .Constant, d.name.name, d.name.pos, t)
+		t, value, ok := check_declaration_value(c, d)
+		name := d.names[0]
+		e := new_entity(c, .Constant, name.name, name.pos, t if ok else t_invalid)
 		e.value = value
 		e.resolved = true
-	} else {
-		e = new_entity(c, .Variable, d.name.name, d.name.pos, t)
+		e.decl = d
+		if declare(c, c.scope, e) {
+			c.info.defs[name] = e
+		}
+		return
+	}
+
+	declared: ^Type
+	if d.type != nil {
+		declared = resolve_type(c, d.type)
+	}
+	value_types := make([]^Type, len(d.values), c.allocator)
+	for value, i in d.values {
+		value_types[i] = check_value(c, value)
+	}
+	counts_match := len(d.values) == 0 || len(d.values) == len(d.names)
+	if !counts_match {
+		// Too many: at the first extra value. Too few: at the declaration.
+		pos := d.pos if len(d.values) < len(d.names) else ast.expr_pos(d.values[len(d.names)])
+		errorf(c, pos, "expected %d values, got %d", len(d.names), len(d.values))
+	}
+
+	// A `:=` with several names may reuse names declared in this same scope,
+	// as long as one is new (NIDO_DESIGN.md, "Declarations").
+	may_reuse := d.kind == .Variable && d.type == nil && len(d.names) > 1
+	new_names := 0
+	for name, i in d.names {
+		if name.name == "_" {
+			if counts_match && len(d.values) > 0 {
+				value_type_for(c, d.values[i], value_types[i], declared)
+			}
+			continue
+		}
+		repeated := false
+		for earlier in d.names[:i] {
+			if earlier.name == name.name {
+				repeated = true
+			}
+		}
+		if repeated {
+			errorf(c, name.pos, "`%s` is already declared", name.name)
+			continue
+		}
+		if existing, found := c.scope.names[name.name]; found && may_reuse {
+			c.info.defs[name] = existing
+			if check_changeable(c, name, existing, ":=") && counts_match {
+				assign_to(c, d.values[i], value_types[i], existing.type)
+			}
+			continue
+		}
+
+		t := declared if declared != nil else t_invalid
+		if counts_match && len(d.values) > 0 {
+			t = value_type_for(c, d.values[i], value_types[i], declared)
+		}
+		e := new_entity(c, .Variable, name.name, name.pos, t)
 		e.immutable = d.kind == .Immutable
+		e.decl = d
 		locals := &c.info.locals[c.proc_decl]
 		e.local = len(locals)
 		append(locals, e)
+		new_names += 1
+		if declare(c, c.scope, e) {
+			c.info.defs[name] = e
+		}
 	}
-	e.decl = d
-	if declare(c, c.scope, e) {
-		c.info.defs[d] = e
+	if new_names == 0 && (may_reuse || len(d.names) == 1) && d.kind == .Variable && d.type == nil {
+		error_at(c, d.pos, "there are no new names on the left of `:=`")
 	}
 }
 
-// check_declaration_value works out a declaration's type from its declared
-// type and its value. A constant must have a value known at compile time; a
-// constant without a declared type keeps an untyped value untyped.
+// value_type_for works out the type a declared name gets from its value of
+// type `vt`: the declared type if there is one, or the value's own.
+value_type_for :: proc(c: ^Checker, value: ast.Expr, vt, declared: ^Type) -> ^Type {
+	if vt == t_invalid || declared == t_invalid {
+		return t_invalid
+	}
+	if declared != nil {
+		return assign_to(c, value, vt, declared)
+	}
+	return use_value(c, value, vt)
+}
+
+// check_declaration_value works out a constant's type from its declared
+// type and its value, which must be known at compile time. A constant
+// without a declared type keeps an untyped value untyped.
 check_declaration_value :: proc(c: ^Checker, d: ^ast.Var_Decl) -> (t: ^Type, value: Constant, ok: bool) {
 	declared: ^Type
 	if d.type != nil {
 		declared = resolve_type(c, d.type)
 	}
-	if d.value == nil {
-		// `x: int`: the zero value.
-		return declared, nil, declared != nil && declared != t_invalid
-	}
-
-	vt := check_value(c, d.value)
+	v := d.values[0]
+	vt := check_value(c, v)
 	if vt == t_invalid || declared == t_invalid {
 		return t_invalid, nil, false
 	}
 	if vt == t_zero && declared == nil {
-		error_at(c, ast.expr_pos(d.value), ZERO_HAS_NO_TYPE)
+		error_at(c, ast.expr_pos(v), ZERO_HAS_NO_TYPE)
 		return t_invalid, nil, false
 	}
-	switch {
-	case declared != nil:
-		t = assign_to(c, d.value, vt, declared)
-	case d.kind == .Constant:
-		t = vt
-	case:
-		t = use_value(c, d.value, vt)
-	}
+	t = assign_to(c, v, vt, declared) if declared != nil else vt
 	if t == t_invalid {
 		return t_invalid, nil, false
 	}
-
-	if d.kind == .Constant {
-		v, is_constant := value_of(c.info, d.value)
-		if !is_constant {
-			error_at(c, ast.expr_pos(d.value), "the value of a `const` must be known at compile time")
-			return t_invalid, nil, false
-		}
-		value = v
+	is_constant: bool
+	value, is_constant = value_of(c.info, v)
+	if !is_constant {
+		error_at(c, ast.expr_pos(v), "the value of a `const` must be known at compile time")
+		return t_invalid, nil, false
 	}
 	return t, value, true
 }
@@ -1002,54 +1059,77 @@ assign_to :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 	return target
 }
 
-// check_assign checks `target = value` and the compound forms such as `+=`.
+// check_assign checks `a, b = x, y` and the compound forms such as `+=`.
+// All values are checked first, as they are all worked out before any is
+// stored.
 check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
-	vt := check_value(c, a.value)
+	value_types := make([]^Type, len(a.values), c.allocator)
+	for value, i in a.values {
+		value_types[i] = check_value(c, value)
+	}
+	if len(a.values) != len(a.targets) {
+		pos := ast.expr_pos(a.values[len(a.targets)]) if len(a.values) > len(a.targets) else a.pos
+		errorf(c, pos, "expected %d values, got %d", len(a.targets), len(a.values))
+		return
+	}
 
-	id, is_ident := a.target.(^ast.Ident)
-	if !is_ident {
-		errorf(c, ast.expr_pos(a.target), "expected a variable on the left of `%s`", a.op.text)
-		return
+	for target, i in a.targets {
+		value, vt := a.values[i], value_types[i]
+		id, is_ident := target.(^ast.Ident)
+		if !is_ident {
+			errorf(c, ast.expr_pos(target), "expected a variable on the left of `%s`", a.op.text)
+			continue
+		}
+		if id.name == "_" && a.op.kind == .Eq {
+			use_value(c, value, vt) // `_ = v` discards v
+			continue
+		}
+		e := lookup(c.scope, id.name)
+		if e == nil {
+			errorf(c, id.pos, "`%s` is not declared", id.name)
+			continue
+		}
+		c.info.uses[id] = e
+		if !check_changeable(c, id, e, a.op.text) {
+			continue
+		}
+		if vt == t_invalid || e.type == t_invalid {
+			continue
+		}
+		c.info.types[id] = e.type
+
+		if a.op.kind == .Eq {
+			assign_to(c, value, vt, e.type)
+			continue
+		}
+		// `x += v` is checked as `x + v`, which must give the variable's type.
+		op := a.op
+		op.kind = compound_base(a.op.kind)
+		result := check_binary_types(c, op.kind, a.op.text, target, e.type, value, vt)
+		if result != t_invalid && result != e.type {
+			errorf(c, ast.expr_pos(value), "expected %s, got %s", a_type(c, e.type), a_type(c, result))
+		}
 	}
-	e := lookup(c.scope, id.name)
-	if e == nil {
-		errorf(c, id.pos, "`%s` is not declared", id.name)
-		return
-	}
-	c.info.uses[id] = e
+}
+
+// check_changeable reports whether the name `id`, referring to `e`, can be
+// assigned, and reports why not.
+check_changeable :: proc(c: ^Checker, id: ^ast.Ident, e: ^Entity, op_text: string) -> bool {
 	switch {
 	case e.kind == .Constant:
 		errorf(c, id.pos, "`%s` can't be changed: it is a `const`", id.name)
-		return
 	case e.kind != .Variable:
-		errorf(c, id.pos, "expected a variable on the left of `%s`, got %s", a.op.text, describe_entity(c, e))
-		return
+		errorf(c, id.pos, "expected a variable on the left of `%s`, got %s", op_text, describe_entity(c, e))
 	case e.loop_var:
 		errorf(c, id.pos, "`%s` can't be changed: it is a loop variable", id.name)
-		return
 	case e.param:
 		errorf(c, id.pos, "`%s` can't be changed: it is a parameter", id.name)
-		return
 	case e.immutable:
 		errorf(c, id.pos, "`%s` can't be changed: it is declared with `::`", id.name)
-		return
+	case:
+		return true
 	}
-	if vt == t_invalid || e.type == t_invalid {
-		return
-	}
-	c.info.types[id] = e.type
-
-	if a.op.kind == .Eq {
-		assign_to(c, a.value, vt, e.type)
-		return
-	}
-	// `x += v` is checked as `x + v`, which must give the variable's type.
-	op := a.op
-	op.kind = compound_base(a.op.kind)
-	result := check_binary_types(c, op.kind, a.op.text, a.target, e.type, a.value, vt)
-	if result != t_invalid && result != e.type {
-		errorf(c, ast.expr_pos(a.value), "expected %s, got %s", a_type(c, e.type), a_type(c, result))
-	}
+	return false
 }
 
 // compound_base is the operator a compound assignment applies: `+` for `+=`.
@@ -1322,6 +1402,10 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		return check_ternary(c, n)
 
 	case ^ast.Ident:
+		if n.name == "_" {
+			error_at(c, n.pos, "`_` can't be used as a value")
+			return t_invalid
+		}
 		entity := lookup(c.scope, n.name)
 		if entity == nil {
 			errorf(c, n.pos, "`%s` is not declared", n.name)

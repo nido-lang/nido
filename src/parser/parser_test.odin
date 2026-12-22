@@ -470,10 +470,38 @@ setup_declarations :: proc(t: ^testing.T) {
 }
 
 @(test)
+several_names :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("a, b := 1, 2"), main_tree("(var a, b = 1, 2)"))
+	expect_ast(t, in_main("a, b :: 1, \"x\""), main_tree(`(imm a, b = 1, "x")`))
+	expect_ast(t, in_main("a, b: int = 1, 2"), main_tree("(var a, b : int = 1, 2)"))
+	expect_ast(t, in_main("a, b: int"), main_tree("(var a, b : int)"))
+	expect_ast(t, in_main("a, b: int : 1, 2"), main_tree("(imm a, b : int = 1, 2)"))
+	// Values may continue on the next line after a comma.
+	expect_ast(t, in_main_lines("a, b := 1,", "\t\t2"), main_tree("(var a, b = 1, 2)"))
+	// Assignments, including swaps and `_`.
+	expect_ast(t, in_main("a, b = b, a"), main_tree("(= (a b) (b a))"))
+	expect_ast(t, in_main("_ = f()"), main_tree("(= _ (call f))"))
+	expect_ast(t, in_main("a, _ := f(), 2"), main_tree("(var a, _ = (call f), 2)"))
+	// Setups with several names: the last expression is the condition.
+	expect_ast(t, in_main("if a, b := 1, 2, a < b do g()"), main_tree("(if (var a, b = 1, 2) (< a b) ((call g)))"))
+	expect_ast(t, in_main("for n, m := 3, 4, i in 0..<n do g(i)"), main_tree("(for (var n, m = 3, 4) i in 0 ..< n ((call g i)))"))
+	expect_ast(t, in_main("for i, j := 0, 9, i < j do g()"), main_tree("(for (var i, j = 0, 9) (< i j) ((call g)))"))
+	expect_ast(t, in_main("if x: int, x == 0 do g()"), main_tree("(if (var x : int) (== x 0) ((call g)))"))
+}
+
+@(test)
+several_names_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main("const a, b := 1, 2"), 2, 9, "expected `:=` or `:` after `a`, got `,`")
+	expect_message(t, in_main("a, := 1, 2"), 2, 5, "expected an expression, got `:=`")
+	expect_message(t, in_main("a, b += 1, 2"), 2, 7, "`+=` can only change one variable")
+	expect_message(t, in_main("a, b"), 2, 6, "expected `=` or `:=` after the names, got a new line")
+}
+
+@(test)
 setup_declaration_errors :: proc(t: ^testing.T) {
 	expect_message(t, in_main_lines("if x := f()", ";"), 2, 13, "expected `,` and a condition after the setup of `if`, got a new line")
 	expect_message(t, in_main_lines("for i := 0 do g()"), 2, 13, "expected `,` and a condition after the setup of `for`, got `do`")
-	expect_message(t, in_main_lines("for i := 0, do g()"), 2, 14, "expected a condition or a range after the setup of `for`, got `do`")
+	expect_message(t, in_main_lines("for i := 0, do g()"), 2, 14, "expected an expression, got `do`")
 	// The old `setup do if` form is gone.
 	expect_message(t, in_main_lines("x := 1 do if x", ";"), 2, 9, "expected a new line after the statement, got `do`")
 }

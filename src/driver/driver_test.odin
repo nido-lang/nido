@@ -769,6 +769,43 @@ max_of :: func(a, b: int) => a > b ? a : b
 }
 
 @(test)
+build_and_run_several_names :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	a, b := 0, 1
+	for _ in 0..<10
+		a, b = b, a + b
+	;
+	fmt.Println("fib", a, b)
+	x, y, z := 1, "two", 3.5
+	fmt.Println(x, y, z)
+	x, w := x + 10, x
+	fmt.Println(x, w)
+	p, q: u8 = 250, 10
+	p, q = p + q, p - q
+	fmt.Println(p, q)
+	_, last := 1, 2
+	_ = last
+	if lo, hi := 3, 7, lo < hi do fmt.Println("in order", lo, hi)
+	for i, j := 0, 5, i < j
+		i += 1
+		j -= 1
+		fmt.Println(i, j)
+	;
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "fib 55 89\n1 two 3.5\n11 1\n4 240\nin order 3 7\n1 4\n2 3\n3 2\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

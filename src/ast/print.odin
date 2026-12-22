@@ -75,22 +75,32 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 	}
 }
 
-// write_var_decl prints `(var name : type = value)`, with `imm` for `::`
-// and `const` for a const; the type and the value appear only if given.
+// write_var_decl prints `(var a, b : type = 1, 2)`, with `imm` for `::`
+// and `const` for a const; the type and the values appear only if given.
 write_var_decl :: proc(b: ^strings.Builder, d: ^Var_Decl) {
 	switch d.kind {
 	case .Variable:  strings.write_string(b, "(var ")
 	case .Immutable: strings.write_string(b, "(imm ")
 	case .Constant:  strings.write_string(b, "(const ")
 	}
-	strings.write_string(b, d.name.name)
+	for name, i in d.names {
+		if i > 0 {
+			strings.write_string(b, ", ")
+		}
+		strings.write_string(b, name.name)
+	}
 	if d.type != nil {
 		strings.write_string(b, " : ")
 		write_expr(b, d.type)
 	}
-	if d.value != nil {
+	if len(d.values) > 0 {
 		strings.write_string(b, " = ")
-		write_expr(b, d.value)
+		for value, i in d.values {
+			if i > 0 {
+				strings.write_string(b, ", ")
+			}
+			write_expr(b, value)
+		}
 	}
 	strings.write_byte(b, ')')
 }
@@ -137,12 +147,13 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 	case ^Var_Decl:
 		write_var_decl(b, s)
 	case ^Assign_Stmt:
+		// (= a 1), or (= (a b) (b a)) with several targets.
 		strings.write_byte(b, '(')
 		strings.write_string(b, s.op.text)
 		strings.write_byte(b, ' ')
-		write_expr(b, s.target)
+		write_expr_list(b, s.targets[:])
 		strings.write_byte(b, ' ')
-		write_expr(b, s.value)
+		write_expr_list(b, s.values[:])
 		strings.write_byte(b, ')')
 	case ^If_Stmt:
 		write_if(b, s)
@@ -244,4 +255,21 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 	case:
 		strings.write_string(b, "<nil>")
 	}
+}
+
+// write_expr_list prints one expression as itself, and several in
+// parentheses: `(a b)`.
+write_expr_list :: proc(b: ^strings.Builder, list: []Expr) {
+	if len(list) == 1 {
+		write_expr(b, list[0])
+		return
+	}
+	strings.write_byte(b, '(')
+	for e, i in list {
+		if i > 0 {
+			strings.write_byte(b, ' ')
+		}
+		write_expr(b, e)
+	}
+	strings.write_byte(b, ')')
 }

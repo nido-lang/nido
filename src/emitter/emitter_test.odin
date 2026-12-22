@@ -244,6 +244,20 @@ expression_bodies_emit :: proc(t: ^testing.T) {
 	))
 }
 
+@(test)
+several_names_emit :: proc(t: ^testing.T) {
+	// Every value is pushed first, then stored from the last name back, so
+	// a swap needs no temporary; a value for `_` is popped.
+	src := "Main :: proc()\n\ta, b := 1, 2\n\ta, b = b, a\n\t_, c := 3, 4\n\t_ = c\n;"
+	expect_il(t, src, class_with(main_method(
+		"    .locals init (int32 'a', int32 'b', int32 'c')\n" +
+		"    ldc.i4 1\n    ldc.i4 2\n    stloc 1\n    stloc 0\n" +
+		"    ldloc 1\n    ldloc 0\n    stloc 1\n    stloc 0\n" +
+		"    ldc.i4 3\n    ldc.i4 4\n    stloc 2\n    pop\n" +
+		"    ldloc 2\n    pop\n"),
+	))
+}
+
 // --- Step 2: string literals ------------------------------------------------
 
 @(test)

@@ -279,14 +279,17 @@ TopLevelDecl = ProcDecl | VarDecl .
 ProcDecl     = identifier "::" ( "proc" | "func" ) Signature [ "->" Type ] ( Block | "=>" Expr ) .
 Signature    = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
 ParamGroup   = identifier { "," identifier } ":" Type .
-VarDecl      = [ "const" ] identifier ( ":=" Expr | "::" Expr
-             | ":" [ Type ] ( "=" Expr | ":" Expr | ) ) .
+VarDecl      = "const" identifier ( ":=" Expr | ":" [ Type ] "=" Expr )
+             | NameList ( ":=" ExprList | "::" ExprList
+             | ":" [ Type ] ( "=" ExprList | ":" ExprList | ) ) .
+NameList     = identifier { "," identifier } .
+ExprList     = Expr { "," Expr } .
 Type         = identifier .
 ```
 
 - Parameters that share a type are grouped: `proc(a, b: int, label: string)`. Inside the parentheses newlines are skipped, as in a call, and a trailing comma is allowed. `-> Type` gives the proc a result; several results arrive later in milestone 4. `=> Expr` is an expression body, written on the declaration's line (or after a line break following `=>`); it returns the expression's value, or just runs it if it is a call that returns nothing.
 - A `VarDecl` declares a variable (`x := 5`, `x: int = 5`, `x: int`), an immutable variable (`x :: 5`, `x: int : 5`) or a constant (`const x := 5`, `const x: int = 5`). `x : = 5` and `x : : 5` are the same as `x := 5` and `x :: 5`. A constant must have a value and can't use `::`. With `x: int` and no value, the variable starts at its type's zero value.
-- One name per declaration for now; several (`a, b := 1, 2`) arrive with multiple return values.
+- A declaration can have several names: `a, b := 1, "x"`, `a, b: int = 1, 2`, `a, b: int`. Each name gets the value in the same position (a call with several results arrives later in milestone 4). A constant has one name. `_` stands for a value that is thrown away (NIDO_DESIGN.md, "Parameters and results").
 - At the top level the grammar accepts any `VarDecl`, but only constants are supported so far; global variables are a checker error.
 - After `Name ::`, the token `proc` or `func` makes a proc declaration; anything else is the start of a value. A `func` is written exactly like a `proc`; the checker enforces its rules.
 - `Type` is only a name so far: one of the built-in types `int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` and `string`.
@@ -309,18 +312,19 @@ BranchStmt   = ( "break" | "again" ) [ identifier ] .
 ReturnStmt   = "return" [ Expr ] .
 IfStmt       = "if" [ Setup ] Expr ( "do" Statement
              | BlockBody { "else" "if" [ Setup ] Expr BlockBody } [ "else" BlockBody ] ";" ) .
-Setup        = identifier ( ":=" Expr | "::" Expr | ":" [ Type ] ( "=" Expr | ":" Expr ) ) "," .
+Setup        = NameList ( ":=" ExprList | "::" ExprList | ":" [ Type ] ( "=" ExprList | ":" ExprList | ) ) "," .
 BlockBody    = NL { Statement NL } .
-AssignStmt   = Expr assign_op Expr .
+AssignStmt   = ExprList "=" ExprList | Expr assign_op Expr .
 assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "~=" | "&~=" | "<<=" | ">>=" .
 ExprStmt     = Expr .
 ```
 
-- A statement starting with `const`, or with a name followed by `:=`, `::` or `:`, is a declaration.
+- A statement starting with `const`, or with a list of names followed by `:=`, `::` or `:`, is a declaration.
+- An assignment with several targets (`a, b = b, a`) uses `=`; a compound form such as `+=` changes one variable.
 - An expression statement must be a call, and the left side of an assignment must be a variable; the checker enforces both, not the grammar.
 - Declarations and assignments were added in milestone 2, and `if`, `for`, `break`, `again` and setups in milestone 3.
 - `for cond` repeats while `cond` is true; a bare `for` repeats until a `break`; `for i in start ..< end` (or `..=`, optionally with `step`) counts through a range. A `for` followed by a name and `in` is a range loop.
-- A **setup** is a declaration followed by a comma at the start of an `if`, `else if` or `for` header: `if x := f(), x > 10`. Its names belong to that statement and end at its `;`; an `else if` setup's names are visible from there to the end of the chain (NIDO_DESIGN.md, "Conditions and blocks"). The parser recognizes one by a name followed by `:=`, `::` or `:`, which no condition can start with. A `for` with a setup must also have a condition or a range, and a setup can't be `const`. With several names, which arrive in milestone 4, the last expression after `:=` is the condition: `if q, r := divmod(a, b), r == 0`.
+- A **setup** is a declaration followed by a comma at the start of an `if`, `else if` or `for` header: `if x := f(), x > 10`. Its names belong to that statement and end at its `;`; an `else if` setup's names are visible from there to the end of the chain (NIDO_DESIGN.md, "Conditions and blocks"). The parser recognizes one by a list of names followed by `:=`, `::` or `:`, which no condition can start with. A `for` with a setup must also have a condition or a range, and a setup can't be `const`. The comma-separated values run on into the condition, so the last expression is the condition (in a `for`, possibly the name that starts a range): `if a, b := f(), g(), a < b`, `for n := len(s), i in 0..<n`.
 - A label (`name:`) can only come before `for`. The parser tells `name: for` apart from a typed declaration such as `x: int` by the keyword after the `:`.
 - An `if` chain ends with a single `;`: each `BlockBody` runs until the `else` or `;` after it. A one-line `if … do` takes one statement and has no `else`; an `else if` takes a block, not `do`.
 

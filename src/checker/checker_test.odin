@@ -286,6 +286,60 @@ func_errors :: proc(t: ^testing.T) {
 	expect_message(t, "Main :: func()\n;", 1, 1, "`Main` must be a `proc`")
 }
 
+@(test)
+several_names_check :: proc(t: ^testing.T) {
+	// Each name gets its own value's type.
+	expect_ok(t, with_fmt("a, b := 1, \"x\"\n\ta += 1\n\tb += \"y\"\n\tfmt.Println(a, b)"))
+	expect_ok(t, with_fmt("a, b: i64 = 1, 2\n\tc, d: f64\n\tfmt.Println(a + b, c + d)"))
+	expect_ok(t, with_fmt("a, b :: 1, true\n\tfmt.Println(a, b)"))
+	// Swaps: all values are worked out before any is stored.
+	expect_ok(t, with_fmt("a, b := 1, 2\n\ta, b = b, a\n\tfmt.Println(a, b)"))
+	// The values see the outer names, not the ones being declared.
+	expect_ok(t, with_fmt("x := 1\n\tif true\n\t\tx, y := x + 1, x\n\t\tfmt.Println(x, y)\n\t;"))
+	// A `:=` with several names may reuse names from the same scope, if at
+	// least one is new; the reused ones are assigned and keep their types.
+	expect_ok(t, with_fmt("a, b := 1, 2\n\ta, c := 3, \"x\"\n\tfmt.Println(a, b, c)"))
+	expect_ok(t, with_fmt("a: u8 = 1\n\ta, b := 200, 2\n\tfmt.Println(a, b)"))
+	// An inner scope gets new names.
+	expect_ok(t, with_fmt("a := 1\n\tif true\n\t\ta, b := \"x\", 2\n\t\tfmt.Println(a, b)\n\t;"))
+	// `_` discards a value.
+	expect_ok(t, with_fmt("_ = 5\n\t_ = \"x\"\n\ta, _ := 1, 2\n\t_, b := 3, 4\n\tfmt.Println(a, b)"))
+	expect_ok(t, with_fmt("for _ in 0..<3 do fmt.Println(1)"))
+	expect_ok(t, with_procs("F(1, 2)", "F :: proc(_: int, b: int)\n\tfmt.Println(b)\n;"))
+	// Setups with several names.
+	expect_ok(t, with_fmt("if a, b := 1, 2, a < b do fmt.Println(a, b)"))
+	expect_ok(t, with_fmt("for i, j := 0, 9, i < j\n\ti += 1\n\tj -= 1\n;"))
+}
+
+@(test)
+several_names_errors_check :: proc(t: ^testing.T) {
+	// The numbers of names and values must match.
+	expect_message(t, with_fmt("a, b := 1, 2, 3"), 3, 16, "expected 2 values, got 3")
+	expect_message(t, with_fmt("a, b, c := 1, 2"), 3, 2, "expected 3 values, got 2")
+	expect_message(t, with_fmt("a, b := 1, 2\n\ta, b = 1"), 4, 2, "expected 2 values, got 1")
+	// A `:=` with several names needs at least one new one.
+	expect_message(t, with_fmt("a, b := 1, 2\n\ta, b := 3, 4"), 4, 2, "there are no new names on the left of `:=`")
+	expect_message(t, with_fmt("_ := 1"), 3, 2, "there are no new names on the left of `:=`")
+	expect_message(t, with_fmt("_, _ := 1, 2"), 3, 2, "there are no new names on the left of `:=`")
+	// A reused name keeps its type and must be changeable.
+	expect_message(t, with_fmt("a, b := 1, 2\n\ta, c := \"x\", 3"), 4, 10, "expected an `int`, got a `string`")
+	expect_message(t, with_fmt("a :: 1\n\ta, c := 2, 3"), 4, 2, "`a` can't be changed: it is declared with `::`")
+	expect_message(t, with_procs("F(1)", "F :: proc(n: int)\n\tn, m := 2, 3\n;"), 6, 2, "`n` can't be changed: it is a parameter")
+	// Only `:=` may reuse a name.
+	expect_message(t, with_fmt("a := 1\n\ta, b :: 2, 3"), 4, 2, "`a` is already declared")
+	expect_message(t, with_fmt("a := 1\n\ta, b: int = 2, 3"), 4, 2, "`a` is already declared")
+	expect_message(t, with_fmt("a, a := 1, 2"), 3, 5, "`a` is already declared")
+	// Each value is checked as on its own.
+	expect_message(t, with_fmt("a, b := 1, zero"), 3, 13, ZERO_HAS_NO_TYPE)
+	expect_message(t, with_fmt("a, b: u8 = 1, 300"), 3, 16, "`300` doesn't fit in `u8`")
+	expect_message(t, with_fmt("_ = zero"), 3, 6, ZERO_HAS_NO_TYPE)
+	// `_` can't be read.
+	expect_message(t, with_fmt("fmt.Println(_)"), 3, 14, "`_` can't be used as a value")
+	expect_message(t, with_fmt("x := _ + 1"), 3, 7, "`_` can't be used as a value")
+	// Assignment targets must be variables.
+	expect_message(t, with_fmt("a := 1\n\ta, 5 = 1, 2"), 4, 5, "expected a variable on the left of `=`")
+}
+
 // --- Values -----------------------------------------------------------------
 
 @(test)

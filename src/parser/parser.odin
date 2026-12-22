@@ -243,12 +243,15 @@ parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 	return nil
 }
 
-// VarDecl = [ "const" ] identifier ( ":=" Expr | "::" Expr
-//         | ":" [ Type ] ( "=" Expr | ":" Expr | ) ) .
+// VarDecl  = "const" identifier ( ":=" Expr | ":" [ Type ] "=" Expr )
+//          | NameList ( ":=" ExprList | "::" ExprList
+//          | ":" [ Type ] ( "=" ExprList | ":" ExprList | ) ) .
+// NameList = identifier { "," identifier } .
+// ExprList = Expr { "," Expr } .
 //
 // `x := 5` and `x : = 5` are the same, as are `x :: 5` and `x : : 5`. A
-// `const` takes `:=` or `: Type =`, and must have a value. Returns nil after
-// reporting an error.
+// `const` declares one name, takes `:=` or `: Type =`, and must have a
+// value. Returns nil after reporting an error.
 parse_var_decl :: proc(p: ^Parser) -> ^ast.Var_Decl {
 	d := new_node(p, ast.Var_Decl)
 	d.pos = p.tok.pos
@@ -260,8 +263,18 @@ parse_var_decl :: proc(p: ^Parser) -> ^ast.Var_Decl {
 			return nil
 		}
 	}
-	d.name = parse_ident(p)
-	name := d.name.name
+	d.names = make([dynamic]^ast.Ident, p.allocator)
+	d.values = make([dynamic]ast.Expr, p.allocator)
+	append(&d.names, parse_ident(p))
+	for !is_const && p.tok.kind == .Comma {
+		next(p) // ,
+		if p.tok.kind != .Ident {
+			error_here(p, fmt.aprintf("expected a name after `,`, got %s", describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+		append(&d.names, parse_ident(p))
+	}
+	name := d.names[len(d.names) - 1].name
 
 	bad :: proc(p: ^Parser, name: string, is_const: bool) -> ^ast.Var_Decl {
 		expected := "`:=` or `:`" if is_const else "`::`, `:=` or `:`"
@@ -312,11 +325,50 @@ parse_var_decl :: proc(p: ^Parser) -> ^ast.Var_Decl {
 	}
 
 	d.kind = .Constant if is_const else (.Immutable if is_immutable else .Variable)
-	d.value = parse_expr(p)
-	if d.value == nil {
+	if is_const {
+		value := parse_expr(p)
+		if value == nil {
+			return nil
+		}
+		append(&d.values, value)
+		return d
+	}
+	if !parse_expr_list(p, &d.values) {
 		return nil
 	}
 	return d
+}
+
+// parse_expr_list parses `Expr { "," Expr }` into `list`.
+parse_expr_list :: proc(p: ^Parser, list: ^[dynamic]ast.Expr) -> bool {
+	for {
+		e := parse_expr(p)
+		if e == nil {
+			return false
+		}
+		append(list, e)
+		if p.tok.kind != .Comma {
+			return true
+		}
+		next(p) // ,
+	}
+}
+
+// at_declaration reports whether the tokens from the current one start a
+// declaration: a list of names followed by `:=`, `::` or `:`.
+at_declaration :: proc(p: ^Parser) -> bool {
+	if p.tok.kind != .Ident {
+		return false
+	}
+	k := 1
+	for peek_kind(p, k) == .Comma && peek_kind(p, k + 1) == .Ident {
+		k += 2
+	}
+	#partial switch peek_kind(p, k) {
+	case .Colon_Eq, .Double_Colon, .Colon:
+		return true
+	}
+	return false
 }
 
 // Type = identifier .  (More type forms arrive with later milestones.)
@@ -491,18 +543,24 @@ parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 	s.pos = p.tok.pos
 	s.label = label
 	next(p) // for
+	after_setup: ast.Expr
 	if at_setup(p) {
-		s.setup = parse_setup(p, "for")
+		s.setup, after_setup = parse_setup(p, "for")
 		if s.setup == nil {
 			return nil
 		}
-		if p.tok.kind == .Newline || p.tok.kind == .Do {
+		if after_setup == nil && (p.tok.kind == .Newline || p.tok.kind == .Do) {
 			error_here(p, fmt.aprintf("expected a condition or a range after the setup of `for`, got %s", describe(p, p.tok), allocator = p.allocator))
 			return nil
 		}
 	}
-	if p.tok.kind == .Ident && peek_kind(p, 1) == .In {
-		s.var = parse_ident(p)
+	// After a setup with values, `i in …` arrives as the name `i`.
+	range_var, is_name := after_setup.(^ast.Ident)
+	starts_range := is_name && p.tok.kind == .In
+	if after_setup != nil && !starts_range {
+		s.cond = after_setup
+	} else if starts_range || (p.tok.kind == .Ident && peek_kind(p, 1) == .In) {
+		s.var = range_var if starts_range else parse_ident(p)
 		next(p) // in
 		s.low = parse_expr(p)
 		if s.low == nil {
@@ -525,7 +583,7 @@ parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 				return nil
 			}
 		}
-	} else if p.tok.kind != .Newline && p.tok.kind != .Do {
+	} else if after_setup == nil && p.tok.kind != .Newline && p.tok.kind != .Do {
 		s.cond = parse_expr(p)
 		if s.cond == nil {
 			return nil
@@ -577,12 +635,14 @@ parse_if :: proc(p: ^Parser, in_chain := false) -> ^ast.If_Stmt {
 	s.pos = p.tok.pos
 	next(p) // if
 	if at_setup(p) {
-		s.setup = parse_setup(p, "if")
+		s.setup, s.cond = parse_setup(p, "if")
 		if s.setup == nil {
 			return nil
 		}
 	}
-	s.cond = parse_expr(p)
+	if s.cond == nil {
+		s.cond = parse_expr(p)
+	}
 	if s.cond == nil {
 		return nil
 	}
@@ -707,14 +767,7 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 			return nil
 		}
 	}
-	is_decl := p.tok.kind == .Const
-	if p.tok.kind == .Ident {
-		#partial switch peek_kind(p, 1) {
-		case .Colon_Eq, .Double_Colon, .Colon:
-			is_decl = true
-		}
-	}
-	if is_decl {
+	if p.tok.kind == .Const || at_declaration(p) {
 		if d := parse_var_decl(p); d != nil {
 			return d
 		}
@@ -725,15 +778,38 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 	if expr == nil {
 		return nil
 	}
-	if is_assign_op(p.tok.kind) {
+	if p.tok.kind == .Comma || is_assign_op(p.tok.kind) {
 		a := new_node(p, ast.Assign_Stmt)
 		a.pos = ast.expr_pos(expr)
+		a.targets = make([dynamic]ast.Expr, p.allocator)
+		a.values = make([dynamic]ast.Expr, p.allocator)
+		append(&a.targets, expr)
+		if p.tok.kind == .Comma {
+			next(p) // ,
+			if !parse_expr_list(p, &a.targets) {
+				return nil
+			}
+			if !is_assign_op(p.tok.kind) {
+				error_here(p, fmt.aprintf("expected `=` or `:=` after the names, got %s", describe(p, p.tok), allocator = p.allocator))
+				return nil
+			}
+			if p.tok.kind != .Eq {
+				error_here(p, fmt.aprintf("`%s` can only change one variable", p.tok.text, allocator = p.allocator))
+				return nil
+			}
+		}
 		a.op = p.tok
-		a.target = expr
 		next(p)
-		a.value = parse_expr(p)
-		if a.value == nil {
-			return nil
+		if a.op.kind == .Eq {
+			if !parse_expr_list(p, &a.values) {
+				return nil
+			}
+		} else {
+			value := parse_expr(p)
+			if value == nil {
+				return nil
+			}
+			append(&a.values, value)
 		}
 		return a
 	}
@@ -743,33 +819,39 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 }
 
 // at_setup reports whether an `if` or `for` header starts with a setup
-// declaration: a name followed by `:=`, `::` or `:`. No condition can start
-// that way, since `:` appears in an expression only after a `?`.
+// declaration: names followed by `:=`, `::` or `:`. No condition can start
+// that way, since `:` appears in an expression only after a `?`, and a
+// condition never has a comma outside brackets.
 at_setup :: proc(p: ^Parser) -> bool {
-	if p.tok.kind != .Ident {
-		return false
-	}
-	#partial switch peek_kind(p, 1) {
-	case .Colon_Eq, .Double_Colon, .Colon:
-		return true
-	}
-	return false
+	return at_declaration(p)
 }
 
 // Setup = VarDecl "," .
-// The declaration's names are scoped to the whole `if` chain or loop.
-// Returns nil after reporting an error.
-parse_setup :: proc(p: ^Parser, keyword: string) -> ^ast.Var_Decl {
-	d := parse_var_decl(p)
+// The declaration's names are scoped to the whole `if` chain or loop. When
+// the declaration has values, the comma-separated list after `:=` also takes
+// in what follows the setup, so its last expression is the condition (or, in
+// a `for`, the name starting a range): `if a, b := f(), g(), a < b`. That is
+// returned as `next`; it is nil when the setup has no values (`x: int,`) and
+// the condition is still to be parsed. Returns a nil decl after reporting an
+// error.
+parse_setup :: proc(p: ^Parser, keyword: string) -> (d: ^ast.Var_Decl, next_expr: ast.Expr) {
+	d = parse_var_decl(p)
 	if d == nil {
-		return nil
+		return nil, nil
 	}
-	if p.tok.kind != .Comma {
+	if len(d.values) == 0 {
+		if p.tok.kind != .Comma {
+			error_here(p, fmt.aprintf("expected `,` and a condition after the setup of `%s`, got %s", keyword, describe(p, p.tok), allocator = p.allocator))
+			return nil, nil
+		}
+		next(p) // ,
+		return d, nil
+	}
+	if len(d.values) == 1 {
 		error_here(p, fmt.aprintf("expected `,` and a condition after the setup of `%s`, got %s", keyword, describe(p, p.tok), allocator = p.allocator))
-		return nil
+		return nil, nil
 	}
-	next(p) // ,
-	return d
+	return d, pop(&d.values)
 }
 
 // assign_op = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "~="

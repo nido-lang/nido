@@ -330,27 +330,41 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 		}
 
 	case ^ast.Var_Decl:
-		entity := e.info.defs[s]
-		if entity.kind == .Constant {
+		if s.kind == .Constant {
 			return // written in place wherever it is used
 		}
-		if s.value != nil {
-			write_expr(e, s.value)
-		} else {
-			write_zero(e, entity.type)
+		if len(s.values) == 0 {
+			for name in s.names {
+				if entity := e.info.defs[name]; entity != nil {
+					write_zero(e, entity.type)
+					opf(e, -1, "stloc %d", entity.local)
+				}
+			}
+			return
 		}
-		opf(e, -1, "stloc %d", entity.local)
+		// Every value is worked out before any is stored.
+		for value in s.values {
+			write_expr(e, value)
+		}
+		#reverse for name in s.names {
+			write_store(e, e.info.defs[name])
+		}
 
 	case ^ast.Assign_Stmt:
-		entity := e.info.uses[s.target.(^ast.Ident)]
-		if s.op.kind == .Eq {
-			write_expr(e, s.value)
-		} else {
+		if s.op.kind != .Eq {
+			entity := e.info.uses[s.targets[0].(^ast.Ident)]
 			opf(e, +1, "ldloc %d", entity.local)
-			write_expr(e, s.value)
-			write_binary_op(e, checker.compound_base(s.op.kind), entity.type, s.value)
+			write_expr(e, s.values[0])
+			write_binary_op(e, checker.compound_base(s.op.kind), entity.type, s.values[0])
+			opf(e, -1, "stloc %d", entity.local)
+			return
 		}
-		opf(e, -1, "stloc %d", entity.local)
+		for value in s.values {
+			write_expr(e, value)
+		}
+		#reverse for target in s.targets {
+			write_store(e, e.info.uses[target.(^ast.Ident)])
+		}
 
 	case ^ast.If_Stmt:
 		write_if(e, s, d)
@@ -398,6 +412,16 @@ write_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	write_block(e, s.body, d)
 	opf(e, 0, "br L%d", labels.again)
 	write_label(e, labels.done)
+}
+
+// write_store stores the value on top of the stack in a variable, or drops
+// it for `_` (no entity).
+write_store :: proc(e: ^Emitter, entity: ^checker.Entity) {
+	if entity == nil {
+		op(e, "pop", -1)
+		return
+	}
+	opf(e, -1, "stloc %d", entity.local)
 }
 
 write_block :: proc(e: ^Emitter, b: ^ast.Block, d: ^ast.Proc_Decl) {
