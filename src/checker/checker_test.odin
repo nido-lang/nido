@@ -954,7 +954,6 @@ struct_field_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("x := Date", DATE), 3, 7, "expected a value, got the type `Date`")
 	expect_message(t, with_procs("a: Account\n\tx: int = a", ACCOUNT + DATE), 4, 11, "expected an `int`, got an `Account`")
 	// Not supported until later features of this milestone.
-	expect_message(t, with_procs("d: Date\n\tfmt.Println(d)", DATE), 4, 14, "printing a struct is not supported in this version of Nido")
 }
 
 @(test)
@@ -1001,6 +1000,11 @@ struct_literal_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("x := Foo{}", ""), 3, 7, "`Foo` is not declared")
 	// A literal isn't known at compile time.
 	expect_message(t, with_procs("const D := Date{}", DATE), 3, 13, "the value of a `const` must be known at compile time")
+}
+
+@(test)
+printing_structs_check :: proc(t: ^testing.T) {
+	expect_ok(t, with_procs("d: Date\n\ta: Account\n\tfmt.Println(d, \"and\", a, Date{1, 2, 3})", ACCOUNT + DATE))
 }
 
 @(test)

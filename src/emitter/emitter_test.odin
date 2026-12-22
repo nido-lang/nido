@@ -787,3 +787,33 @@ struct_equality_emit :: proc(t: ^testing.T) {
 		"    ldarg.0\n    dup\n    brtrue L0\n    pop\n    ldstr \"\"\n  L0:\n    ret\n  }\n",
 	))
 }
+
+@(test)
+printing_structs_emit :: proc(t: ^testing.T) {
+	// Printing a struct calls a generated method per struct that joins
+	// `Name{Field = value, …}`; a string field goes through `__quote`, and an
+	// inner struct through its own method.
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	P :: "valuetype 'Hello'.'Pair'"
+	I :: "valuetype 'Hello'.'Inner'"
+	src := "import \"core:fmt\"\nMain :: proc()\n\tp: Pair\n\tfmt.Println(p)\n;\nPair :: struct\n\tname: string\n\tinner: Inner\n;\nInner :: struct\n\tn: int\n;\nE :: struct\n;"
+	il := emit_src(t, src)
+	for want in ([]string{
+		"    ldloc 0\n    call string 'Hello'::'__text_Pair'(" + P + ")\n    call void [System.Console]System.Console::WriteLine(string)\n",
+		"  .method private static string '__text_Pair'(" + P + " v) cil managed\n",
+		"    ldstr \"Pair{name = \"\n",
+		"    ldarga 0\n    ldfld string " + P + "::'name'\n    call string 'Hello'::'__quote'(string)\n",
+		"    ldstr \", inner = \"\n",
+		"    ldarga 0\n    ldfld " + I + " " + P + "::'inner'\n    call string 'Hello'::'__text_Inner'(" + I + ")\n",
+		"    ldstr \"}\"\n",
+		"    call string [System.Runtime]System.String::Concat(string[])\n    ret\n",
+		"  .method private static string '__text_Inner'(" + I + " v) cil managed\n",
+		"  .method private static string '__quote'(string s) cil managed\n",
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+	// Only the structs that are printed get a method.
+	testing.expect(t, !strings.contains(il, "'__text_E'"), "want no method for E")
+}

@@ -34,6 +34,7 @@ Emitter :: struct {
 
 	helpers: bit_set[Helper], // the helper methods the program uses
 	equals:  map[^checker.Type]bool, // the structs compared with `==` or `!=`
+	texts:   map[^checker.Type]bool, // the structs printed
 
 	// Each loop's labels: where `again` jumps (the next pass) and where
 	// `break` jumps (past the end).
@@ -70,6 +71,7 @@ Helper :: enum u8 {
 	Shl_I64, Shr_I64, Shr_U64,
 	F32_Text, F64_Text,                 // decimals in the shortest exact form
 	Str,                                // a null string as "", before comparing
+	Quote,                              // a string in quotes, with escapes, inside a printed struct
 }
 
 // emit_file writes IL for a whole program. `name` is the program's
@@ -84,6 +86,7 @@ emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator 
 		name        = name,
 		loop_labels = make(map[^ast.For_Stmt]Loop_Labels, allocator),
 		equals      = make(map[^checker.Type]bool, allocator),
+		texts       = make(map[^checker.Type]bool, allocator),
 	}
 
 	write_header(&e)
@@ -107,20 +110,18 @@ emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator 
 	strings.write_byte(&e.b, '\n')
 	// Comparing a struct compares the structs inside it too. Written before
 	// the other helpers, which they may use.
-	for changed := true; changed; {
-		changed = false
-		for t in e.equals {
-			for f in t.fields {
-				if f.type.kind == .Struct && !e.equals[f.type] {
-					e.equals[f.type] = true
-					changed = true
-				}
-			}
-		}
-	}
+	close_over_fields(&e.equals)
 	for t in info.structs {
 		if e.equals[t] {
 			write_equals(&e, t)
+			strings.write_byte(&e.b, '\n')
+		}
+	}
+	// Likewise, printing a struct prints the structs inside it.
+	close_over_fields(&e.texts)
+	for t in info.structs {
+		if e.texts[t] {
+			write_text_method(&e, t)
 			strings.write_byte(&e.b, '\n')
 		}
 	}
@@ -133,6 +134,22 @@ emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator 
 	write_entry(&e)
 	strings.write_string(&e.b, "}\n")
 	return strings.to_string(e.b)
+}
+
+// close_over_fields adds to a set of structs every struct inside them,
+// through their fields, at any depth.
+close_over_fields :: proc(set: ^map[^checker.Type]bool) {
+	for changed := true; changed; {
+		changed = false
+		for t in set {
+			for f in t.fields {
+				if f.type.kind == .Struct && !set[f.type] {
+					set[f.type] = true
+					changed = true
+				}
+			}
+		}
+	}
 }
 
 // is_public reports whether a name is public: its first letter is an
@@ -921,6 +938,13 @@ write_as_string :: proc(e: ^Emitter, arg: ast.Expr) {
 		return
 	}
 	write_expr(e, arg)
+	write_text(e, t)
+}
+
+// write_text turns the value of type `t` on the stack into the text
+// fmt.Println prints for it. With `quote`, a string is written in quotes,
+// as inside a printed struct.
+write_text :: proc(e: ^Emitter, t: ^checker.Type, quote := false) {
 	#partial switch t.kind {
 	case .I8, .I16, .I32, .I64, .U8, .U16, .U32, .U64:
 		// The same digits on every computer: the invariant culture. Small
@@ -948,8 +972,65 @@ write_as_string :: proc(e: ^Emitter, arg: ast.Expr) {
 		op(e, `ldstr "true"`, +1)
 		write_label(e, done)
 	case .String:
-		// already text
+		if quote {
+			call_helper(e, .Quote)
+		}
+	case .Struct:
+		e.texts[t] = true
+		opf(e, 0, "call string %s", text_name(e, t))
 	}
+}
+
+// text_name is a struct's generated printing method, as a call names it:
+// `'Bank'::'__text_Date'(valuetype 'Bank'.'Date')`.
+text_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	return fmt.aprintf("'%s'::'__text_%s'(%s)", e.name, t.name, il_type(e, t), allocator = e.allocator)
+}
+
+// write_text_method writes a struct's printing method, which gives the
+// struct as it would be written in Nido: `Date{Year = 2026, Month = 12,
+// Day = 22}`, with string fields in quotes (NIDO_DESIGN.md, "Printing").
+// The parts are joined with one String.Concat.
+write_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
+	e.body = strings.builder_make(e.allocator)
+	e.stack, e.max_stack, e.next_label = 0, 0, 0
+	e.temps = make([dynamic]Temp, e.allocator)
+	e.proc_decl = nil
+	ty := il_type(e, t)
+
+	if len(t.fields) == 0 {
+		opf(e, +1, "ldstr %s", il_string_literal(fmt.aprintf("%s{{}}", t.name, allocator = e.allocator), e.allocator))
+	} else {
+		opf(e, +1, "ldc.i4 %d", 2 * len(t.fields) + 1)
+		op(e, "newarr [System.Runtime]System.String", 0)
+		part := 0
+		begin :: proc(e: ^Emitter, part: ^int) {
+			op(e, "dup", +1)
+			opf(e, +1, "ldc.i4 %d", part^)
+			part^ += 1
+		}
+		for f, i in t.fields {
+			label := fmt.aprintf("%s{{%s = ", t.name, f.name, allocator = e.allocator) if i == 0 else fmt.aprintf(", %s = ", f.name, allocator = e.allocator)
+			begin(e, &part)
+			opf(e, +1, "ldstr %s", il_string_literal(label, e.allocator))
+			op(e, "stelem.ref", -3)
+			begin(e, &part)
+			op(e, "ldarga 0", +1)
+			opf(e, 0, "ldfld %s %s::'%s'", il_type(e, f.type), ty, f.name)
+			write_text(e, f.type, quote = true)
+			op(e, "stelem.ref", -3)
+		}
+		begin(e, &part)
+		op(e, `ldstr "}"`, +1)
+		op(e, "stelem.ref", -3)
+		op(e, "call string [System.Runtime]System.String::Concat(string[])", 0)
+	}
+	op(e, "ret", -1)
+
+	fmt.sbprintf(&e.b, "  .method private static string '__text_%s'(%s v) cil managed\n  {{\n", t.name, ty)
+	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
+	strings.write_string(&e.b, strings.to_string(e.body))
+	strings.write_string(&e.b, "  }\n")
 }
 
 // constant_text is how fmt.Println prints a constant.
@@ -1365,6 +1446,7 @@ helper_info :: proc(h: Helper) -> Helper_Info {
 	case .F32_Text: return {"__f32_text", "string '%s'::'__f32_text'(float32)", 1}
 	case .F64_Text: return {"__f64_text", "string '%s'::'__f64_text'(float64)", 1}
 	case .Str:      return {"__str", "string '%s'::'__str'(string)", 1}
+	case .Quote:    return {"__quote", "string '%s'::'__quote'(string)", 1}
 	}
 	return {}
 }
@@ -1421,6 +1503,37 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 	case .Str:
 		strings.write_string(b, "  .method private static string '__str'(string s) cil managed\n  {\n    .maxstack 8\n")
 		strings.write_string(b, "    ldarg.0\n    dup\n    brtrue L0\n    pop\n    ldstr \"\"\n  L0:\n    ret\n  }\n")
+
+	case .Quote:
+		// The string as it would be written in Nido: in double quotes, with
+		// `\"`, `\\`, `\n`, `\r` and `\t` escaped, and any other control
+		// character as `\xHH`. A null string is "".
+		SB :: "class [System.Runtime]System.Text.StringBuilder"
+		APPEND_CHAR :: "callvirt instance " + SB + " [System.Runtime]System.Text.StringBuilder::Append(char)"
+		APPEND_STRING :: "callvirt instance " + SB + " [System.Runtime]System.Text.StringBuilder::Append(string)"
+		strings.write_string(b, "  .method private static string '__quote'(string s) cil managed\n  {\n    .maxstack 8\n")
+		fmt.sbprintf(b, "    .locals init (%s, int32, char, int32)\n", SB)
+		strings.write_string(b, "    newobj instance void [System.Runtime]System.Text.StringBuilder::.ctor()\n    stloc 0\n")
+		fmt.sbprintf(b, "    ldloc 0\n    ldc.i4 34\n    %s\n    pop\n", APPEND_CHAR)
+		strings.write_string(b, "    ldarg.0\n    brfalse L9\n")
+		// L0: the next character, if any.
+		strings.write_string(b, "  L0:\n    ldloc 1\n    ldarg.0\n    callvirt instance int32 [System.Runtime]System.String::get_Length()\n    bge L9\n")
+		strings.write_string(b, "    ldarg.0\n    ldloc 1\n    callvirt instance char [System.Runtime]System.String::get_Chars(int32)\n    stloc 2\n")
+		strings.write_string(b, "    ldloc 2\n    ldc.i4 34\n    beq L2\n    ldloc 2\n    ldc.i4 92\n    beq L2\n")
+		strings.write_string(b, "    ldloc 2\n    ldc.i4 10\n    beq L3\n    ldloc 2\n    ldc.i4 13\n    beq L4\n    ldloc 2\n    ldc.i4 9\n    beq L5\n")
+		strings.write_string(b, "    ldloc 2\n    ldc.i4 32\n    blt L6\n    ldloc 2\n    ldc.i4 127\n    beq L6\n")
+		fmt.sbprintf(b, "    ldloc 0\n    ldloc 2\n    %s\n    pop\n    br L8\n", APPEND_CHAR)
+		// L2: `"` or `\` after a backslash.
+		fmt.sbprintf(b, "  L2:\n    ldloc 0\n    ldc.i4 92\n    %s\n    ldloc 2\n    %s\n    pop\n    br L8\n", APPEND_CHAR, APPEND_CHAR)
+		// L3 to L5: `\n`, `\r` and `\t`.
+		for escape, i in ([]string{"\\n", "\\r", "\\t"}) {
+			fmt.sbprintf(b, "  L%d:\n    ldloc 0\n    ldstr %s\n    %s\n    pop\n    br L8\n", 3 + i, il_string_literal(escape, e.allocator), APPEND_STRING)
+		}
+		// L6: `\x` and two hex digits.
+		fmt.sbprintf(b, "  L6:\n    ldloc 0\n    ldstr %s\n    %s\n    pop\n", il_string_literal("\\x", e.allocator), APPEND_STRING)
+		fmt.sbprintf(b, "    ldloc 2\n    stloc 3\n    ldloc 0\n    ldloca 3\n    ldstr \"x2\"\n    call instance string [System.Runtime]System.Int32::ToString(string)\n    %s\n    pop\n", APPEND_STRING)
+		strings.write_string(b, "  L8:\n    ldloc 1\n    ldc.i4 1\n    add\n    stloc 1\n    br L0\n")
+		fmt.sbprintf(b, "  L9:\n    ldloc 0\n    ldc.i4 34\n    %s\n    callvirt instance string [System.Runtime]System.Object::ToString()\n    ret\n  }}\n", APPEND_CHAR)
 
 	case .F32_Text, .F64_Text:
 		// .NET's shortest exact form with the invariant culture, with `e` for

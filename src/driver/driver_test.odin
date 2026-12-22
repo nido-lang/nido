@@ -1056,6 +1056,54 @@ zero_f64 :: func() -> f64 => 0
 }
 
 @(test)
+build_and_run_printing_structs :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Date :: struct
+	Year, Month, Day: int
+;
+
+Entry :: struct
+	Note:   string
+	When:   Date
+	amount: f64
+	paid:   bool
+	tiny:   u8
+	big:    i64
+;
+
+Empty :: struct
+;
+
+Main :: proc()
+	d := Date{2026, 12, 22}
+	fmt.Println(d)
+	fmt.Println("on", d, "!")
+	e := Entry{"say \"hi\"\\ é\n\t\x01", d, 9.5, true, 200, -5000000000}
+	fmt.Println(e)
+	blank: Entry
+	fmt.Println(blank)
+	x: Empty
+	fmt.Println(x, Empty{})
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	// A string field is written as it would be in Nido, in quotes with
+	// escapes; a zeroed one (a hidden null) prints as "".
+	want := "Date{Year = 2026, Month = 12, Day = 22}\n" +
+		"on Date{Year = 2026, Month = 12, Day = 22} !\n" +
+		"Entry{Note = \"say \\\"hi\\\"\\\\ é\\n\\t\\x01\", When = Date{Year = 2026, Month = 12, Day = 22}, amount = 9.5, paid = true, tiny = 200, big = -5000000000}\n" +
+		"Entry{Note = \"\", When = Date{Year = 0, Month = 0, Day = 0}, amount = 0, paid = false, tiny = 0, big = 0}\n" +
+		"Empty{} Empty{}\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

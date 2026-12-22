@@ -1487,11 +1487,7 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		}
 		ok := true
 		for arg in call.args {
-			t := use_value(c, arg, check_value(c, arg))
-			if t == t_invalid {
-				ok = false
-			} else if t.kind == .Struct {
-				error_at(c, ast.expr_pos(arg), "printing a struct is not supported in this version of Nido")
+			if use_value(c, arg, check_value(c, arg)) == t_invalid {
 				ok = false
 			}
 		}

@@ -490,7 +490,7 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 - **Integers:** in decimal, with a leading `-` for negative values.
 - **Decimals:** with `.` as the decimal point, never `,`, in the shortest form that reads back as exactly the same number: `62.5`, `3` for 3.0, and `0.30000000000000004` for 0.1 + 0.2. Infinity and not-a-number print as `+Inf`, `-Inf` and `NaN`. Very large and very small values switch to exponent form, following .NET's shortest round-trip format with a lowercase `e`: `1e+20`, `1e-05`. Values up to about 10¹⁵ are written out in full (`1000000`); Go switches to exponents much earlier (`1e+06`).
 - **Strings:** as they are.
-- **Structs:** the way the value would be written, with field names and strings in quotes: `Account{Owner = "Tausy", Opened = Date{Year = 2026, Month = 12, Day = 22}, balance = 7550, count = 3}`.
+- **Structs:** the way the value would be written, with field names and strings in quotes: `Account{Owner = "Tausy", Opened = Date{Year = 2026, Month = 12, Day = 22}, balance = 7550, count = 3}`. A string field is written as a Nido literal: `"`, `\`, a new line, a carriage return and a tab as `\"`, `\\`, `\n`, `\r` and `\t`, any other control character as `\xHH`, and everything else as it is (`"é"` stays `"é"`). An empty struct prints as `Empty{}`.
 
 `fmt.Print` and formatted printing arrive with the real `core:fmt` package.
 
