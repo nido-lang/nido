@@ -128,7 +128,18 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 			strings.write_string(b, ": ")
 		}
 		strings.write_string(b, "(for ")
-		if s.cond != nil {
+		if s.var != nil {
+			// (for i in low ..< high [step s] (body))
+			strings.write_string(b, s.var.name)
+			strings.write_string(b, " in ")
+			write_expr(b, s.low)
+			strings.write_string(b, " ..= " if s.inclusive else " ..< ")
+			write_expr(b, s.high)
+			if s.step != nil {
+				strings.write_string(b, " step ")
+				write_expr(b, s.step)
+			}
+		} else if s.cond != nil {
 			write_expr(b, s.cond)
 		} else {
 			strings.write_byte(b, '_')

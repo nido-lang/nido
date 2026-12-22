@@ -407,14 +407,39 @@ parse_block_body :: proc(p: ^Parser) -> ^ast.Block {
 	return b
 }
 
-// ForStmt = [ identifier ":" ] "for" [ Expr ] ( "do" Statement | Block ) .
+// ForStmt = [ identifier ":" ] "for" [ Expr | Range ] ( "do" Statement | Block ) .
+// Range   = identifier "in" Expr ( "..<" | "..=" ) Expr [ "step" Expr ] .
 // Returns nil after reporting an error.
 parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 	s := new_node(p, ast.For_Stmt)
 	s.pos = p.tok.pos
 	s.label = label
 	next(p) // for
-	if p.tok.kind != .Newline && p.tok.kind != .Do {
+	if p.tok.kind == .Ident && peek_kind(p, 1) == .In {
+		s.var = parse_ident(p)
+		next(p) // in
+		s.low = parse_expr(p)
+		if s.low == nil {
+			return nil
+		}
+		if p.tok.kind != .Range_Half && p.tok.kind != .Range_Full {
+			error_here(p, fmt.aprintf("expected `..<` or `..=` in the range, got %s", describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+		s.inclusive = p.tok.kind == .Range_Full
+		next(p)
+		s.high = parse_expr(p)
+		if s.high == nil {
+			return nil
+		}
+		if p.tok.kind == .Step {
+			next(p)
+			s.step = parse_expr(p)
+			if s.step == nil {
+				return nil
+			}
+		}
+	} else if p.tok.kind != .Newline && p.tok.kind != .Do {
 		s.cond = parse_expr(p)
 		if s.cond == nil {
 			return nil

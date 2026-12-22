@@ -71,14 +71,20 @@ Stmt :: union {
 	^Branch_Stmt,
 }
 
-// [label:] for [cond] <body>
+// [label:] for [cond] <body>, or [label:] for var in low ..< high [step s] <body>
 // With no condition the loop runs until a `break`. A one-line `for … do
 // stmt` has a body holding that one statement.
 For_Stmt :: struct {
 	pos:   Pos,    // `for`
 	label: ^Ident, // nil when the loop has no label
-	cond:  Expr,   // nil for a loop that runs forever
+	cond:  Expr,   // nil for a loop that runs forever, or a range loop
 	body:  ^Block,
+
+	// A range loop: `var` is non-nil.
+	var:       ^Ident,
+	low, high: Expr,
+	inclusive: bool, // `..=` rather than `..<`
+	step:      Expr, // nil for a step of 1
 }
 
 // break [label] or again [label]

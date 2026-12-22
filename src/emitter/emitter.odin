@@ -36,6 +36,15 @@ Emitter :: struct {
 	// Each loop's labels: where `again` jumps (the next pass) and where
 	// `break` jumps (past the end).
 	loop_labels: map[^ast.For_Stmt]Loop_Labels,
+
+	// Hidden locals the emitter adds to the method being written, such as a
+	// range loop's end bound. They come after the checker's locals.
+	temps: [dynamic]Temp,
+}
+
+Temp :: struct {
+	name: string, // starting with `__`, which no Nido name can
+	type: ^checker.Type,
 }
 
 Loop_Labels :: struct {
@@ -136,6 +145,7 @@ write_header :: proc(e: ^Emitter) {
 write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	e.body = strings.builder_make(e.allocator)
 	e.stack, e.max_stack, e.next_label = 0, 0, 0
+	e.temps = make([dynamic]Temp, e.allocator)
 	if d.body != nil {
 		for stmt in d.body.stmts {
 			write_statement(e, stmt, d)
@@ -153,13 +163,18 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	write_name(e, name)
 	strings.write_string(&e.b, "() cil managed\n  {\n")
 	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
-	if locals := e.info.locals[d]; len(locals) > 0 {
+	all_locals := make([dynamic]Temp, e.allocator)
+	for local in e.info.locals[d] {
+		append(&all_locals, Temp{local.name, local.type})
+	}
+	append(&all_locals, ..e.temps[:])
+	if len(all_locals) > 0 {
 		// Locals are used by number; their names are only for debuggers. A
 		// name declared again in an inner block gets `#2`, `#3`… so every
 		// local's name is distinct (`#` can't appear in a Nido name).
 		seen := make(map[string]int, e.allocator)
 		strings.write_string(&e.b, "    .locals init (")
-		for local, i in locals {
+		for local, i in all_locals {
 			if i > 0 {
 				strings.write_string(&e.b, ", ")
 			}
@@ -308,6 +323,10 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 // jumps back to it. A constant `true` condition (or none) loops until a
 // `break`; with a constant `false` one the loop is checked but not written.
 write_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
+	if s.var != nil {
+		write_range_for(e, s, d)
+		return
+	}
 	// No condition is the same as a constant `true`.
 	cond_is_constant := true
 	runs := true
@@ -373,6 +392,89 @@ write_if :: proc(e: ^Emitter, s: ^ast.If_Stmt, d: ^ast.Proc_Decl) {
 	} else {
 		write_label(e, otherwise)
 	}
+}
+
+// new_temp adds a hidden local to the method being written and returns its
+// number.
+new_temp :: proc(e: ^Emitter, d: ^ast.Proc_Decl, name: string, t: ^checker.Type) -> int {
+	append(&e.temps, Temp{name, t})
+	return len(e.info.locals[d]) + len(e.temps) - 1
+}
+
+// write_range_for writes a range loop. The start goes into the loop
+// variable and the end into a hidden local, so both are worked out once. If
+// the range isn't empty, the body runs; then the loop continues only if the
+// distance left to the end allows another step. The distance is compared
+// without a sign, which can't overflow even across a signed type's whole
+// range, so the variable never wraps around at the type's limits.
+// `again` jumps to that check.
+write_range_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
+	entity := e.info.loop_vars[s]
+	t := entity.type
+	i := entity.local
+	end := new_temp(e, d, "__end", t)
+	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
+	e.loop_labels[s] = labels
+	body := new_label(e)
+
+	step: i128 = 1
+	if s.step != nil {
+		value, _ := checker.value_of(e.info, s.step)
+		step = value.(i128)
+	}
+	up := step > 0
+	unsigned := checker.is_unsigned(t)
+	ldc := "ldc.i8" if checker.bits(t) == 64 else "ldc.i4"
+
+	write_expr(e, s.low)
+	opf(e, -1, "stloc %d", i)
+	write_expr(e, s.high)
+	opf(e, -1, "stloc %d", end)
+
+	// Is the range empty? Up: i < end (or i <= end); down: i > end (or >=).
+	opf(e, +1, "ldloc %d", i)
+	opf(e, +1, "ldloc %d", end)
+	before := "clt" if up else "cgt"
+	if s.inclusive {
+		// i <= end is !(i > end); i >= end is !(i < end).
+		before = "cgt" if up else "clt"
+	}
+	op(e, strings.concatenate({before, ".un" if unsigned else ""}, e.allocator), -1)
+	if s.inclusive {
+		op(e, "ldc.i4 0", +1)
+		op(e, "ceq", -1)
+	}
+	opf(e, -1, "brfalse L%d", labels.done)
+
+	write_label(e, body)
+	write_block(e, s.body, d)
+
+	// Another step? The distance left is end - i (up) or i - end (down).
+	write_label(e, labels.again)
+	if up {
+		opf(e, +1, "ldloc %d", end)
+		opf(e, +1, "ldloc %d", i)
+	} else {
+		opf(e, +1, "ldloc %d", i)
+		opf(e, +1, "ldloc %d", end)
+	}
+	op(e, "sub", -1)
+	size := abs(step)
+	opf(e, +1, "%s %d", ldc, size)
+	if s.inclusive {
+		op(e, "clt.un", -1) // stop if the distance is less than a step
+		opf(e, -1, "brtrue L%d", labels.done)
+	} else {
+		op(e, "cgt.un", -1) // go on only if more than a step is left
+		opf(e, -1, "brfalse L%d", labels.done)
+	}
+	opf(e, +1, "ldloc %d", i)
+	opf(e, +1, "%s %d", ldc, size)
+	op(e, "add" if up else "sub", -1)
+	wrap_small(e, t)
+	opf(e, -1, "stloc %d", i)
+	opf(e, 0, "br L%d", body)
+	write_label(e, labels.done)
 }
 
 // write_call writes a call statement: a proc in this file or fmt.Println.

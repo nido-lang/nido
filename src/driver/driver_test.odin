@@ -491,6 +491,61 @@ Main :: proc()
 }
 
 @(test)
+build_and_run_range_loops :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	for i in 1..=3 do fmt.Println(i)
+	for i in 0..<10 step 4 do fmt.Println("by four", i)
+	for i in 10..=0 step -3 do fmt.Println("down", i)
+	for i in 0..=10 step 3 do fmt.Println("three", i)
+	for i in 10..<0 do fmt.Println("never")
+	// No wrapping around at the type's limits.
+	b: u8 = 253
+	for i in b..=255 do fmt.Println("u8", i)
+	hi: u8 = 2
+	for i in hi..=0 step -1 do fmt.Println("u8 down", i)
+	big: i32 = 2147483646
+	for i in big..=2147483647 do fmt.Println("int", i)
+	sum := 0
+	for i in 1..=100 do sum += i
+	fmt.Println("sum", sum)
+	// again goes to the next step; break leaves.
+	for i in 0..<6
+		if i % 2 == 0 do again
+		if i > 4 do break
+		fmt.Println("odd", i)
+	;
+	// The bounds are worked out once.
+	n := 3
+	passes := 0
+	for i in 0..<n
+		n = 10
+		passes += 1
+	;
+	fmt.Println("passes", passes)
+	search: for a in 1..<20
+		for b in a..<20
+			if a * a + b * b == 13 * 13
+				fmt.Println("found", a, b)
+				break search
+			;
+		;
+	;
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "1\n2\n3\nby four 0\nby four 4\nby four 8\ndown 10\ndown 7\ndown 4\ndown 1\nthree 0\nthree 3\nthree 6\nthree 9\n" +
+		"u8 253\nu8 254\nu8 255\nu8 down 2\nu8 down 1\nu8 down 0\nint 2147483646\nint 2147483647\nsum 5050\nodd 1\nodd 3\npasses 3\nfound 5 12\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

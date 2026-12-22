@@ -577,3 +577,27 @@ break_and_again_errors :: proc(t: ^testing.T) {
 	// An unused label is allowed, like an unused variable.
 	expect_ok(t, in_main_fmt("unused: for true", "\tbreak", ";"))
 }
+
+@(test)
+range_loops_check :: proc(t: ^testing.T) {
+	expect_ok(t, in_main_fmt("for i in 0..<10 do fmt.Println(i)"))
+	expect_ok(t, in_main_fmt("x: i64 = 5", "for i in 0..<x do fmt.Println(i * 2)"))
+	expect_ok(t, in_main_fmt("hi: u8 = 3", "for i in hi..=0 step -1 do fmt.Println(i)"))
+	// A body may shadow the loop variable.
+	expect_ok(t, in_main_fmt("for i in 0..<3", "\ti := \"x\"", "\tfmt.Println(i)", ";"))
+	// The loop variable ends with the loop.
+	expect_message(t, in_main_fmt("for i in 0..<3 do fmt.Println(i)", "fmt.Println(i)"), 4, 14, "`i` is not declared")
+}
+
+@(test)
+range_loop_errors_check :: proc(t: ^testing.T) {
+	expect_message(t, in_main_fmt("for i in 0..<10", "\ti = 5", ";"), 4, 3, "`i` can't be changed: it is a loop variable")
+	expect_message(t, in_main_fmt("for i in 0..<10", "\ti += 1", ";"), 4, 3, "`i` can't be changed: it is a loop variable")
+	expect_message(t, in_main_fmt("for i in 0.5..<2 do fmt.Println(i)"), 3, 11, "expected an integer at the start of the range, got an `f64`")
+	expect_message(t, in_main_fmt("for i in 0..<\"z\" do fmt.Println(i)"), 3, 15, "expected an integer at the end of the range, got a `string`")
+	expect_message(t, in_main_fmt("a: i64 = 1", "b := 2", "for i in a..<b do fmt.Println(i)"), 5, 15, "expected an `i64` at the end of the range, got an `int`")
+	expect_message(t, in_main_fmt("n := 2", "for i in 0..<10 step n do fmt.Println(i)"), 4, 23, "the `step` of a range must be a constant")
+	expect_message(t, in_main_fmt("for i in 0..<10 step 0 do fmt.Println(i)"), 3, 23, "the `step` of a range can't be zero")
+	expect_message(t, in_main_fmt("for i in 0..<10 step 1.5 do fmt.Println(i)"), 3, 23, "expected an integer `step`, got an `f64`")
+	expect_message(t, in_main_fmt("b: u8 = 0", "for i in b..<10 step 300 do fmt.Println(i)"), 4, 23, "`300` doesn't fit in `u8`")
+}

@@ -497,6 +497,26 @@ break_and_again_jumps :: proc(t: ^testing.T) {
 }
 
 @(test)
+range_loop :: proc(t: ^testing.T) {
+	// The end bound is worked out once, into a hidden local. After the first
+	// check, each pass continues only if the distance left (compared without
+	// a sign, so it can't overflow) allows another step, so the loop variable
+	// never wraps around.
+	expect_il(t, with_fmt("for i in 0..<3 do fmt.Println(i)"), class_with(main_method(
+		"    .locals init (int32 'i', int32 '__end')\n" +
+		"    ldc.i4 0\n    stloc 0\n" +
+		"    ldc.i4 3\n    stloc 1\n" +
+		"    ldloc 0\n    ldloc 1\n    clt\n    brfalse L1\n" +
+		"  L2:\n" +
+		"    ldloc 0\n" + INT_TO_STRING + WRITE_LINE +
+		"  L0:\n" +
+		"    ldloc 1\n    ldloc 0\n    sub\n    ldc.i4 1\n    cgt.un\n    brfalse L1\n" +
+		"    ldloc 0\n    ldc.i4 1\n    add\n    stloc 0\n" +
+		"    br L2\n" +
+		"  L1:\n")))
+}
+
+@(test)
 println_without_arguments :: proc(t: ^testing.T) {
 	expect_il(t, with_fmt("fmt.Println()"),
 		class_with(main_method("    call void [System.Console]System.Console::WriteLine()\n")))

@@ -172,6 +172,7 @@ Entity :: struct {
 	type:      ^Type,          // variables and constants; the type itself for a type
 	value:     Constant,       // constants
 	immutable: bool,           // a variable declared with `::`
+	loop_var:  bool,           // a range loop's variable, which can't be assigned
 	local:     int,            // a variable: its index among its proc's locals
 	decl:      ^ast.Var_Decl,  // variables and constants declared in the source
 	proc_decl: ^ast.Proc_Decl, // procs
@@ -232,6 +233,7 @@ Info :: struct {
 	defs:   map[^ast.Var_Decl]^Entity,           // what each declaration declares
 	locals: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's local variables, in order
 	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
+	loop_vars: map[^ast.For_Stmt]^Entity,         // each range loop's variable
 	procs:  map[string]^ast.Proc_Decl,           // every proc in the file, by name
 }
 
@@ -289,6 +291,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	info.defs = make(map[^ast.Var_Decl]^Entity, allocator)
 	info.locals = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.branches = make(map[^ast.Branch_Stmt]^ast.For_Stmt, allocator)
+	info.loop_vars = make(map[^ast.For_Stmt]^Entity, allocator)
 	info.procs = make(map[string]^ast.Proc_Decl, allocator)
 
 	c := Checker {
@@ -511,6 +514,17 @@ check_for :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 			}
 		}
 	}
+	if s.var != nil {
+		// The loop variable lives in a scope of its own, around the body.
+		saved := c.scope
+		c.scope = new_scope(c, saved)
+		check_range(c, s)
+		append(&c.loops, s)
+		check_block(c, s.body)
+		pop(&c.loops)
+		c.scope = saved
+		return
+	}
 	if s.cond != nil {
 		t := check_value(c, s.cond)
 		if t != t_invalid && t != t_bool {
@@ -520,6 +534,76 @@ check_for :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 	append(&c.loops, s)
 	check_block(c, s.body)
 	pop(&c.loops)
+}
+
+// check_range checks a range loop's bounds and step, and declares its
+// variable. The bounds are integers of one type (an untyped constant takes
+// the other's type, or `int`), and the step a non-zero constant whose size
+// fits that type; its sign gives the direction.
+check_range :: proc(c: ^Checker, s: ^ast.For_Stmt) {
+	t := check_range_bounds(c, s)
+
+	if s.step != nil && t != t_invalid {
+		st := check_value(c, s.step)
+		step, is_constant := value_of(c.info, s.step)
+		switch {
+		case st == t_invalid:
+			t = t_invalid
+		case !is_integer(st):
+			errorf(c, ast.expr_pos(s.step), "expected an integer `step`, got %s", a_type(c, st))
+			t = t_invalid
+		case !is_constant:
+			error_at(c, ast.expr_pos(s.step), "the `step` of a range must be a constant")
+			t = t_invalid
+		case step.(i128) == 0:
+			error_at(c, ast.expr_pos(s.step), "the `step` of a range can't be zero")
+			t = t_invalid
+		case !fits(t, abs(step.(i128))):
+			errorf(c, ast.expr_pos(s.step), "`%s` doesn't fit in `%s`", describe_constant(c, s.step, step), t.name)
+			t = t_invalid
+		}
+	}
+
+	e := new_entity(c, .Variable, s.var.name, s.var.pos, t)
+	e.loop_var = true
+	locals := &c.info.locals[c.proc_decl]
+	e.local = len(locals)
+	append(locals, e)
+	declare(c, c.scope, e)
+	c.info.loop_vars[s] = e
+}
+
+check_range_bounds :: proc(c: ^Checker, s: ^ast.For_Stmt) -> ^Type {
+	lt := check_value(c, s.low)
+	ht := check_value(c, s.high)
+	if lt == t_invalid || ht == t_invalid {
+		return t_invalid
+	}
+	if !is_integer(lt) {
+		errorf(c, ast.expr_pos(s.low), "expected an integer at the start of the range, got %s", a_type(c, lt))
+		return t_invalid
+	}
+	if !is_integer(ht) {
+		errorf(c, ast.expr_pos(s.high), "expected an integer at the end of the range, got %s", a_type(c, ht))
+		return t_invalid
+	}
+	switch {
+	case !is_untyped(lt) && !is_untyped(ht):
+		if lt != ht {
+			errorf(c, ast.expr_pos(s.high), "expected %s at the end of the range, got %s", a_type(c, lt), a_type(c, ht))
+			return t_invalid
+		}
+		return lt
+	case is_untyped(lt) && is_untyped(ht):
+		if convert_constant(c, s.low, t_int) == t_invalid || convert_constant(c, s.high, t_int) == t_invalid {
+			return t_invalid
+		}
+		return t_int
+	case is_untyped(lt):
+		return convert_constant(c, s.low, ht)
+	case:
+		return convert_constant(c, s.high, lt)
+	}
 }
 
 // check_branch checks `break` and `again`, and records the loop each refers
@@ -699,6 +783,9 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 		return
 	case e.kind != .Variable:
 		errorf(c, id.pos, "expected a variable on the left of `%s`, got %s", a.op.text, describe_entity(c, e))
+		return
+	case e.loop_var:
+		errorf(c, id.pos, "`%s` can't be changed: it is a loop variable", id.name)
 		return
 	case e.immutable:
 		errorf(c, id.pos, "`%s` can't be changed: it is declared with `::`", id.name)

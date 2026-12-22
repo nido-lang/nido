@@ -378,6 +378,22 @@ for_errors :: proc(t: ^testing.T) {
 }
 
 @(test)
+range_loops :: proc(t: ^testing.T) {
+	// Trees: (for i in start ..< end [step s] (body)).
+	expect_ast(t, in_main_lines("for i in 0..<10", "\tf(i)", ";"), main_tree("(for i in 0 ..< 10 ((call f i)))"))
+	expect_ast(t, in_main("for i in 1..=15 do f(i)"), main_tree("(for i in 1 ..= 15 ((call f i)))"))
+	expect_ast(t, in_main("for i in 10..=0 step -3 do f(i)"), main_tree("(for i in 10 ..= 0 step (- 3) ((call f i)))"))
+	expect_ast(t, in_main("for i in a + 1..<b * 2 do f(i)"), main_tree("(for i in (+ a 1) ..< (* b 2) ((call f i)))"))
+	expect_ast(t, in_main_lines("outer: for i in 0..<3", "\tbreak outer", ";"), main_tree("(outer: (for i in 0 ..< 3 ((break outer))))"))
+}
+
+@(test)
+range_loop_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main("for i in 0 10 do f()"), 2, 13, "expected `..<` or `..=` in the range, got `10`")
+	expect_message(t, in_main("for i in 0..<10 step do f()"), 2, 23, "expected an expression, got `do`")
+}
+
+@(test)
 selector_call :: proc(t: ^testing.T) {
 	expect_ast(t, in_main(`fmt.Println("Hello!")`), main_tree(`(call (. fmt Println) "Hello!")`))
 }
