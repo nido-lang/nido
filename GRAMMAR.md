@@ -5,7 +5,7 @@ The formal grammar of Nido. The language's meaning is specified in [NIDO_DESIGN.
 **Status:**
 
 - **Part 1, lexical grammar:** complete for the whole language as designed. It is settled up front because keywords, tokens and newline rules are global and painful to change later.
-- **Part 2, syntax:** covers only what has been built. It currently covers milestones 1 and 2 and grows feature by feature, in the build order.
+- **Part 2, syntax:** covers only what has been built. It currently covers milestones 1 to 3 and grows feature by feature, in the build order.
 
 ## Notation
 
@@ -236,7 +236,7 @@ Part 2 grows with the compiler. Each section says which milestone it belongs to.
 
 ## The syntax so far
 
-Everything milestones 1 and 2 can parse: hello world (milestone 1), and values, operators, variables and constants (milestone 2), as in [examples/calculator](examples/calculator/main.nido):
+Everything milestones 1 to 3 can parse: hello world (milestone 1); values, operators, variables and constants (milestone 2), as in [examples/calculator](examples/calculator/main.nido); and control flow (milestone 3), as in [examples/fizzbuzz](examples/fizzbuzz/main.nido):
 
 ```odin
 import "core:fmt"
@@ -244,10 +244,15 @@ import "core:fmt"
 const TaxRate := 0.25
 
 Main :: proc()
-	price := 12.5
-	quantity := 4
-	total :: price * f64(quantity) * (1 + TaxRate)
-	fmt.Println("Total:", total, total > 50 ? "big" : "small")
+	for quantity in 1..=4
+		total := 12.5 * f64(quantity) * (1 + TaxRate)
+		if quantity == 3 do again
+		size := total > 50 ? "big" : "small" do if quantity < 4
+			fmt.Println("Total:", total, size)
+		else
+			fmt.Println("Last:", total, size)
+		;
+	;
 ;
 ```
 
@@ -347,7 +352,6 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 3, control flow:** `if`/`else if`/`else`, every `for` form (ranges with `step`, `for cond`, bare `for`), `break`, `again`, labels, one-line `do` forms.
 - **Milestone 4, procs:** parameters and return types, `func`, `=>` bodies, `return`, multiple returns, and declarations with several names (`a, b := 1, 2`).
 - **Milestone 5, structs:** struct declarations and literals, methods (`Type.Name`), `static`, `self`, `new`, `^T`, `&`, `defer`, and `as` declarations (aliases and `distinct`).
 - **Milestone 6, .NET:** `dotnet:` imports.

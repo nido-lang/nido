@@ -49,7 +49,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | --- | --- | --- |
 | 1 | The pipeline end to end: `Main`, procs without parameters, `fmt.Println` with string literals | Hello world (done) |
 | 2 | **A first checker** (part 6): names and types. `int`, `f64`, `bool` and `string` values, variables (`:=`, `=`, `::`, `const`), arithmetic and comparisons, and printing any of these | A calculator (done) |
-| 3 | Control flow: `if`/`else if`/`else`, every `for` form, `break`, `again`, labels | FizzBuzz |
+| 3 | Control flow: `if`/`else if`/`else`, every `for` form, `break`, `again`, labels | FizzBuzz (done) |
 | 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes |
 | 5 | Structs, methods, `^T`, `&`, `new`, `as` declarations (aliases and `distinct`) | A small bank or game |
 | 6 | **`dotnet:` imports**: the metadata helper and metadata (part 5) | Reading and writing a file |
@@ -115,15 +115,15 @@ Bigger: 17
 Hello, Nido!
 ```
 
-### Milestone 3: control flow
+### Milestone 3: control flow (done)
 
-Agreed 2026-12-21. The language decisions it needed are in NIDO_DESIGN.md, "Syntax basics" ("Loops" and "Conditions and blocks"), including the `do` setup declaration proposed by Tausy.
+Agreed and finished 2026-12-21; the program is [examples/fizzbuzz](examples/fizzbuzz/main.nido). The language decisions it needed are in NIDO_DESIGN.md, "Syntax basics" ("Loops" and "Conditions and blocks"), including the `do` setup declaration proposed by Tausy.
 
 **In scope:** `if`, `else if` and `else`; every `for` form (ranges with `..<`, `..=` and a constant `step`, `for cond`, and bare `for`); `break`, `again` and labels; one-line `do` forms; block scopes; and setup declarations joined with `do`.
 
 **Not in scope:** loops over slices, maps and strings (milestone 8, with those types); `switch` (milestone 8); `defer` (milestone 5); the indentation warning, which needs the compiler to support warnings and will be its own small feature.
 
-**Target program,** added to `examples/fizzbuzz` once it works:
+**Target program,** now `examples/fizzbuzz`:
 
 ```odin
 import "core:fmt"
