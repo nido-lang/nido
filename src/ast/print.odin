@@ -77,6 +77,10 @@ write_var_decl :: proc(b: ^strings.Builder, d: ^Var_Decl) {
 // `(if …)` in the else position.
 write_if :: proc(b: ^strings.Builder, s: ^If_Stmt) {
 	strings.write_string(b, "(if ")
+	if s.setup != nil {
+		write_var_decl(b, s.setup)
+		strings.write_byte(b, ' ')
+	}
 	write_expr(b, s.cond)
 	strings.write_byte(b, ' ')
 	write_block(b, s.then_block)
@@ -119,24 +123,8 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 		write_expr(b, s.value)
 		strings.write_byte(b, ')')
 	case ^If_Stmt:
-		if s.setup != nil {
-			strings.write_string(b, "(do ")
-			write_var_decl(b, s.setup)
-			strings.write_byte(b, ' ')
-		}
 		write_if(b, s)
-		if s.setup != nil {
-			strings.write_byte(b, ')')
-		}
 	case ^For_Stmt:
-		if s.setup != nil {
-			strings.write_string(b, "(do ")
-			write_var_decl(b, s.setup)
-			strings.write_byte(b, ' ')
-		}
-		defer if s.setup != nil {
-			strings.write_byte(b, ')')
-		}
 		// (for cond (body)), `_` for no condition, wrapped as (name: …) if labeled.
 		if s.label != nil {
 			strings.write_byte(b, '(')
@@ -144,6 +132,10 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 			strings.write_string(b, ": ")
 		}
 		strings.write_string(b, "(for ")
+		if s.setup != nil {
+			write_var_decl(b, s.setup)
+			strings.write_byte(b, ' ')
+		}
 		if s.var != nil {
 			// (for i in low ..< high [step s] (body))
 			strings.write_string(b, s.var.name)

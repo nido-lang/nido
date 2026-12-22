@@ -84,26 +84,26 @@ for                            // forever, until `break`
 
 - **Conditions must be `bool`**: `if n` with an `int` `n` is an error, as in Go.
 - **A block is a scope:** a variable declared inside an `if` or `for` block ends at that block's `;`, and may shadow an outer name.
-- **A setup declaration before `if` or `for`, joined with `do`,** scopes a variable to the whole statement, as Go's `if x := f(); x > 10` does (Nido can't use `;` there, since `;` only ends blocks):
+- **A setup declaration at the start of an `if` or `for`, followed by a comma,** scopes a variable to the whole statement, as Go's `if x := f(); x > 10` does (Nido uses a comma, since `;` only ends blocks):
 
   ```odin
-  x := get_count() do if x > 10
+  if x := get_count(), x > 10
   	fmt.Println("x greater than 10")
   else
   	fmt.Println("x not greater than 10")
   ;
   // x doesn't exist here
 
-  i := 0 do for i < 10
+  for i := 0, i < 10
   	i += 3
   ;
   ```
 
-  The setup must be a declaration (`:=` or `::`, possibly with several names once those exist). Its names are visible in the condition and in every branch, including `else if` and `else`, and end at the statement's `;`. It works with `if` and `for` (and later `switch`), including the one-line forms: `x := f() do if x > 10 do fmt.Println(x)`. Proposed by Tausy. (Read `do` as "then": the setup always runs; it is not a condition on the setup, as `stmt if cond` is in Ruby and Perl.)
+  The setup must be a declaration (`:=` or `::`, or typed, as in `x: int = f()`; not `const`), possibly with several names once those exist; then the last expression is the condition: `if q, r := divmod(a, b), r == 0`. Its names are visible in the condition and in every branch, including `else if` and `else`, and end at the statement's `;`. An `else if` can have its own setup, as in Go, whose names are visible from there to the end of the chain. It works with `if` and every `for` form that has a condition or a range (`for n :: len(s), i in 0..<n`), and later `switch`, including the one-line forms: `if x := f(), x > 10 do fmt.Println(x)`. Proposed by Tausy, first as `x := f() do if x > 10`, then in this form, which reads more like Go's.
 
 **Line continuation.** A newline ends the statement, except that a line continues onto the next when it ends with an operator or comma (`+`, `&&`, `=`, `,` …), while brackets (`(`, `[`, `{`) are still open, or when the next line starts with `.` (for .NET's chained style, `query` / `.Where(...)` / `.OrderBy(...)`). Otherwise `x := a` followed by a line `+ b` is an error, not a silent split.
 
-**`switch`.** Each `case` ends where the next begins, and the whole `switch` ends with one `;`. There is no automatic fall-through; `fallthrough` exists for the rare case. `else:` (with the colon, which tells it apart from an `if`'s `else`) is the "anything else" branch. A `switch` with no value is a cleaner `if`/`else if` chain.
+**`switch`.** Each `case` ends where the next begins, and the whole `switch` ends with one `;`. There is no automatic fall-through; `fallthrough` exists for the rare case. `else:` (with the colon, which tells it apart from an `if`'s `else`) is the "anything else" branch. A `switch` with no value is a cleaner `if`/`else if` chain. **A `switch` can start with a setup declaration,** as `if` and `for` can: `switch day := get_day(), day` (and for a type switch, `switch x := parse(s), v in x`). Its names are visible in every `case` and end at the `switch`'s `;`. A setup is followed by the value being switched on, so a `switch` with no value has no setup form.
 
 ```odin
 switch day

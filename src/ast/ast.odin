@@ -75,7 +75,7 @@ Stmt :: union {
 // With no condition the loop runs until a `break`. A one-line `for … do
 // stmt` has a body holding that one statement.
 For_Stmt :: struct {
-	setup: ^Var_Decl, // `i := 0 do for …`: scoped to the whole loop; nil if none
+	setup: ^Var_Decl, // `for i := 0, …`: scoped to the whole loop; nil if none
 	pos:   Pos,    // `for`
 	label: ^Ident, // nil when the loop has no label
 	cond:  Expr,   // nil for a loop that runs forever, or a range loop
@@ -99,7 +99,7 @@ Branch_Stmt :: struct {
 // A one-line `if cond do stmt` has a `then_block` holding that one
 // statement, and no else.
 If_Stmt :: struct {
-	setup:      ^Var_Decl, // `x := f() do if …`: scoped to the whole statement; nil if none
+	setup:      ^Var_Decl, // `if x := f(), …`: scoped to the rest of the chain; nil if none
 	pos:        Pos, // `if`
 	cond:       Expr,
 	then_block: ^Block,

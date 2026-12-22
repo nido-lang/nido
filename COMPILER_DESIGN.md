@@ -117,9 +117,9 @@ Hello, Nido!
 
 ### Milestone 3: control flow (done)
 
-Agreed and finished 2026-12-21; the program is [examples/fizzbuzz](examples/fizzbuzz/main.nido). The language decisions it needed are in NIDO_DESIGN.md, "Syntax basics" ("Loops" and "Conditions and blocks"), including the `do` setup declaration proposed by Tausy.
+Agreed and finished 2026-12-21; the program is [examples/fizzbuzz](examples/fizzbuzz/main.nido). The language decisions it needed are in NIDO_DESIGN.md, "Syntax basics" ("Loops" and "Conditions and blocks"), including the setup declarations proposed by Tausy (first written `x := f() do if …`, changed after the milestone to `if x := f(), …`).
 
-**In scope:** `if`, `else if` and `else`; every `for` form (ranges with `..<`, `..=` and a constant `step`, `for cond`, and bare `for`); `break`, `again` and labels; one-line `do` forms; block scopes; and setup declarations joined with `do`.
+**In scope:** `if`, `else if` and `else`; every `for` form (ranges with `..<`, `..=` and a constant `step`, `for cond`, and bare `for`); `break`, `again` and labels; one-line `do` forms; block scopes; and setup declarations (`if x := f(), x > 10`).
 
 **Not in scope:** loops over slices, maps and strings (milestone 8, with those types); `switch` (milestone 8); `defer` (milestone 5); the indentation warning, which needs the compiler to support warnings and will be its own small feature.
 
@@ -271,7 +271,7 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 - **`if`** jumps past the branches that don't run (`brfalse`). With a constant condition both branches are still checked, but only the one that runs is written.
 - **Loops** test their condition at the top and jump back to it at the end of the body. `again` jumps to the top (the next pass), `break` past the end; the checker records which loop each refers to (the innermost, or the one with the label). A constant `true` condition, or none, loops until a `break`; a loop whose condition is a constant `false` is checked but not written.
 - **Range loops** put the start into the loop variable and the end into a hidden local, so both are worked out once. If the range isn't empty the body runs; then the loop goes on only if the distance left to the end (`end - i`, or `i - end` counting down) allows another step. That distance is compared without a sign (`clt.un`, `cgt.un`), which can't overflow even across a signed type's whole range, so the variable never wraps around at the type's limits. `again` jumps to that check. The step is a constant whose sign gives the direction, so a negative step works on unsigned types too.
-- **Setup declarations** (`x := f() do if …`) are checked in a scope around the whole `if` chain or loop, and written as an ordinary declaration just before it.
+- **Setup declarations** (`if x := f(), …`) are checked in a scope around the whole `if` chain (from an `else if` on, for its own setup) or loop, and written as an ordinary declaration just before it.
 - **Hidden locals** the emitter needs, such as a range's end, follow the checker's locals and are named with `__` (`'__end'`).
 - **The generated entry point**, `'__entry'`, is the real `.entrypoint`: it calls `Main` inside the crash catch-all, which prints `panic: ` and the exception (with its stack trace) to stderr and exits with code 2.
 - `&&`, `||` and `? :` work out only what they need: the right side of `&&` and `||` only when the left doesn't decide, and only the picked branch of `? :` (with a constant condition, only that branch is written at all). Strings are joined with `String.Concat`, which treats null as `""`. A method's `.maxstack` is worked out while its body is written (at least 8).

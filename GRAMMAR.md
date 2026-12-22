@@ -247,7 +247,7 @@ Main :: proc()
 	for quantity in 1..=4
 		total := 12.5 * f64(quantity) * (1 + TaxRate)
 		if quantity == 3 do again
-		size := total > 50 ? "big" : "small" do if quantity < 4
+		if size := total > 50 ? "big" : "small", quantity < 4
 			fmt.Println("Total:", total, size)
 		else
 			fmt.Println("Last:", total, size)
@@ -301,12 +301,13 @@ A block starts on the line after its header, holds one statement per line and en
 ### Statements
 
 ```
-Statement    = VarDecl [ "do" ( IfStmt | ForStmt ) ] | AssignStmt | IfStmt | ForStmt | BranchStmt | ExprStmt .
-ForStmt      = [ identifier ":" ] "for" [ Expr | Range ] ( "do" Statement | BlockBody ";" ) .
+Statement    = VarDecl | AssignStmt | IfStmt | ForStmt | BranchStmt | ExprStmt .
+ForStmt      = [ identifier ":" ] "for" [ [ Setup ] ( Expr | Range ) ] ( "do" Statement | BlockBody ";" ) .
 Range        = identifier "in" Expr ( "..<" | "..=" ) Expr [ "step" Expr ] .
 BranchStmt   = ( "break" | "again" ) [ identifier ] .
-IfStmt       = "if" Expr ( "do" Statement
-             | BlockBody { "else" "if" Expr BlockBody } [ "else" BlockBody ] ";" ) .
+IfStmt       = "if" [ Setup ] Expr ( "do" Statement
+             | BlockBody { "else" "if" [ Setup ] Expr BlockBody } [ "else" BlockBody ] ";" ) .
+Setup        = identifier ( ":=" Expr | "::" Expr | ":" [ Type ] ( "=" Expr | ":" Expr ) ) "," .
 BlockBody    = NL { Statement NL } .
 AssignStmt   = Expr assign_op Expr .
 assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "~=" | "&~=" | "<<=" | ">>=" .
@@ -315,9 +316,9 @@ ExprStmt     = Expr .
 
 - A statement starting with `const`, or with a name followed by `:=`, `::` or `:`, is a declaration.
 - An expression statement must be a call, and the left side of an assignment must be a variable; the checker enforces both, not the grammar.
-- Declarations and assignments were added in milestone 2, and `if`, `for`, `break` and `again` in milestone 3.
+- Declarations and assignments were added in milestone 2, and `if`, `for`, `break`, `again` and setups in milestone 3.
 - `for cond` repeats while `cond` is true; a bare `for` repeats until a `break`; `for i in start ..< end` (or `..=`, optionally with `step`) counts through a range. A `for` followed by a name and `in` is a range loop.
-- A declaration followed by `do` and an `if` or `for` is a setup declaration: its names belong to that statement and end at its `;` (NIDO_DESIGN.md, "Conditions and blocks"). Only a declaration can come before `do`.
+- A **setup** is a declaration followed by a comma at the start of an `if`, `else if` or `for` header: `if x := f(), x > 10`. Its names belong to that statement and end at its `;`; an `else if` setup's names are visible from there to the end of the chain (NIDO_DESIGN.md, "Conditions and blocks"). The parser recognizes one by a name followed by `:=`, `::` or `:`, which no condition can start with. A `for` with a setup must also have a condition or a range, and a setup can't be `const`. With several names, which arrive in milestone 4, the last expression after `:=` is the condition: `if q, r := divmod(a, b), r == 0`.
 - A label (`name:`) can only come before `for`. The parser tells `name: for` apart from a typed declaration such as `x: int` by the keyword after the `:`.
 - An `if` chain ends with a single `;`: each `BlockBody` runs until the `else` or `;` after it. A one-line `if … do` takes one statement and has no `else`; an `else if` takes a block, not `do`.
 
@@ -355,8 +356,8 @@ Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Developm
 - **Milestone 4, procs:** parameters and return types, `func`, `=>` bodies, `return`, multiple returns, and declarations with several names (`a, b := 1, 2`).
 - **Milestone 5, structs:** struct declarations and literals, methods (`Type.Name`), `static`, `self`, `new`, `^T`, `&`, `defer`, and `as` declarations (aliases and `distinct`).
 - **Milestone 6, .NET:** `dotnet:` imports.
-- **Milestone 8, more types:** slice, map and fixed-array types and literals, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`.
-- **Milestone 9, interfaces and errors:** interface declarations, type switches (`switch v in x`), `x.(T)`, `or_return`, `or_else`, `try`.
+- **Milestone 8, more types:** slice, map and fixed-array types and literals, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
+- **Milestone 9, interfaces and errors:** interface declarations, type switches (`switch v in x`, also with a setup), `x.(T)`, `or_return`, `or_else`, `try`.
 - **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`).
 
 ## Open questions

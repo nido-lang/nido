@@ -10,7 +10,7 @@ Main :: proc()
 ;
 ```
 
-**Status:** milestone 3 of 10. Programs compile to .NET 10 and run, with: every number type (`int`, `i8`–`i64`, `u8`–`u64`, `f32`, `f64`), `bool` and `string`; arithmetic, bitwise, comparison and logical operators, the conditional expression `a ? b : c` and conversions such as `f64(x)`; variables (`:=`, `::`, `=`, `+=` and the like, typed declarations), constants and `zero`; control flow: `if`/`else if`/`else`, `for` loops (with a condition, forever, or over a range with `step`), `break`, `again`, labels, and setup declarations (`x := f() do if x > 10`); procs without parameters; and `fmt.Println` with any of these values. A program crash prints the error and exits with code 2. Procs with parameters and return values come next; the rest of the design follows milestone by milestone (see [COMPILER_DESIGN.md](COMPILER_DESIGN.md), "Development plan").
+**Status:** milestone 3 of 10. Programs compile to .NET 10 and run, with: every number type (`int`, `i8`–`i64`, `u8`–`u64`, `f32`, `f64`), `bool` and `string`; arithmetic, bitwise, comparison and logical operators, the conditional expression `a ? b : c` and conversions such as `f64(x)`; variables (`:=`, `::`, `=`, `+=` and the like, typed declarations), constants and `zero`; control flow: `if`/`else if`/`else`, `for` loops (with a condition, forever, or over a range with `step`), `break`, `again`, labels, and setup declarations (`if x := f(), x > 10`); procs without parameters; and `fmt.Println` with any of these values. A program crash prints the error and exits with code 2. Procs with parameters and return values come next; the rest of the design follows milestone by milestone (see [COMPILER_DESIGN.md](COMPILER_DESIGN.md), "Development plan").
 
 ## Documents
 

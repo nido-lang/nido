@@ -605,14 +605,20 @@ range_loop_errors_check :: proc(t: ^testing.T) {
 @(test)
 setup_declarations_check :: proc(t: ^testing.T) {
 	// The name is visible in the condition and every branch...
-	expect_ok(t, in_main_fmt("x := 7 do if x > 10", "\tfmt.Println(x)", "else if x > 5", "\tfmt.Println(x * 2)", "else", "\tfmt.Println(-x)", ";"))
-	expect_ok(t, in_main_fmt("i := 0 do for i < 10", "\ti += 3", ";"))
+	expect_ok(t, in_main_fmt("if x := 7, x > 10", "\tfmt.Println(x)", "else if x > 5", "\tfmt.Println(x * 2)", "else", "\tfmt.Println(-x)", ";"))
+	expect_ok(t, in_main_fmt("for i := 0, i < 10", "\ti += 3", ";"))
+	expect_ok(t, in_main_fmt("for n :: 3, i in 0..<n do fmt.Println(i)"))
 	// ...and ends at the statement's `;`, so the name can be declared again.
-	expect_message(t, in_main_fmt("x := 7 do if x > 10 do fmt.Println(x)", "fmt.Println(x)"), 4, 14, "`x` is not declared")
-	expect_message(t, in_main_fmt("i := 0 do for i < 10", "\ti += 3", ";", "fmt.Println(i)"), 6, 14, "`i` is not declared")
-	expect_ok(t, in_main_fmt("x := 7 do if x > 10 do fmt.Println(x)", "x := \"again\"", "fmt.Println(x)"))
+	expect_message(t, in_main_fmt("if x := 7, x > 10 do fmt.Println(x)", "fmt.Println(x)"), 4, 14, "`x` is not declared")
+	expect_message(t, in_main_fmt("for i := 0, i < 10", "\ti += 3", ";", "fmt.Println(i)"), 6, 14, "`i` is not declared")
+	expect_ok(t, in_main_fmt("if x := 7, x > 10 do fmt.Println(x)", "x := \"again\"", "fmt.Println(x)"))
 	// It may shadow an outer name, which is unchanged afterwards.
-	expect_ok(t, in_main_fmt("x := 1", "x := \"inner\" do if x == \"inner\" do fmt.Println(x)", "fmt.Println(x + 1)"))
+	expect_ok(t, in_main_fmt("x := 1", "if x := \"inner\", x == \"inner\" do fmt.Println(x)", "fmt.Println(x + 1)"))
+	// An `else if` setup is visible in the rest of the chain, not before it.
+	expect_ok(t, in_main_fmt("if false", "else if y := 2, y > 1", "\tfmt.Println(y)", "else", "\tfmt.Println(-y)", ";"))
+	expect_message(t, in_main_fmt("if y > 1", "else if y := 2, y > 1", ";"), 3, 5, "`y` is not declared")
+	// The setup can't use the name it declares.
+	expect_message(t, in_main_fmt("if x := x + 1, x > 1 do fmt.Println(x)"), 3, 10, "`x` is not declared")
 	// Errors in the setup are reported as usual.
-	expect_message(t, in_main_fmt("x: bool = 5 do if x do fmt.Println(1)"), 3, 12, "expected a `bool`, got an `int`")
+	expect_message(t, in_main_fmt("if x: bool = 5, x do fmt.Println(1)"), 3, 15, "expected a `bool`, got an `int`")
 }

@@ -519,7 +519,7 @@ range_loop :: proc(t: ^testing.T) {
 @(test)
 setup_declaration :: proc(t: ^testing.T) {
 	// The setup is an ordinary declaration written just before the if.
-	expect_il(t, with_fmt("x := 5 do if x > 3 do fmt.Println(\"big\")"), class_with(main_method(strings.concatenate({
+	expect_il(t, with_fmt("if x := 5, x > 3 do fmt.Println(\"big\")"), class_with(main_method(strings.concatenate({
 		"    .locals init (int32 'x')\n",
 		"    ldc.i4 5\n    stloc 0\n",
 		"    ldloc 0\n    ldc.i4 3\n    cgt\n    brfalse L0\n",

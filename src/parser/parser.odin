@@ -407,7 +407,8 @@ parse_block_body :: proc(p: ^Parser) -> ^ast.Block {
 	return b
 }
 
-// ForStmt = [ identifier ":" ] "for" [ Expr | Range ] ( "do" Statement | Block ) .
+// ForStmt = [ identifier ":" ] "for" [ Setup ( Expr | Range ) | Expr | Range ]
+//           ( "do" Statement | Block ) .
 // Range   = identifier "in" Expr ( "..<" | "..=" ) Expr [ "step" Expr ] .
 // Returns nil after reporting an error.
 parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
@@ -415,6 +416,16 @@ parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 	s.pos = p.tok.pos
 	s.label = label
 	next(p) // for
+	if at_setup(p) {
+		s.setup = parse_setup(p, "for")
+		if s.setup == nil {
+			return nil
+		}
+		if p.tok.kind == .Newline || p.tok.kind == .Do {
+			error_here(p, fmt.aprintf("expected a condition or a range after the setup of `for`, got %s", describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+	}
 	if p.tok.kind == .Ident && peek_kind(p, 1) == .In {
 		s.var = parse_ident(p)
 		next(p) // in
@@ -481,8 +492,8 @@ parse_branch :: proc(p: ^Parser) -> ^ast.Branch_Stmt {
 	return s
 }
 
-// IfStmt = "if" Expr ( "do" Statement
-//        | Block_body { "else" "if" Expr Block_body } [ "else" Block_body ] ";" ) .
+// IfStmt = "if" [ Setup ] Expr ( "do" Statement
+//        | Block_body { "else" "if" [ Setup ] Expr Block_body } [ "else" Block_body ] ";" ) .
 //
 // The whole chain ends with one `;`. A one-line `if … do` has no `else`, and
 // an `else if` takes a block. Returns nil after reporting an error.
@@ -490,6 +501,12 @@ parse_if :: proc(p: ^Parser, in_chain := false) -> ^ast.If_Stmt {
 	s := new_node(p, ast.If_Stmt)
 	s.pos = p.tok.pos
 	next(p) // if
+	if at_setup(p) {
+		s.setup = parse_setup(p, "if")
+		if s.setup == nil {
+			return nil
+		}
+	}
 	s.cond = parse_expr(p)
 	if s.cond == nil {
 		return nil
@@ -611,14 +628,10 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 		}
 	}
 	if is_decl {
-		d := parse_var_decl(p)
-		if d == nil {
-			return nil
+		if d := parse_var_decl(p); d != nil {
+			return d
 		}
-		if p.tok.kind == .Do {
-			return parse_setup_statement(p, d)
-		}
-		return d
+		return nil
 	}
 
 	expr := parse_expr(p)
@@ -635,54 +648,41 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 		if a.value == nil {
 			return nil
 		}
-		if p.tok.kind == .Do {
-			error_here(p, "only a declaration can come before `do`")
-			return nil
-		}
 		return a
-	}
-	if p.tok.kind == .Do {
-		error_here(p, "only a declaration can come before `do`")
-		return nil
 	}
 	s := new_node(p, ast.Expr_Stmt)
 	s.expr = expr
 	return s
 }
 
-// parse_setup_statement parses what follows `setup do`: an `if` or a
-// (possibly labeled) `for`, whose scope then also holds the setup's names.
-parse_setup_statement :: proc(p: ^Parser, setup: ^ast.Var_Decl) -> ast.Stmt {
-	next(p) // do
-	#partial switch p.tok.kind {
-	case .If:
-		s := parse_if(p)
-		if s == nil {
-			return nil
-		}
-		s.setup = setup
-		return s
-	case .For:
-		s := parse_for(p, nil)
-		if s == nil {
-			return nil
-		}
-		s.setup = setup
-		return s
-	case .Ident:
-		if peek_kind(p, 1) == .Colon && peek_kind(p, 2) == .For {
-			label := parse_ident(p)
-			next(p) // :
-			s := parse_for(p, label)
-			if s == nil {
-				return nil
-			}
-			s.setup = setup
-			return s
-		}
+// at_setup reports whether an `if` or `for` header starts with a setup
+// declaration: a name followed by `:=`, `::` or `:`. No condition can start
+// that way, since `:` appears in an expression only after a `?`.
+at_setup :: proc(p: ^Parser) -> bool {
+	if p.tok.kind != .Ident {
+		return false
 	}
-	error_here(p, fmt.aprintf("expected `if` or `for` after `do`, got %s", describe(p, p.tok), allocator = p.allocator))
-	return nil
+	#partial switch peek_kind(p, 1) {
+	case .Colon_Eq, .Double_Colon, .Colon:
+		return true
+	}
+	return false
+}
+
+// Setup = VarDecl "," .
+// The declaration's names are scoped to the whole `if` chain or loop.
+// Returns nil after reporting an error.
+parse_setup :: proc(p: ^Parser, keyword: string) -> ^ast.Var_Decl {
+	d := parse_var_decl(p)
+	if d == nil {
+		return nil
+	}
+	if p.tok.kind != .Comma {
+		error_here(p, fmt.aprintf("expected `,` and a condition after the setup of `%s`, got %s", keyword, describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	next(p) // ,
+	return d
 }
 
 // assign_op = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "~="

@@ -395,20 +395,28 @@ range_loop_errors :: proc(t: ^testing.T) {
 
 @(test)
 setup_declarations :: proc(t: ^testing.T) {
-	// Trees: (do setup statement).
-	expect_ast(t, in_main_lines("x := f() do if x > 10", "\tg(x)", "else", "\th()", ";"),
-		main_tree("(do (var x = (call f)) (if (> x 10) ((call g x)) ((call h))))"))
-	expect_ast(t, in_main_lines("i := 0 do for i < 10", "\ti += 3", ";"), main_tree("(do (var i = 0) (for (< i 10) ((+= i 3))))"))
-	expect_ast(t, in_main("x := f() do if x > 10 do g(x)"), main_tree("(do (var x = (call f)) (if (> x 10) ((call g x))))"))
-	expect_ast(t, in_main_lines("i := 0 do outer: for i < 3", "\tbreak outer", ";"), main_tree("(do (var i = 0) (outer: (for (< i 3) ((break outer)))))"))
-	expect_ast(t, in_main("n :: 3 do for i in 0..<n do g(i)"), main_tree("(do (imm n = 3) (for i in 0 ..< n ((call g i))))"))
+	// Trees: the setup comes first inside the `if` or `for`.
+	expect_ast(t, in_main_lines("if x := f(), x > 10", "\tg(x)", "else", "\th()", ";"),
+		main_tree("(if (var x = (call f)) (> x 10) ((call g x)) ((call h)))"))
+	expect_ast(t, in_main_lines("for i := 0, i < 10", "\ti += 3", ";"), main_tree("(for (var i = 0) (< i 10) ((+= i 3)))"))
+	expect_ast(t, in_main("if x := f(), x > 10 do g(x)"), main_tree("(if (var x = (call f)) (> x 10) ((call g x)))"))
+	expect_ast(t, in_main_lines("outer: for i := 0, i < 3", "\tbreak outer", ";"), main_tree("(outer: (for (var i = 0) (< i 3) ((break outer))))"))
+	expect_ast(t, in_main("for n :: 3, i in 0..<n do g(i)"), main_tree("(for (imm n = 3) i in 0 ..< n ((call g i)))"))
+	expect_ast(t, in_main("if x: int = f(), x > 1 do g(x)"), main_tree("(if (var x : int = (call f)) (> x 1) ((call g x)))"))
+	// An `else if` may have its own setup.
+	expect_ast(t, in_main_lines("if a", "\tg()", "else if y := f(), y", "\th(y)", ";"),
+		main_tree("(if a ((call g)) (if (var y = (call f)) y ((call h y))))"))
+	// The condition may start on the next line, after the comma.
+	expect_ast(t, in_main_lines("if x := f(),", "\t\tx > 10 do g(x)"), main_tree("(if (var x = (call f)) (> x 10) ((call g x)))"))
 }
 
 @(test)
 setup_declaration_errors :: proc(t: ^testing.T) {
-	expect_message(t, in_main("x := 1 do g()"), 2, 12, "expected `if` or `for` after `do`, got `g`")
-	expect_message(t, in_main_lines("f() do if x", ";"), 2, 6, "only a declaration can come before `do`")
-	expect_message(t, in_main_lines("x = 1 do if x", ";"), 2, 8, "only a declaration can come before `do`")
+	expect_message(t, in_main_lines("if x := f()", ";"), 2, 13, "expected `,` and a condition after the setup of `if`, got a new line")
+	expect_message(t, in_main_lines("for i := 0 do g()"), 2, 13, "expected `,` and a condition after the setup of `for`, got `do`")
+	expect_message(t, in_main_lines("for i := 0, do g()"), 2, 14, "expected a condition or a range after the setup of `for`, got `do`")
+	// The old `setup do if` form is gone.
+	expect_message(t, in_main_lines("x := 1 do if x", ";"), 2, 9, "expected a new line after the statement, got `do`")
 }
 
 @(test)
