@@ -328,7 +328,7 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 	return parse_ident(p)
 }
 
-// ProcDecl   = identifier "::" "proc" Signature [ "->" Type ] Block .
+// ProcDecl   = identifier "::" "proc" Signature [ "->" Type ] ( Block | "=>" Expr ) .
 // Signature  = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
 // ParamGroup = identifier { "," identifier } ":" Type .
 // Returns nil after reporting an error in the header. An error inside the
@@ -357,6 +357,14 @@ parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
 		if d.result == nil {
 			return nil
 		}
+	}
+	if p.tok.kind == .Fat_Arrow {
+		next(p) // =>
+		d.arrow = parse_expr(p)
+		if d.arrow == nil {
+			return nil
+		}
+		return d
 	}
 
 	d.body = parse_block(p)

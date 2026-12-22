@@ -58,6 +58,11 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 			write_expr(b, d.result)
 			strings.write_byte(b, ')')
 		}
+		if d.arrow != nil {
+			strings.write_string(b, " (=> ")
+			write_expr(b, d.arrow)
+			strings.write_byte(b, ')')
+		}
 		if d.body != nil {
 			for stmt in d.body.stmts {
 				strings.write_byte(b, ' ')

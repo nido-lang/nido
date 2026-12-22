@@ -191,6 +191,21 @@ proc_result_errors :: proc(t: ^testing.T) {
 	expect_message(t, "Main :: proc()\n\treturn 1 2\n;", 2, 11, "expected a new line after the statement, got `2`")
 }
 
+@(test)
+expression_bodies :: proc(t: ^testing.T) {
+	expect_ast(t, "square :: proc(x: int) => x * x", "(file (proc square (params (x int)) (=> (* x x))))")
+	expect_ast(t, "Square :: proc(x: int) -> int => x * x", "(file (proc Square (params (x int)) (result int) (=> (* x x))))")
+	expect_ast(t, "Log :: proc(s: string) => fmt.Println(s)", "(file (proc Log (params (s string)) (=> (call (. fmt Println) s))))")
+	// The expression may start on the next line, and other declarations follow.
+	expect_ast(t, "one :: proc() =>\n\t1\nMain :: proc()\n;", "(file (proc one (=> 1)) (proc Main))")
+}
+
+@(test)
+expression_body_errors :: proc(t: ^testing.T) {
+	expect_message(t, "f :: proc() => ;", 1, 16, "expected an expression, got `;`")
+	expect_message(t, "f :: proc() => 1 2", 1, 18, "expected a new line after the declaration, got `2`")
+}
+
 // --- Step 3: expressions and statements -------------------------------------
 
 @(test)

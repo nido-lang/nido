@@ -233,6 +233,17 @@ results_and_return :: proc(t: ^testing.T) {
 	))
 }
 
+@(test)
+expression_bodies_emit :: proc(t: ^testing.T) {
+	// An `=>` body with a value returns it; one without just runs.
+	src := "import \"core:fmt\"\nMain :: proc()\n\tshow(square(3))\n;\nsquare :: proc(x: int) => x * x\nshow :: proc(n: int) => fmt.Println(n)"
+	expect_il(t, src, class_with(
+		main_method("    ldc.i4 3\n    call int32 'Hello'::'square'(int32)\n    call void 'Hello'::'show'(int32)\n"),
+		full_method("assembly", "int32", "square", "int32 'x'", "    ldarg 0\n    ldarg 0\n    mul\n    ret\n"),
+		method_with_params("assembly", "show", "int32 'n'", "    ldarg 0\n" + INT_TO_STRING + WRITE_LINE),
+	))
+}
+
 // --- Step 2: string literals ------------------------------------------------
 
 @(test)

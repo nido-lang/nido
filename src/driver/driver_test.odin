@@ -694,6 +694,39 @@ early :: proc(n: int)
 }
 
 @(test)
+build_and_run_expression_bodies :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	Log("start")
+	show("square", square(12))
+	show("quad", quad(3))
+	fmt.Println("fib", Fib(10), "max", Max(3, 8), "half", half(5))
+	fmt.Println(greet("Ada"), is_big(50), Small())
+;
+
+square :: proc(x: int) => x * x
+quad :: proc(x: int) => square(square(x))
+Fib :: proc(n: int) -> int => n < 2 ? n : Fib(n - 1) + Fib(n - 2)
+Max :: proc(a, b: int) -> int => a > b ? a : b
+half :: proc(n: int) => f64(n) / 2
+greet :: proc(name: string) => "hello " + name
+is_big :: proc(n: int) => n > 10
+Small :: proc() -> u8 => 255
+Log :: proc(s: string) => fmt.Println("log:", s)
+show :: proc(label: string, n: int) => fmt.Println(label, n)
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "log: start\nsquare 144\nquad 81\nfib 55 max 8 half 2.5\nhello Ada true 255\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

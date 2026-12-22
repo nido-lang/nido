@@ -30,13 +30,14 @@ Decl :: union {
 	^Var_Decl, // only `const` is supported at the top level so far
 }
 
-// Name :: proc(params) [-> result] <block>
+// Name :: proc(params) [-> result] <block>, or Name :: proc(params) [-> result] => expr
 Proc_Decl :: struct {
 	pos:    Pos, // the name
 	name:   ^Ident,
 	params: [dynamic]^Param,
-	result: Expr, // the result type; nil if the proc returns nothing
-	body:   ^Block,
+	result: Expr,   // the result type as written; nil if not written
+	body:   ^Block, // nil for an `=>` body
+	arrow:  Expr,   // the expression after `=>`; nil for a block body
 }
 
 // One parameter. Grouped names (`a, b: int`) become one Param each, sharing

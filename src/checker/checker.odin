@@ -279,6 +279,12 @@ Checker :: struct {
 	loops:      [dynamic]^ast.For_Stmt, // the loops around the statement being checked, outermost first
 	resolving:  [dynamic]^Entity, // top-level constants being resolved, outermost first
 	broken:     map[^ast.For_Stmt]bool, // loops that a `break` leaves
+
+	// `=>` procs without `->` have their result inferred when first needed,
+	// so they can be used in any order; `inferring` holds those being
+	// worked out, outermost first, to catch a result that depends on itself.
+	inferring: [dynamic]^ast.Proc_Decl,
+	inferred:  map[^ast.Proc_Decl]bool,
 }
 
 // check_file checks a whole program. The results and error messages are
@@ -308,6 +314,8 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		resolving = make([dynamic]^Entity, allocator),
 		loops     = make([dynamic]^ast.For_Stmt, allocator),
 		broken    = make(map[^ast.For_Stmt]bool, allocator),
+		inferring = make([dynamic]^ast.Proc_Decl, allocator),
+		inferred  = make(map[^ast.Proc_Decl]bool, allocator),
 	}
 	c.universe = new_scope(&c, nil)
 	Builtin_Type :: struct {
@@ -331,7 +339,8 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 			check_signature(&c, d)
 		}
 	}
-	if main, found := info.procs["Main"]; !found {
+	main, has_main := info.procs["Main"]
+	if !has_main {
 		error_at(&c, lexer.Pos{line = 1, column = 1}, "the program needs a `Main` proc to start from")
 	} else if len(main.params) > 0 {
 		error_at(&c, main.params[0].name.pos, "`Main` must have no parameters")
@@ -505,17 +514,21 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 }
 
 check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
+	if d.arrow != nil {
+		if d.result == nil {
+			infer_result(c, d) // checks the expression, if not done already
+			return
+		}
+		enter_proc(c, d)
+		assign_to(c, d.arrow, check_value(c, d.arrow), c.info.results[d])
+		c.scope = c.file_scope
+		c.proc_decl = nil
+		return
+	}
 	if d.body == nil {
 		return
 	}
-	c.info.locals[d] = make([dynamic]^Entity, c.allocator)
-	c.proc_decl = d
-	// The parameters are in the body's own scope, as in Go, so the body
-	// can't declare one of their names again.
-	c.scope = new_scope(c, c.file_scope)
-	for param in c.info.params[d] {
-		declare(c, c.scope, param)
-	}
+	enter_proc(c, d)
 	for stmt in d.body.stmts {
 		check_statement(c, stmt)
 	}
@@ -524,6 +537,108 @@ check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	}
 	c.scope = c.file_scope
 	c.proc_decl = nil
+}
+
+// enter_proc starts checking a proc's body. The parameters are in the body's
+// own scope, as in Go, so the body can't declare one of their names again.
+enter_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
+	c.info.locals[d] = make([dynamic]^Entity, c.allocator)
+	c.proc_decl = d
+	c.scope = new_scope(c, c.file_scope)
+	for param in c.info.params[d] {
+		declare(c, c.scope, param)
+	}
+}
+
+// result_of returns a proc's result type, or nil if it returns nothing. An
+// `=>` proc without `->` has its result worked out from its expression.
+result_of :: proc(c: ^Checker, d: ^ast.Proc_Decl) -> ^Type {
+	if d.arrow != nil && d.result == nil {
+		return infer_result(c, d)
+	}
+	return c.info.results[d]
+}
+
+// infer_result checks an `=>` proc without `->` and records its result: the
+// type of its expression, or none if the expression is a call that returns
+// nothing. A public proc must write its result type, and an inferred result
+// can't depend on itself (NIDO_DESIGN.md, "Return type inference").
+infer_result :: proc(c: ^Checker, d: ^ast.Proc_Decl) -> ^Type {
+	if c.inferred[d] {
+		return c.info.results[d]
+	}
+	for p, i in c.inferring {
+		if p != d {
+			continue
+		}
+		// A cycle: report it once, at the proc where it starts.
+		b := strings.builder_make(c.allocator)
+		for q in c.inferring[i:] {
+			fmt.sbprintf(&b, "`%s` -> ", q.name.name)
+		}
+		fmt.sbprintf(&b, "`%s`", d.name.name)
+		errorf(c, d.pos, "the result type of `%s` depends on itself: %s", d.name.name, strings.to_string(b))
+		for q in c.inferring[i:] {
+			c.info.results[q] = t_invalid
+			c.inferred[q] = true
+		}
+		return t_invalid
+	}
+
+	// This may happen in the middle of checking another proc.
+	saved_scope, saved_proc, saved_loops := c.scope, c.proc_decl, c.loops
+	c.loops = make([dynamic]^ast.For_Stmt, c.allocator)
+	append(&c.inferring, d)
+	enter_proc(c, d)
+	t := check_arrow_value(c, d.arrow)
+	pop(&c.inferring)
+	c.scope, c.proc_decl, c.loops = saved_scope, saved_proc, saved_loops
+
+	if c.inferred[d] {
+		return t_invalid // marked invalid by a cycle found inside
+	}
+	if t != nil && t != t_invalid && is_public(d.name.name) {
+		errorf(c, d.pos, "`%s` is public, so its result type must be written after `->`", d.name.name)
+	}
+	c.inferred[d] = true
+	c.info.results[d] = t
+	return t
+}
+
+// check_arrow_value checks the expression of an `=>` proc without `->`, and
+// returns its type, or nil for a call that returns nothing.
+check_arrow_value :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
+	if call, is_call := e.(^ast.Call_Expr); is_call && !is_conversion(c, call) {
+		if !check_call(c, call) {
+			return t_invalid
+		}
+		target, is_proc := c.info.calls[call].(^ast.Proc_Decl)
+		if !is_proc {
+			return nil // fmt.Println
+		}
+		t := result_of(c, target)
+		if t != nil {
+			c.info.types[call] = t
+		}
+		return t
+	}
+	return use_value(c, e, check_value(c, e))
+}
+
+// is_conversion reports whether a call is a conversion, such as `f64(x)`.
+is_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
+	callee, is_ident := call.callee.(^ast.Ident)
+	if !is_ident {
+		return false
+	}
+	entity := lookup(c.scope, callee.name)
+	return entity != nil && entity.kind == .Type
+}
+
+// is_public reports whether a name is public: it starts with an uppercase
+// Latin letter (NIDO_DESIGN.md, "Naming and visibility").
+is_public :: proc(name: string) -> bool {
+	return len(name) > 0 && 'A' <= name[0] && name[0] <= 'Z'
 }
 
 // is_terminating_block reports whether a block can't finish normally, so
@@ -1215,7 +1330,7 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		if check_call(c, n) {
 			if target, is_proc := c.info.calls[n].(^ast.Proc_Decl); is_proc {
-				if result := c.info.results[target]; result != nil {
+				if result := result_of(c, target); result != nil {
 					return result
 				}
 			}

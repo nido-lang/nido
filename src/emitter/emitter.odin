@@ -151,6 +151,13 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 		for stmt in d.body.stmts {
 			write_statement(e, stmt, d)
 		}
+	} else if e.info.results[d] != nil {
+		// `=> value`: return it.
+		write_expr(e, d.arrow)
+		op(e, "ret", -1)
+	} else {
+		// `=> call`, which returns nothing: just run it.
+		write_call(e, d.arrow.(^ast.Call_Expr))
 	}
 
 	name := d.name.name

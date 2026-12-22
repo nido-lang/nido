@@ -222,6 +222,45 @@ missing_return :: proc(t: ^testing.T) {
 	expect_ok(t, with_procs("F(1)", "F :: proc(n: int) -> int\n\tfmt.Println(n)\n\treturn n\n;"))
 }
 
+@(test)
+expression_bodies_check :: proc(t: ^testing.T) {
+	// A private `=>` proc infers its result from the expression.
+	expect_ok(t, with_procs("x: int = square(3)\n\tfmt.Println(x)", "square :: proc(x: int) => x * x"))
+	expect_ok(t, with_procs("s: string = greet(\"Ada\")", "greet :: proc(name: string) => \"hi \" + name"))
+	expect_ok(t, with_procs("b: bool = big(3)", "big :: proc(n: int) => n > 10"))
+	// An untyped constant gets its default type.
+	expect_ok(t, with_procs("x: int = two()\n\tf: f64 = half()", "two :: proc() => 2\nhalf :: proc() => 0.5"))
+	expect_message(t, with_procs("x: i64 = two()", "two :: proc() => 2"), 3, 11, "expected an `i64`, got an `int`")
+	// One inferred proc can use another, in any order.
+	expect_ok(t, with_procs("x: int = quad(2)", "quad :: proc(x: int) => sq(sq(x))\nsq :: proc(x: int) => x * x"))
+	// With `->`, the expression must have that type.
+	expect_ok(t, with_procs("x: i64 = Wide(2)", "Wide :: proc(n: int) -> i64 => i64(n) * 3"))
+	expect_ok(t, with_procs("x: u8 = Small()", "Small :: proc() -> u8 => 200"))
+	expect_message(t, with_procs("Wide(2)", "Wide :: proc(n: int) -> i64 => n"), 5, 32, "expected an `i64`, got an `int`")
+	// An expression with no value just runs, and the proc returns nothing.
+	expect_ok(t, with_procs("Log(\"x\")", "Log :: proc(s: string) => fmt.Println(s)"))
+	expect_ok(t, with_procs("log2(\"x\")", "log2 :: proc(s: string) => Log(s)\nLog :: proc(s: string) => fmt.Println(s)"))
+	expect_message(t, with_procs("x := log2(\"x\")", "log2 :: proc(s: string) => fmt.Println(s)"), 3, 7, "expected a value, got a call that returns nothing")
+	// The parameters are visible in the expression.
+	expect_message(t, with_procs("f(1)", "f :: proc(n: int) => m + 1"), 5, 22, "`m` is not declared")
+}
+
+@(test)
+expression_body_errors_check :: proc(t: ^testing.T) {
+	// A public proc whose expression has a value needs `->`.
+	expect_message(t, with_procs("Square(2)", "Square :: proc(x: int) => x * x"), 5, 1, "`Square` is public, so its result type must be written after `->`")
+	// A recursive proc needs `->`, including through other procs.
+	expect_message(t, with_procs("fib(5)", "fib :: proc(n: int) => n < 2 ? n : fib(n - 1) + fib(n - 2)"), 5, 1,
+		"the result type of `fib` depends on itself: `fib` -> `fib`")
+	expect_message(t, with_procs("ping(5)", "ping :: proc(n: int) => pong(n)\npong :: proc(n: int) => ping(n) + 1"), 5, 1,
+		"the result type of `ping` depends on itself: `ping` -> `pong` -> `ping`")
+	expect_ok(t, with_procs("fib(5)", "fib :: proc(n: int) -> int => n < 2 ? n : fib(n - 1) + fib(n - 2)"))
+	// `zero` gives no type to infer.
+	expect_message(t, with_procs("none()", "none :: proc() => zero"), 5, 19, ZERO_HAS_NO_TYPE)
+	// Main may have an `=>` body that just runs.
+	expect_ok(t, "import \"core:fmt\"\nMain :: proc() => fmt.Println(\"hi\")")
+}
+
 // --- Values -----------------------------------------------------------------
 
 @(test)
