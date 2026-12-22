@@ -1,0 +1,10 @@
+withdrew 5000: true
+too much: false
+Tausy has 7550 cents after 3 transactions
+7550 7650 false
+true
+Account{Owner = "Tausy", Opened = Date{Year = 2026, Month = 12, Day = 22}, balance = 7550, count = 3}
+true true
+year 1 105000
+year 2 110250
+year 3 115762

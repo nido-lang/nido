@@ -54,7 +54,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 2 | **A first checker** (part 7): names and types. `int`, `f64`, `bool` and `string` values, variables (`:=`, `=`, `::`, `const`), arithmetic and comparisons, and printing any of these | A calculator (done) |
 | 3 | Control flow: `if`/`else if`/`else`, every `for` form, `break`, `again`, labels | FizzBuzz (done) |
 | 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes (done) |
-| 5a | Structs as plain values: declarations, literals (`Point{1, 2}`, `Point{}`), fields, methods with `self`, `static` methods | A bank account |
+| 5a | Structs as plain values: declarations, literals (`Point{1, 2}`, `Point{}`), fields, methods with `self`, `static` methods | A bank account (done) |
 | 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct`) | A small game with shared players |
 | 6 | **`dotnet:` imports**: the metadata helper, metadata and the .NET view (parts 5 and 6): .NET classes, methods, properties and overloads | Reading and writing a file |
 | 7 | Multiple files and packages: the loader (part 4), and global variables, set up by each package's `__init()` in dependency order | A multi-package project |
@@ -315,9 +315,9 @@ in order: 4 9
 square of 12: 144
 ```
 
-### Milestone 5a: structs as plain values (agreed)
+### Milestone 5a: structs as plain values (done)
 
-Agreed 2026-12-22. The language decisions are in NIDO_DESIGN.md, "Types and memory" ("Structs"), "Procedures and methods" ("Methods") and "Printing".
+Agreed and finished 2026-12-22; the program is [examples/bank](examples/bank/main.nido). The language decisions are in NIDO_DESIGN.md, "Types and memory" ("Structs"), "Procedures and methods" ("Methods") and "Printing".
 
 **In scope:** struct declarations, with grouped fields and structs inside structs; the check that a struct doesn't contain itself; zero values (`a: Account`, `Account{}`, `zero`); literals, by position or by field name; reading and assigning fields at any depth; `==` and `!=`; printing structs; methods with `self`, as `proc` or `func`; `static` methods; and the rules for what can change (`::` values, parameters, call results, `self` in a `func`).
 
@@ -333,7 +333,7 @@ Agreed 2026-12-22. The language decisions are in NIDO_DESIGN.md, "Types and memo
 6. `static` methods
 7. The example and the docs
 
-**Target program,** to become `examples/bank`:
+**Target program,** now `examples/bank`:
 
 ```odin
 import "core:fmt"
