@@ -54,7 +54,6 @@ Proc_Decl :: struct {
 	receiver: ^Ident, // a method's type; nil for a proc that isn't a method
 	name:     ^Ident,
 	is_func: bool, // declared with `func`: no side effects
-	is_static: bool, // a method declared `static`, which has no `self`
 	params:  [dynamic]^Param,
 	results: [dynamic]^Param, // the result types as written (`name` is nil); empty if none are written
 	body:   ^Block, // nil for an `=>` body

@@ -848,22 +848,3 @@ methods_emit :: proc(t: ^testing.T) {
 			"    .locals init (" + C + " '__zero')\n    ldloca 0\n    initobj " + C + "\n    ldloc 0\n    ret\n"),
 	))
 }
-
-@(test)
-static_methods_emit :: proc(t: ^testing.T) {
-	// A static method is a static method of its struct, with no `self`.
-	C :: "valuetype 'Hello'.'Counter'"
-	src := "Main :: proc()\n\tc := Counter.Open(3)\n;\nCounter :: struct\n\tn: int\n;\nCounter.Open :: static func(n: int) -> Counter\n\tc: Counter\n\tc.n = n\n\treturn c\n;\n"
-	expect_il(t, src, program_with(
-		{".class public sequential ansi sealed beforefieldinit 'Hello'.'Counter'\n  extends [System.Runtime]System.ValueType\n{\n" +
-			"  .field assembly int32 'n'\n\n" +
-			"  .method public static " + C + " 'Open'(int32 'n') cil managed\n  {\n    .maxstack 8\n" +
-			"    .locals init (" + C + " 'c')\n" +
-			"    ldloca 0\n    initobj " + C + "\n" +
-			"    ldloca 0\n    ldarg 0\n    stfld int32 " + C + "::'n'\n" +
-			"    ldloc 0\n    ret\n  }\n" +
-			"}\n"},
-		main_method("    .locals init (" + C + " 'c')\n" +
-			"    ldc.i4 3\n    call " + C + " " + C + "::'Open'(int32)\n    stloc 0\n"),
-	))
-}

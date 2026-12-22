@@ -529,9 +529,6 @@ collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
 			if d.receiver != nil {
 				continue // methods are added to their struct later
 			}
-			if d.is_static {
-				error_at(c, d.pos, "only a method can be `static`")
-			}
 			e := new_entity(c, .Proc, d.name.name, d.pos, nil)
 			e.proc_decl = d
 			if declare(c, c.file_scope, e) {
@@ -588,25 +585,6 @@ collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	append(&t.methods, d)
 	c.info.receivers[d] = t
 	delete_key(&c.broken_methods, d)
-}
-
-// has_self reports whether a proc is a method with a `self`: one that isn't
-// `static`.
-has_self :: proc(d: ^ast.Proc_Decl) -> bool {
-	return d.receiver != nil && !d.is_static
-}
-
-// report_undeclared reports a name that isn't declared here. `self` is
-// declared only in methods that aren't `static`.
-report_undeclared :: proc(c: ^Checker, n: ^ast.Ident) {
-	switch {
-	case n.name != "self":
-		errorf(c, n.pos, "`%s` is not declared", n.name)
-	case c.proc_decl != nil && c.proc_decl.receiver != nil && c.proc_decl.is_static:
-		error_at(c, n.pos, "`self` can't be used in a `static` method")
-	case:
-		error_at(c, n.pos, "`self` can only be used inside a method")
-	}
 }
 
 // proc_name names a proc for error messages: `Deposit`, or for a method
@@ -742,7 +720,7 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		}
 		e := new_entity(c, .Variable, param.name.name, param.name.pos, t)
 		e.param = true
-		e.local = i + 1 if has_self(d) else i // a method's `self` is argument 0
+		e.local = i + 1 if d.receiver != nil else i // a method's `self` is argument 0
 		append(&params, e)
 	}
 	c.info.params[d] = params
@@ -798,7 +776,7 @@ enter_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	c.info.locals[d] = make([dynamic]^Entity, c.allocator)
 	c.proc_decl = d
 	c.scope = new_scope(c, c.file_scope)
-	if t := c.info.receivers[d]; t != nil && !d.is_static {
+	if t := c.info.receivers[d]; t != nil {
 		self := new_entity(c, .Variable, "self", d.pos, t)
 		self.is_self = true
 		declare(c, c.scope, self)
@@ -1417,7 +1395,11 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 			}
 			e := lookup(c.scope, n.name)
 			if e == nil {
-				report_undeclared(c, n)
+				if n.name == "self" {
+					error_at(c, n.pos, "`self` can only be used inside a method")
+				} else {
+					errorf(c, n.pos, "`%s` is not declared", n.name)
+				}
 				continue
 			}
 			c.info.uses[n] = e
@@ -1605,12 +1587,6 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 
 	case ^ast.Selector_Expr:
 		pkg, is_ident := callee.expr.(^ast.Ident)
-		if is_ident {
-			if entity := lookup(c.scope, pkg.name); entity != nil && entity.kind == .Type {
-				c.info.uses[pkg] = entity
-				return check_static_call(c, call, callee, entity.type)
-			}
-		}
 		if !is_ident || !(pkg.name in c.fmt_names) || lookup(c.scope, pkg.name) != nil {
 			return check_method_call(c, call, callee)
 		}
@@ -1661,10 +1637,6 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		}
 		return false
 	}
-	if m.is_static {
-		errorf(c, callee.pos, "`%s` is a `static` method, so it can't be called on a value", proc_name(c, m))
-		return false
-	}
 	if in_func(c) && !m.is_func {
 		errorf(c, callee.pos, "`%s` is a `proc`, and a `func` can only call `func`s", proc_name(c, m))
 		return false
@@ -1686,34 +1658,6 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 			errorf(c, callee.pos, "the `proc` method `%s` can only be called on a variable", name)
 			return false
 		}
-	}
-	c.info.calls[call] = m
-	return check_arguments(c, call, m)
-}
-
-// check_static_call checks `Type.Method(args)`, a call to a `static` method.
-check_static_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr, t: ^Type) -> bool {
-	name := callee.field.name
-	if t.kind != .Struct {
-		errorf(c, callee.pos, "expected a struct before `.%s`, got the type `%s`", name, t.name)
-		return false
-	}
-	m := find_method(t, name)
-	if m == nil {
-		if f, _ := find_field(t, name); f != nil {
-			errorf(c, callee.field.pos, "expected a proc to call, got the field `%s.%s`", t.name, name)
-		} else {
-			errorf(c, callee.field.pos, "`%s` has no method `%s`", t.name, name)
-		}
-		return false
-	}
-	if !m.is_static {
-		errorf(c, callee.pos, "`%s` is not `static`, so it must be called on a value", proc_name(c, m))
-		return false
-	}
-	if in_func(c) && !m.is_func {
-		errorf(c, callee.pos, "`%s` is a `proc`, and a `func` can only call `func`s", proc_name(c, m))
-		return false
 	}
 	c.info.calls[call] = m
 	return check_arguments(c, call, m)
@@ -1959,7 +1903,11 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		entity := lookup(c.scope, n.name)
 		if entity == nil {
-			report_undeclared(c, n)
+			if n.name == "self" {
+				error_at(c, n.pos, "`self` can only be used inside a method")
+			} else {
+				errorf(c, n.pos, "`%s` is not declared", n.name)
+			}
 			return t_invalid
 		}
 		c.info.uses[n] = entity
@@ -2097,16 +2045,6 @@ check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
 // check_field checks `x.Name`, a field of a struct value, and returns its
 // type.
 check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
-	// `Type.Method` without a call.
-	if id, is_ident := n.expr.(^ast.Ident); is_ident {
-		if entity := lookup(c.scope, id.name); entity != nil && entity.kind == .Type && entity.type.kind == .Struct {
-			if find_method(entity.type, n.field.name) != nil {
-				c.info.uses[id] = entity
-				errorf(c, n.field.pos, "expected a value, got the method `%s.%s`", id.name, n.field.name)
-				return t_invalid
-			}
-		}
-	}
 	t := check_value(c, n.expr)
 	if t == t_invalid {
 		return t_invalid

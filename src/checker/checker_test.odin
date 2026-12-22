@@ -1083,30 +1083,3 @@ method_call_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("c: Counter\n\tc.Get()", COUNTER), 4, 2, "`Counter.Get` is a `func`, so its result must be used")
 	expect_message(t, with_procs("c: Counter\n\tx := c.Add(1)", COUNTER), 4, 7, "expected a value, got a call that returns nothing")
 }
-
-@(test)
-static_methods_check :: proc(t: ^testing.T) {
-	open :: "Counter.Open :: static func(n: int) -> Counter => Counter{n}\nCounter.Zero :: static func() -> Counter => Counter.Open(0)\nCounter.Log :: static proc()\n;\n"
-	expect_ok(t, with_procs("c := Counter.Open(5)\n\tc.Add(Counter.Zero().Get())\n\tCounter.Log()", COUNTER + open))
-	// A static method may come before its struct, and be called from a func.
-	expect_ok(t, with_procs("fmt.Println(f())", open + COUNTER + "f :: func() -> int => Counter.Open(2).Get()\n"))
-}
-
-@(test)
-static_method_errors_check :: proc(t: ^testing.T) {
-	open :: "Counter.Open :: static func(n: int) -> Counter => Counter{n}\nCounter.Log :: static proc()\n;\n"
-	// COUNTER takes lines 5 to 11, and `open` 12 to 14.
-	expect_message(t, with_procs("", COUNTER + open + "Counter.Bad :: static proc()\n\tself.n = 1\n;"), 16, 2, "`self` can't be used in a `static` method")
-	expect_message(t, with_procs("", "F :: static proc()\n;"), 5, 1, "only a method can be `static`")
-	// A static method is called through its type, and any other through a value.
-	expect_message(t, with_procs("c: Counter\n\tc.Open(1)", COUNTER + open), 4, 2, "`Counter.Open` is a `static` method, so it can't be called on a value")
-	expect_message(t, with_procs("Counter.Add(1)", COUNTER + open), 3, 2, "`Counter.Add` is not `static`, so it must be called on a value")
-	expect_message(t, with_procs("Counter.Nope()", COUNTER + open), 3, 10, "`Counter` has no method `Nope`")
-	expect_message(t, with_procs("Counter.n()", COUNTER + open), 3, 10, "expected a proc to call, got the field `Counter.n`")
-	expect_message(t, with_procs("int.Parse()", ""), 3, 2, "expected a struct before `.Parse`, got the type `int`")
-	expect_message(t, with_procs("f := Counter.Open", COUNTER + open), 3, 15, "expected a value, got the method `Counter.Open`")
-	// The usual rules for calls.
-	expect_message(t, with_procs("c := Counter.Open()", COUNTER + open), 3, 20, "expected 1 argument to `Counter.Open`, got none")
-	expect_message(t, with_procs("Counter.Open(1)", COUNTER + open), 3, 2, "`Counter.Open` is a `func`, so its result must be used")
-	expect_message(t, with_procs("", COUNTER + open + "f :: func()\n\tCounter.Log()\n;"), 16, 2, "`Counter.Log` is a `proc`, and a `func` can only call `func`s")
-}

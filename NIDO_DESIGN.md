@@ -9,7 +9,7 @@ Design as of Dec 15, 2026. Author: Tausy.
 - **The compiler is written in Odin.** A small C# helper reads .NET metadata (see Compiler architecture). There is no runtime library.
 - **Everything below is decided** unless it appears under "Possible future features" or "Open questions." Don't reintroduce rejected options: braces for blocks, `Result` types or exceptions for Nido errors, `using`, tagged unions (deferred), writing your own generics (deferred; using .NET generics is in), C#-facing exports (deferred), or a retargetable backend.
 - **Companion docs:** [GRAMMAR.md](GRAMMAR.md) is the formal grammar (full lexical grammar, syntax growing per milestone); [COMPILER_DESIGN.md](COMPILER_DESIGN.md) is how the compiler is split and built.
-- **Status:** milestones 1 to 5a are done: the pipeline runs end to end (lexer, parser, checker, emitter, `ilasm`, `dotnet`) for values of every built-in type, operators, conversions, variables, constants, `zero`, `if` and every `for` form with `break`, `again` and labels, setup declarations, procs and `func`s with parameters and results (several, named or not), `=>` bodies, declarations with several names, `_`, structs as plain values (fields, literals, `==`, methods with `self`, `static` methods), and `fmt.Println`. What it can do, its temporary shortcuts and the next stages are in [COMPILER_DESIGN.md](COMPILER_DESIGN.md); [README.md](README.md) covers building and using it, and [examples/](examples/) holds tested example programs. Next comes milestone 5b: `^T`, `new`, `&` and `as` declarations.
+- **Status:** milestones 1 to 5a are done: the pipeline runs end to end (lexer, parser, checker, emitter, `ilasm`, `dotnet`) for values of every built-in type, operators, conversions, variables, constants, `zero`, `if` and every `for` form with `break`, `again` and labels, setup declarations, procs and `func`s with parameters and results (several, named or not), `=>` bodies, declarations with several names, `_`, structs as plain values (fields, literals, `==`, methods with `self`), and `fmt.Println`. What it can do, its temporary shortcuts and the next stages are in [COMPILER_DESIGN.md](COMPILER_DESIGN.md); [README.md](README.md) covers building and using it, and [examples/](examples/) holds tested example programs. Next comes milestone 5b: `^T`, `new`, `&` and `as` declarations.
 
 ## Overview
 
@@ -403,10 +403,9 @@ Callback as proc(cmd: string) -> int
 
 - Declared with a qualified name: `Type.Name :: proc(...)`.
 - `self` is implicit and is a `&T`, so changes stick whether called on a value or through a `^T`. `self` is a reserved keyword.
-- Static methods: `Type.Name :: static proc(...)`, with no `self`; using `self` there is a compile error.
 - Methods must be in the same package as the type, and a method can't share a name with a field.
-- **Nothing is implied inside a method:** another method or field of the same value is always written `self.Deposit(…)` or `self.balance`, and a static method `Account.Open(…)`.
-- **A static method is called only through its type:** `Account.Open(…)`, never `a.Open(…)`.
+- **Nothing is implied inside a method:** another method or field of the same value is always written `self.Deposit(…)` or `self.balance`.
+- **There are no static methods,** as in Go. A proc that belongs with a type but has no value to work on, such as one that builds a value, is a package-level proc named after it: `NewAccount(…)`, called from other packages as `bank.NewAccount(…)` (see "Nido structs have no constructors"). Packages already keep names apart. `static` stays a reserved keyword, so static methods could be added later without breaking code (they were built in milestone 5a and removed on 2026-12-22, before any code relied on them).
 - Methods may be declared in any order, before or after their type. Using a method without calling it (`f := a.Balance`) is an error until proc values arrive.
 
 **Proc values and closures**
@@ -436,7 +435,7 @@ Circle.Grow :: proc(by: f64)
 	self.Radius += by
 ;
 
-Circle.Unit :: static func() -> Circle => Circle{Radius = 1}
+NewCircle :: func(radius: f64) -> Circle => Circle{Radius = radius}
 ```
 
 ## Interfaces
@@ -561,7 +560,6 @@ The CLR's rules are binding; interop is one-way, so Nido code is lowered however
 | `^T` / `new T{}` | CLR boxing; `unbox` for method calls |
 | `&x` | Managed `ref` |
 | Method, implicit `self` | Instance method, `this` |
-| `static proc` | Static method on the type |
 | Top-level proc | Static method on the package class |
 | Interface | CLR interface, declarations added by the compiler |
 | Multiple returns | `ValueTuple` (nested past 7 values) |
@@ -599,7 +597,7 @@ Circle.Hit :: proc()
 	self.hits += 1
 ;
 
-Circle.Unit :: static func() -> Circle => Circle{Radius = 1}
+NewCircle :: func(radius: f64) -> Circle => Circle{Radius = radius}
 
 add :: func(x, y: int) => x + y
 

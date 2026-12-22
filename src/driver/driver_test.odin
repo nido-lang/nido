@@ -1165,7 +1165,7 @@ open :: proc(owner: string) -> Account => Account{Owner = owner}
 }
 
 @(test)
-build_and_run_static_methods :: proc(t: ^testing.T) {
+methods_call_helpers :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	src := `import "core:fmt"
 
@@ -1173,18 +1173,13 @@ Point :: struct
 	X, Y: int
 ;
 
-Point.At :: static func(x, y: int) -> Point => Point{x, y}
-Point.Origin :: static func() -> Point => Point.At(0, 0)
-Point.Say :: static proc(label: string, p: Point) => fmt.Println(label, p)
-
-Point.Add :: func(o: Point) -> Point => Point.At(self.X + o.X, self.Y + o.Y)
+Point.Show :: proc(label: string) => fmt.Println(label, self)
 Point.Div :: func(by: int) -> int => self.X / by
 
 Main :: proc()
-	p := Point.At(2, 3).Add(Point.At(10, 20))
-	Point.Say("sum", p)
-	Point.Say("origin", Point.Origin())
-	fmt.Println(Point.Origin() == zero, p.Div(5))
+	p := Point{12, 23}
+	p.Show("point")
+	fmt.Println(p.Div(5))
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -1193,7 +1188,7 @@ Main :: proc()
 	}
 	// Methods inside a struct's class call the program's generated helpers
 	// (printing, division), which must be visible to them.
-	want := "sum Point{X = 12, Y = 23}\norigin Point{X = 0, Y = 0}\ntrue 2\n"
+	want := "point Point{X = 12, Y = 23}\n2\n"
 	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
 	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
 }

@@ -54,7 +54,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 2 | **A first checker** (part 7): names and types. `int`, `f64`, `bool` and `string` values, variables (`:=`, `=`, `::`, `const`), arithmetic and comparisons, and printing any of these | A calculator (done) |
 | 3 | Control flow: `if`/`else if`/`else`, every `for` form, `break`, `again`, labels | FizzBuzz (done) |
 | 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes (done) |
-| 5a | Structs as plain values: declarations, literals (`Point{1, 2}`, `Point{}`), fields, methods with `self`, `static` methods | A bank account (done) |
+| 5a | Structs as plain values: declarations, literals (`Point{1, 2}`, `Point{}`), fields, methods with `self` | A bank account (done) |
 | 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct` of built-in types and Nido structs) | A small game with shared players and a distinct type |
 | 6a | **`dotnet:` imports**: the metadata helper, metadata and the .NET view (parts 5 and 6): .NET classes, constructors with `new`, methods, properties and overloads | Reading and writing a file |
 | 6b | .NET generic types and methods (`List(string)`); warnings, with the first two (a `^` Nido type as a .NET type argument, shadowing a built-in type name); deciding about unused variables | A program using `List` and `Dictionary` |
@@ -322,7 +322,7 @@ square of 12: 144
 
 Agreed and finished 2026-12-22; the program is [examples/bank](examples/bank/main.nido). The language decisions are in NIDO_DESIGN.md, "Types and memory" ("Structs"), "Procedures and methods" ("Methods") and "Printing".
 
-**In scope:** struct declarations, with grouped fields and structs inside structs; the check that a struct doesn't contain itself; zero values (`a: Account`, `Account{}`, `zero`); literals, by position or by field name; reading and assigning fields at any depth; `==` and `!=`; printing structs; methods with `self`, as `proc` or `func`; `static` methods; and the rules for what can change (`::` values, parameters, call results, `self` in a `func`).
+**In scope:** struct declarations, with grouped fields and structs inside structs; the check that a struct doesn't contain itself; zero values (`a: Account`, `Account{}`, `zero`); literals, by position or by field name; reading and assigning fields at any depth; `==` and `!=`; printing structs; methods with `self`, as `proc` or `func`; and the rules for what can change (`::` values, parameters, call results, `self` in a `func`).
 
 **Not in scope:** `^T`, `new`, `&` parameters and `as` declarations (milestone 5b); privacy of fields and methods across packages (milestone 7); structs used through interfaces (milestone 9a); method values (milestone 10).
 
@@ -333,8 +333,10 @@ Agreed and finished 2026-12-22; the program is [examples/bank](examples/bank/mai
 3. `==` and `!=`
 4. Printing
 5. Methods with `self`
-6. `static` methods
+6. `static` methods (built, then removed; see below)
 7. The example and the docs
+
+**Static methods were removed** after the milestone (2026-12-22). Go has none: a proc that builds a value is a package-level `NewT`, and packages already keep names apart, so `Account.Open(…)` was a second way to write `NewAccount(…)`. Adding them back later breaks no code, while removing them later would; `static` stays a reserved keyword. The target program now uses `NewAccount`.
 
 **Target program,** now `examples/bank`:
 
@@ -352,7 +354,7 @@ Account :: struct
 	count:   int    // transactions so far
 ;
 
-Account.Open :: static func(owner: string, opened: Date) -> Account
+NewAccount :: func(owner: string, opened: Date) -> Account
 	=> Account{Owner = owner, Opened = opened}
 
 Account.Deposit :: proc(cents: i64)
@@ -377,7 +379,7 @@ Account.IsEmpty :: func() -> bool => self.balance == 0
 show :: proc(a: Account) => fmt.Println(a)
 
 Main :: proc()
-	a := Account.Open("Tausy", Date{2026, 12, 22})
+	a := NewAccount("Tausy", Date{2026, 12, 22})
 	a.Deposit(10000)
 	a.Deposit(2550)
 	fmt.Println("withdrew 5000:", a.Withdraw(5000))
@@ -394,7 +396,7 @@ Main :: proc()
 	empty: Account
 	fmt.Println(empty.IsEmpty(), empty == zero)
 
-	s := Account.Open("Sam", Date{Year = 2025, Month = 1, Day = 1})
+	s := NewAccount("Sam", Date{Year = 2025, Month = 1, Day = 1})
 	s.Deposit(100000)
 	for year in 1..=3
 		s.AddInterest(5)
@@ -478,7 +480,7 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 - **Names and scopes.** Each name refers to an entity: a variable, a constant, a proc or a type. Scopes are nested: the built-in names (`int`, `bool`, `string`), the file's top level (procs and constants, usable before their declaration, in any order), each proc's body, and each block inside it, such as an `if` branch (locals, usable only after their declaration and ending at their block's `;`). A local may shadow a top-level name. A constant defined in terms of itself is reported with its chain, `A` -> `B` -> `A`.
 - **Constants are worked out at compile time** (constant folding), with Nido's rules: division rounds toward zero, `>>` keeps the sign, and dividing by a constant zero is an error. A `const` is written in place wherever it is used and gets no local. An untyped constant next to a variable takes the variable's type, so `x + 3000000000` is an error when `x` is an `int`.
 - The side tables also record what each name refers to (`uses`), what each declaration declares (`defs`), each proc's local variables in order (`locals`), and each proc's parameters, result type (a tuple for several) and named results (`params`, `results`, `named_results`). Parameters and named results share the body's scope, as in Go.
-- **Structs.** Struct types are declared with the procs and constants, so they can be used anywhere in the file; their fields are worked out once every type is declared, and then a search through the fields reports any struct that contains itself, with its chain. A field is checked like any other value (`a.Opened.Day`); assigning one needs the variable it belongs to to be one that can change. A literal gives every field by position or some by name, never both. `==` and `!=` need both sides to be the same struct. Methods are added to their struct once every struct has its fields, so a method can come before its struct; one whose type isn't a struct, or whose name repeats a field or method, is reported and skipped. A method's body has `self` in its scope, a variable that can't be assigned and, in a `func`, whose fields can't change either. A `proc` method may change its value, so it can only be called on a variable that can change, or a field of one; the same check, `why_unchangeable`, decides whether a field can be assigned. Messages name a method in full, as `Account.Deposit`. A `static` method has no `self` and is called only through its type (`Account.Open(…)`), and any other method only through a value; a call through a name that is a type is checked as a call to a `static` method.
+- **Structs.** Struct types are declared with the procs and constants, so they can be used anywhere in the file; their fields are worked out once every type is declared, and then a search through the fields reports any struct that contains itself, with its chain. A field is checked like any other value (`a.Opened.Day`); assigning one needs the variable it belongs to to be one that can change. A literal gives every field by position or some by name, never both. `==` and `!=` need both sides to be the same struct. Methods are added to their struct once every struct has its fields, so a method can come before its struct; one whose type isn't a struct, or whose name repeats a field or method, is reported and skipped. A method's body has `self` in its scope, a variable that can't be assigned and, in a `func`, whose fields can't change either. A `proc` method may change its value, so it can only be called on a variable that can change, or a field of one; the same check, `why_unchangeable`, decides whether a field can be assigned. Messages name a method in full, as `Account.Deposit`.
 - **`fmt.Println` is built into the checker and emitter.** `import "core:fmt"` only allows the name `fmt` (or its alias); no `core:fmt` package exists. While every argument is a constant, the emitter joins them with spaces at compile time and prints them with one `Console.WriteLine`. Once packages, `dotnet:` imports, `any` and variadic parameters exist (milestone 9a), `core:fmt` becomes an ordinary Nido package and the special case is removed; programs don't change.
 
 **IL conventions**
@@ -486,7 +488,7 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 - Each proc becomes a static method on one class named after the program; uppercase names are `public`, the rest `assembly`. Local variables become IL locals, numbered in declaration order. A declaration without a value stores the type's zero value explicitly (a `string`'s is null, which Nido treats as `""`). A declaration or assignment with several names pushes every value first and then stores them from the last name back, so `a, b = b, a` needs no temporary; a value for `_` is popped.
 - **Procs.** Parameters become the method's parameters, read with `ldarg`, and arguments are pushed left to right. Several results become one `System.ValueTuple` (`ValueTuple`2<int32, string>`, with the parts past the 7th in a nested tuple as the 8th, as C# does): `return a, b` builds it with `newobj`, and `q, r := f()` stores it in a hidden local (`'__results'`) and copies each part out with `ldfld`. Named results are the method's first locals, zeroed by `.locals init`, and a bare `return` loads them. A result becomes the method's return type, and a result a statement ignores is popped. A `func` compiles exactly like a `proc`; its rules (it calls only `func`s, and its results are used) are checked, not compiled. An `=>` body is written as `return` of its expression, or as a plain call when it returns nothing. A private `=>` proc without `->` gets its result type when first needed, from checking its expression, so such procs can use each other in any order; a cycle is reported as a result type that depends on itself. A method with a result gets no final `ret`, since the checker makes sure its body can't reach its end, and an `if` branch that ends in `ret` gets no jump past the `else`, which could otherwise point at the method's very end.
 - **Structs** become .NET value types (`.class … sequential … extends System.ValueType`) in the program's namespace, written before the program's class: `Date` in the program `Bank` is `'Bank'.'Date'`, used as `valuetype 'Bank'.'Date'`. Public names are `public` and the rest `private` (types) or `assembly` (fields); a struct with no fields gets `.size 1`, as .NET requires. A field is read through its struct's address when it has one (`ldloca`, `ldarga`, then `ldflda` for each inner struct, then `ldfld`), so the struct isn't copied first, and otherwise straight from the value, such as a call's result. Assigning a field pushes the address, then the value, then `stfld`; when several targets include a field, the values wait in hidden locals (`'__value'`). A struct declared without a value is zeroed in place with `initobj`, so one in a loop starts at zero on every pass, and `zero` as a struct value is a zeroed hidden local (`'__zero'`). A literal is built in a zeroed hidden local (`'__lit'`), its fields stored in the order written, so `d = Date{Day = d.Year}` reads the old `d`. `==` on structs calls a generated method per struct, `'__eq_Date'`, written only for the structs a program compares (and those inside them). It compares the fields in declaration order and stops at the first that differs: strings through `__str` and `op_Equality`, so null and `""` are equal; inner structs through their own method; anything else with `bne.un`, which also treats NaN as different from everything. `!=` is `==` followed by `not`. Printing a struct likewise calls a generated method, `'__text_Date'`, written only for the structs a program prints (and those inside them), which joins the parts with one `String.Concat`; string fields go through the `__quote` helper, which adds the quotes and escapes.
-- **Methods** are instance methods of their struct's value type, written inside its `.class`. `self` is the value's address in argument 0 (in a value type, `this` is a managed reference), so the parameters start at argument 1; `self` as a value is `ldarg 0` then `ldobj`. A call pushes the value's address first (`ldloca`, `ldarga`, `ldflda`, or `ldarg 0` for `self`) and calls `call instance … 'Bank'.'Account'::'Deposit'(int64)`. A value with no address, such as a call's result, which only a `func` method can be called on, is stored in a hidden local (`'__receiver'`) whose address is passed. A `static` method is a static method of the struct's class, with its parameters from argument 0, called as `call … 'Bank'.'Account'::'Open'(string)`.
+- **Methods** are instance methods of their struct's value type, written inside its `.class`. `self` is the value's address in argument 0 (in a value type, `this` is a managed reference), so the parameters start at argument 1; `self` as a value is `ldarg 0` then `ldobj`. A call pushes the value's address first (`ldloca`, `ldarga`, `ldflda`, or `ldarg 0` for `self`) and calls `call instance … 'Bank'.'Account'::'Deposit'(int64)`. A value with no address, such as a call's result, which only a `func` method can be called on, is stored in a hidden local (`'__receiver'`) whose address is passed.
 - **Locals are used by number.** Their names in `.locals` are only for debuggers; a name declared again in an inner block gets `#2`, `#3`… (`'x#2'`), since `#` can't appear in a Nido name.
 - **`if`** jumps past the branches that don't run (`brfalse`). With a constant condition both branches are still checked, but only the one that runs is written.
 - **Loops** test their condition at the top and jump back to it at the end of the body. `again` jumps to the top (the next pass), `break` past the end; the checker records which loop each refers to (the innermost, or the one with the label). A constant `true` condition, or none, loops until a `break`; a loop whose condition is a constant `false` is checked but not written.

@@ -227,7 +227,7 @@ parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 			}
 			return nil
 		case .Double_Colon:
-			if kind := peek_kind(p, 2); kind == .Proc || kind == .Func || kind == .Static {
+			if kind := peek_kind(p, 2); kind == .Proc || kind == .Func {
 				if d := parse_proc_decl(p); d != nil {
 					return d
 				}
@@ -408,7 +408,7 @@ parse_method_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
 		error_here(p, fmt.aprintf("expected `::` after `%s.%s`, got %s", receiver.name, name, describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
-	if kind := peek_kind(p, 2); kind != .Proc && kind != .Func && kind != .Static {
+	if kind := peek_kind(p, 2); kind != .Proc && kind != .Func {
 		next(p)
 		next(p)
 		error_here(p, fmt.aprintf("expected `proc` or `func` after `%s.%s ::`, got %s", receiver.name, name, describe(p, p.tok), allocator = p.allocator))
@@ -435,14 +435,6 @@ parse_proc_decl :: proc(p: ^Parser, receiver: ^ast.Ident = nil, receiver_pos := 
 
 	if !expect(p, .Double_Colon, "`::`") {
 		return nil
-	}
-	if p.tok.kind == .Static {
-		d.is_static = true
-		next(p) // static
-		if p.tok.kind != .Proc && p.tok.kind != .Func {
-			error_here(p, fmt.aprintf("expected `proc` or `func` after `static`, got %s", describe(p, p.tok), allocator = p.allocator))
-			return nil
-		}
 	}
 	d.is_func = p.tok.kind == .Func
 	next(p) // proc or func

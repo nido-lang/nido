@@ -255,7 +255,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	strings.write_string(&e.b, "  .method ")
 	strings.write_string(&e.b, access)
 	result := e.info.results[d]
-	strings.write_string(&e.b, " instance " if checker.has_self(d) else " static ")
+	strings.write_string(&e.b, " instance " if d.receiver != nil else " static ")
 	strings.write_string(&e.b, il_type(e, result) if result != nil else "void")
 	strings.write_byte(&e.b, ' ')
 	write_name(e, name)
@@ -891,14 +891,11 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 
 // write_method_call writes `value.Method(args)`: the value's address, then
 // the arguments, then the call. A value with no address of its own, such
-// as a call's result, is stored in a hidden local first. A `static` method,
-// `Type.Method(args)`, has no value to pass.
+// as a call's result, is stored in a hidden local first.
 write_method_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, m: ^ast.Proc_Decl) {
 	receiver := call.callee.(^ast.Selector_Expr).expr
 	t := e.info.receivers[m]
-	if m.is_static {
-		// `Type.Method(args)`: no value to pass.
-	} else if addressable(e, receiver) {
+	if addressable(e, receiver) {
 		write_address(e, receiver)
 	} else {
 		write_expr(e, receiver)
@@ -912,7 +909,7 @@ write_method_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, m: ^ast.Proc_Decl) 
 	params := e.info.params[m]
 	result := e.info.results[m]
 	b := strings.builder_make(e.allocator)
-	fmt.sbprintf(&b, "call %s%s %s::", "" if m.is_static else "instance ", il_type(e, result) if result != nil else "void", il_type(e, t))
+	fmt.sbprintf(&b, "call instance %s %s::", il_type(e, result) if result != nil else "void", il_type(e, t))
 	write_quoted(&b, m.name.name)
 	strings.write_byte(&b, '(')
 	for param, i in params {
@@ -922,7 +919,7 @@ write_method_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, m: ^ast.Proc_Decl) 
 		strings.write_string(&b, il_type(e, param.type))
 	}
 	strings.write_byte(&b, ')')
-	op(e, strings.to_string(b), (1 if result != nil else 0) - len(params) - (0 if m.is_static else 1))
+	op(e, strings.to_string(b), (1 if result != nil else 0) - len(params) - 1)
 }
 
 // write_quoted writes a name in single quotes into a builder.

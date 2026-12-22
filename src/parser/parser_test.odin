@@ -818,15 +818,7 @@ method_declaration_errors :: proc(t: ^testing.T) {
 	// A broken header skips its body; the next method still parses.
 	expect_recovery(t, "A.B proc()\n\tf()\n;\nC.D :: proc()\n;", "(file (proc C.D))", {{1, 5}})
 	expect_message(t, "Date.Next :: proc()\n\tf()", 2, 5, "expected `;` to close the body of `Date.Next` from line 1, got the end of the file")
-}
-
-@(test)
-static_methods :: proc(t: ^testing.T) {
-	// Trees: (static proc Type.Name …).
-	expect_ast(t, "Account.Open :: static func(owner: string) -> Account => Account{Owner = owner}",
-		"(file (static func Account.Open (params (owner string)) (result Account) (=> (lit Account (= Owner owner)))))")
-	expect_ast(t, "Log.Clear :: static proc()\n;", "(file (static proc Log.Clear))")
-	// `static` on a plain proc parses; the checker reports it.
-	expect_ast(t, "F :: static proc()\n;", "(file (static proc F))")
-	expect_message(t, "Account.Open :: static 5", 1, 24, "expected `proc` or `func` after `static`, got `5`")
+	// `static` is reserved: there are no static methods.
+	expect_message(t, "Account.Open :: static func()\n;", 1, 17, "expected `proc` or `func` after `Account.Open ::`, got `static`")
+	expect_message(t, "Open :: static func()\n;", 1, 9, "expected an expression, got `static`")
 }
