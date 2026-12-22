@@ -603,20 +603,22 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 			return nil
 		}
 	}
-	if p.tok.kind == .Const {
-		if d := parse_var_decl(p); d != nil {
-			return d
-		}
-		return nil
-	}
+	is_decl := p.tok.kind == .Const
 	if p.tok.kind == .Ident {
 		#partial switch peek_kind(p, 1) {
 		case .Colon_Eq, .Double_Colon, .Colon:
-			if d := parse_var_decl(p); d != nil {
-				return d
-			}
+			is_decl = true
+		}
+	}
+	if is_decl {
+		d := parse_var_decl(p)
+		if d == nil {
 			return nil
 		}
+		if p.tok.kind == .Do {
+			return parse_setup_statement(p, d)
+		}
+		return d
 	}
 
 	expr := parse_expr(p)
@@ -633,11 +635,54 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 		if a.value == nil {
 			return nil
 		}
+		if p.tok.kind == .Do {
+			error_here(p, "only a declaration can come before `do`")
+			return nil
+		}
 		return a
+	}
+	if p.tok.kind == .Do {
+		error_here(p, "only a declaration can come before `do`")
+		return nil
 	}
 	s := new_node(p, ast.Expr_Stmt)
 	s.expr = expr
 	return s
+}
+
+// parse_setup_statement parses what follows `setup do`: an `if` or a
+// (possibly labeled) `for`, whose scope then also holds the setup's names.
+parse_setup_statement :: proc(p: ^Parser, setup: ^ast.Var_Decl) -> ast.Stmt {
+	next(p) // do
+	#partial switch p.tok.kind {
+	case .If:
+		s := parse_if(p)
+		if s == nil {
+			return nil
+		}
+		s.setup = setup
+		return s
+	case .For:
+		s := parse_for(p, nil)
+		if s == nil {
+			return nil
+		}
+		s.setup = setup
+		return s
+	case .Ident:
+		if peek_kind(p, 1) == .Colon && peek_kind(p, 2) == .For {
+			label := parse_ident(p)
+			next(p) // :
+			s := parse_for(p, label)
+			if s == nil {
+				return nil
+			}
+			s.setup = setup
+			return s
+		}
+	}
+	error_here(p, fmt.aprintf("expected `if` or `for` after `do`, got %s", describe(p, p.tok), allocator = p.allocator))
+	return nil
 }
 
 // assign_op = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "~="

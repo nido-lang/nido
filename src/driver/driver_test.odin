@@ -546,6 +546,37 @@ Main :: proc()
 }
 
 @(test)
+build_and_run_setup_declarations :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	count := 12
+	x := count * 2 do if x > 10
+		fmt.Println("x greater than 10:", x)
+	else
+		fmt.Println("x not greater than 10")
+	;
+	x := "x is free again"
+	fmt.Println(x)
+	i := 1 do for i < 100
+		i *= 3
+	;
+	fmt.Println("done")
+	n := 3 do if n > 2 do fmt.Println("one line", n)
+	limit :: 4 do for k in 0..<limit do fmt.Println("k", k)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "x greater than 10: 24\nx is free again\ndone\none line 3\nk 0\nk 1\nk 2\nk 3\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

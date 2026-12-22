@@ -394,6 +394,24 @@ range_loop_errors :: proc(t: ^testing.T) {
 }
 
 @(test)
+setup_declarations :: proc(t: ^testing.T) {
+	// Trees: (do setup statement).
+	expect_ast(t, in_main_lines("x := f() do if x > 10", "\tg(x)", "else", "\th()", ";"),
+		main_tree("(do (var x = (call f)) (if (> x 10) ((call g x)) ((call h))))"))
+	expect_ast(t, in_main_lines("i := 0 do for i < 10", "\ti += 3", ";"), main_tree("(do (var i = 0) (for (< i 10) ((+= i 3))))"))
+	expect_ast(t, in_main("x := f() do if x > 10 do g(x)"), main_tree("(do (var x = (call f)) (if (> x 10) ((call g x))))"))
+	expect_ast(t, in_main_lines("i := 0 do outer: for i < 3", "\tbreak outer", ";"), main_tree("(do (var i = 0) (outer: (for (< i 3) ((break outer)))))"))
+	expect_ast(t, in_main("n :: 3 do for i in 0..<n do g(i)"), main_tree("(do (imm n = 3) (for i in 0 ..< n ((call g i))))"))
+}
+
+@(test)
+setup_declaration_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main("x := 1 do g()"), 2, 12, "expected `if` or `for` after `do`, got `g`")
+	expect_message(t, in_main_lines("f() do if x", ";"), 2, 6, "only a declaration can come before `do`")
+	expect_message(t, in_main_lines("x = 1 do if x", ";"), 2, 8, "only a declaration can come before `do`")
+}
+
+@(test)
 selector_call :: proc(t: ^testing.T) {
 	expect_ast(t, in_main(`fmt.Println("Hello!")`), main_tree(`(call (. fmt Println) "Hello!")`))
 }

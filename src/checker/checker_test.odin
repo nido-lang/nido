@@ -601,3 +601,18 @@ range_loop_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, in_main_fmt("for i in 0..<10 step 1.5 do fmt.Println(i)"), 3, 23, "expected an integer `step`, got an `f64`")
 	expect_message(t, in_main_fmt("b: u8 = 0", "for i in b..<10 step 300 do fmt.Println(i)"), 4, 23, "`300` doesn't fit in `u8`")
 }
+
+@(test)
+setup_declarations_check :: proc(t: ^testing.T) {
+	// The name is visible in the condition and every branch...
+	expect_ok(t, in_main_fmt("x := 7 do if x > 10", "\tfmt.Println(x)", "else if x > 5", "\tfmt.Println(x * 2)", "else", "\tfmt.Println(-x)", ";"))
+	expect_ok(t, in_main_fmt("i := 0 do for i < 10", "\ti += 3", ";"))
+	// ...and ends at the statement's `;`, so the name can be declared again.
+	expect_message(t, in_main_fmt("x := 7 do if x > 10 do fmt.Println(x)", "fmt.Println(x)"), 4, 14, "`x` is not declared")
+	expect_message(t, in_main_fmt("i := 0 do for i < 10", "\ti += 3", ";", "fmt.Println(i)"), 6, 14, "`i` is not declared")
+	expect_ok(t, in_main_fmt("x := 7 do if x > 10 do fmt.Println(x)", "x := \"again\"", "fmt.Println(x)"))
+	// It may shadow an outer name, which is unchanged afterwards.
+	expect_ok(t, in_main_fmt("x := 1", "x := \"inner\" do if x == \"inner\" do fmt.Println(x)", "fmt.Println(x + 1)"))
+	// Errors in the setup are reported as usual.
+	expect_message(t, in_main_fmt("x: bool = 5 do if x do fmt.Println(1)"), 3, 12, "expected a `bool`, got an `int`")
+}

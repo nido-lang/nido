@@ -119,8 +119,24 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 		write_expr(b, s.value)
 		strings.write_byte(b, ')')
 	case ^If_Stmt:
+		if s.setup != nil {
+			strings.write_string(b, "(do ")
+			write_var_decl(b, s.setup)
+			strings.write_byte(b, ' ')
+		}
 		write_if(b, s)
+		if s.setup != nil {
+			strings.write_byte(b, ')')
+		}
 	case ^For_Stmt:
+		if s.setup != nil {
+			strings.write_string(b, "(do ")
+			write_var_decl(b, s.setup)
+			strings.write_byte(b, ' ')
+		}
+		defer if s.setup != nil {
+			strings.write_byte(b, ')')
+		}
 		// (for cond (body)), `_` for no condition, wrapped as (name: …) if labeled.
 		if s.label != nil {
 			strings.write_byte(b, '(')

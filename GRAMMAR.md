@@ -296,7 +296,7 @@ A block starts on the line after its header, holds one statement per line and en
 ### Statements
 
 ```
-Statement    = VarDecl | AssignStmt | IfStmt | ForStmt | BranchStmt | ExprStmt .
+Statement    = VarDecl [ "do" ( IfStmt | ForStmt ) ] | AssignStmt | IfStmt | ForStmt | BranchStmt | ExprStmt .
 ForStmt      = [ identifier ":" ] "for" [ Expr | Range ] ( "do" Statement | BlockBody ";" ) .
 Range        = identifier "in" Expr ( "..<" | "..=" ) Expr [ "step" Expr ] .
 BranchStmt   = ( "break" | "again" ) [ identifier ] .
@@ -312,6 +312,7 @@ ExprStmt     = Expr .
 - An expression statement must be a call, and the left side of an assignment must be a variable; the checker enforces both, not the grammar.
 - Declarations and assignments were added in milestone 2, and `if`, `for`, `break` and `again` in milestone 3.
 - `for cond` repeats while `cond` is true; a bare `for` repeats until a `break`; `for i in start ..< end` (or `..=`, optionally with `step`) counts through a range. A `for` followed by a name and `in` is a range loop.
+- A declaration followed by `do` and an `if` or `for` is a setup declaration: its names belong to that statement and end at its `;` (NIDO_DESIGN.md, "Conditions and blocks"). Only a declaration can come before `do`.
 - A label (`name:`) can only come before `for`. The parser tells `name: for` apart from a typed declaration such as `x: int` by the keyword after the `:`.
 - An `if` chain ends with a single `;`: each `BlockBody` runs until the `else` or `;` after it. A one-line `if … do` takes one statement and has no `else`; an `else if` takes a block, not `do`.
 

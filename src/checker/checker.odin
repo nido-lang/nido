@@ -506,6 +506,12 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 // check_for checks a loop: its condition must be a `bool`, and its label
 // mustn't repeat one of a loop around it.
 check_for :: proc(c: ^Checker, s: ^ast.For_Stmt) {
+	setup_saved := c.scope
+	defer c.scope = setup_saved
+	if s.setup != nil {
+		c.scope = new_scope(c, setup_saved)
+		check_local_decl(c, s.setup)
+	}
 	if s.label != nil {
 		for outer in c.loops {
 			if outer.label != nil && outer.label.name == s.label.name {
@@ -638,8 +644,17 @@ check_block :: proc(c: ^Checker, b: ^ast.Block) {
 	c.scope = saved
 }
 
-// check_if checks an `if` chain: each condition must be a `bool`.
+// check_if checks an `if` chain: each condition must be a `bool`. A setup
+// declaration's names are visible in the whole chain and end with it.
 check_if :: proc(c: ^Checker, s: ^ast.If_Stmt) {
+	// (The `defer` is at the procedure's level: inside the `if` below it
+	// would run as soon as that block ended.)
+	saved := c.scope
+	defer c.scope = saved
+	if s.setup != nil {
+		c.scope = new_scope(c, saved)
+		check_local_decl(c, s.setup)
+	}
 	t := check_value(c, s.cond)
 	if t != t_invalid && t != t_bool {
 		errorf(c, ast.expr_pos(s.cond), "expected a `bool` after `if`, got %s", a_type(c, t))

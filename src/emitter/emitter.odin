@@ -323,6 +323,9 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 // jumps back to it. A constant `true` condition (or none) loops until a
 // `break`; with a constant `false` one the loop is checked but not written.
 write_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
+	if s.setup != nil {
+		write_statement(e, s.setup, d)
+	}
 	if s.var != nil {
 		write_range_for(e, s, d)
 		return
@@ -362,6 +365,9 @@ write_block :: proc(e: ^Emitter, b: ^ast.Block, d: ^ast.Proc_Decl) {
 // that runs is written; otherwise the condition jumps past the branches that
 // don't.
 write_if :: proc(e: ^Emitter, s: ^ast.If_Stmt, d: ^ast.Proc_Decl) {
+	if s.setup != nil {
+		write_statement(e, s.setup, d)
+	}
 	write_else :: proc(e: ^Emitter, s: ^ast.If_Stmt, d: ^ast.Proc_Decl) {
 		if s.else_if != nil {
 			write_if(e, s.else_if, d)
