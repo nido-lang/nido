@@ -323,6 +323,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Unary_Expr:    return n
 	case ^ast.Binary_Expr:   return n
 	case ^ast.Ternary_Expr:  return n
+	case ^ast.Composite_Lit: return n
 	}
 	return nil
 }
@@ -1776,6 +1777,9 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 			error_at(c, n.pos, "expected a value, got a call that returns nothing")
 		}
 
+	case ^ast.Composite_Lit:
+		return check_composite_lit(c, n)
+
 	case ^ast.Selector_Expr:
 		if pkg, is_ident := n.expr.(^ast.Ident); is_ident && pkg.name in c.fmt_names {
 			errorf(c, n.pos, "expected a value, got `%s.%s`", pkg.name, n.field.name)
@@ -1784,6 +1788,93 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		return check_field(c, n)
 	}
 	return t_invalid
+}
+
+// check_composite_lit checks a struct literal (NIDO_DESIGN.md, "Structs"):
+// either every field by position, in order, or some fields by name, the
+// rest being zero. It returns the struct's type.
+check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
+	t := t_invalid
+	type_ok := false
+	if id, is_ident := lit.type.(^ast.Ident); is_ident {
+		entity := lookup(c.scope, id.name)
+		switch {
+		case entity == nil:
+			errorf(c, id.pos, "`%s` is not declared", id.name)
+		case entity.kind != .Type || entity.type.kind != .Struct:
+			c.info.uses[id] = entity
+			errorf(c, id.pos, "expected a struct type before `{{`, got %s", describe_entity(c, entity))
+		case:
+			c.info.uses[id] = entity
+			t = entity.type
+			type_ok = true
+		}
+	} else {
+		error_at(c, ast.expr_pos(lit.type), "expected a struct type before `{`")
+	}
+	if !type_ok {
+		for elem in lit.elems {
+			check_value(c, elem.value)
+		}
+		return t_invalid
+	}
+
+	ok := true
+	if len(lit.elems) > 0 && lit.elems[0].key == nil {
+		// By position: every field, in order.
+		for elem, i in lit.elems {
+			if elem.key != nil {
+				error_at(c, ast.expr_pos(elem.key), "a literal can't mix values given by position and by field name")
+				return t_invalid
+			}
+			if i < len(t.fields) {
+				if assign_to(c, elem.value, check_value(c, elem.value), t.fields[i].type) == t_invalid {
+					ok = false
+				}
+			}
+		}
+		if len(lit.elems) != len(t.fields) {
+			// Too many: at the first extra value. Too few: at the `}`.
+			pos := lit.close
+			if len(lit.elems) > len(t.fields) {
+				pos = ast.expr_pos(lit.elems[len(t.fields)].value)
+			}
+			errorf(c, pos, "expected %s for `%s`, got %d", count_of(c, len(t.fields), "value"), t.name, len(lit.elems))
+			return t_invalid
+		}
+		return t if ok else t_invalid
+	}
+
+	// By field name.
+	given := make(map[string]bool, c.allocator)
+	for elem in lit.elems {
+		if elem.key == nil {
+			error_at(c, ast.expr_pos(elem.value), "a literal can't mix values given by position and by field name")
+			return t_invalid
+		}
+		vt := check_value(c, elem.value)
+		name, is_name := elem.key.(^ast.Ident)
+		if !is_name {
+			error_at(c, ast.expr_pos(elem.key), "expected a field name on the left of `=`")
+			ok = false
+			continue
+		}
+		f, _ := find_field(t, name.name)
+		switch {
+		case f == nil:
+			errorf(c, name.pos, "`%s` has no field `%s`", t.name, name.name)
+			ok = false
+		case given[name.name]:
+			errorf(c, name.pos, "the field `%s` is given twice", name.name)
+			ok = false
+		case:
+			given[name.name] = true
+			if assign_to(c, elem.value, vt, f.type) == t_invalid {
+				ok = false
+			}
+		}
+	}
+	return t if ok else t_invalid
 }
 
 // check_field checks `x.Name`, a field of a struct value, and returns its

@@ -969,3 +969,37 @@ struct_declaration_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("", "Node :: struct\n\tnext: Node\n;"), 5, 1, "`Node` contains itself: `Node` -> `Node`")
 	expect_message(t, with_procs("", "A :: struct\n\tb: B\n;\nB :: struct\n\tc: C\n;\nC :: struct\n\ta: A\n;"), 5, 1, "`A` contains itself: `A` -> `B` -> `C` -> `A`")
 }
+
+@(test)
+struct_literals_check :: proc(t: ^testing.T) {
+	expect_ok(t, with_procs("d := Date{2026, 12, 22}\n\tfmt.Println(d.Year)", DATE))
+	// Named fields may come in any order; the rest are zero.
+	expect_ok(t, with_procs("d := Date{Day = 1, Year = 2}\n\te: Date = Date{}\n\tfmt.Println(d.Day, e.Day)", DATE))
+	expect_ok(t, with_procs("a := Account{Owner = \"x\", Opened = Date{1, 2, 3}}\n\tfmt.Println(Date{1, 2, 3}.Month, a.balance)", ACCOUNT + DATE))
+	// An untyped constant takes the field's type, and so does `zero`.
+	expect_ok(t, with_procs("a := Account{\"x\", zero, 5}\n\tfmt.Println(a.balance)", ACCOUNT + DATE))
+	// Literals can be passed, returned, and made in a func.
+	expect_ok(t, with_procs("show(make(3))", DATE + "show :: proc(d: Date)\n;\nmake :: func(day: int) -> Date => Date{Day = day}"))
+}
+
+@(test)
+struct_literal_errors_check :: proc(t: ^testing.T) {
+	// By position, every field is given, in order.
+	expect_message(t, with_procs("d := Date{2026, 12}", DATE), 3, 20, "expected 3 values for `Date`, got 2")
+	expect_message(t, with_procs("d := Date{1, 2, 3, 4}", DATE), 3, 21, "expected 3 values for `Date`, got 4")
+	// The two forms don't mix, and a field is given once.
+	expect_message(t, with_procs("d := Date{1, Month = 2}", DATE), 3, 15, "a literal can't mix values given by position and by field name")
+	expect_message(t, with_procs("d := Date{Year = 1, 2}", DATE), 3, 22, "a literal can't mix values given by position and by field name")
+	expect_message(t, with_procs("d := Date{Year = 1, Year = 2}", DATE), 3, 22, "the field `Year` is given twice")
+	expect_message(t, with_procs("d := Date{Hour = 1}", DATE), 3, 12, "`Date` has no field `Hour`")
+	expect_message(t, with_procs("d := Date{1 = 2}", DATE), 3, 12, "expected a field name on the left of `=`")
+	// Each value must have its field's type.
+	expect_message(t, with_procs("d := Date{Year = \"x\"}", DATE), 3, 19, "expected an `int`, got a `string`")
+	expect_message(t, with_procs("d := Date{1, 2, 3.5}", DATE), 3, 18, "expected an `int`, got the decimal `3.5`")
+	// The type must be a struct.
+	expect_message(t, with_procs("x := int{}", ""), 3, 7, "expected a struct type before `{`, got the type `int`")
+	expect_message(t, with_procs("x := Main{}", ""), 3, 7, "expected a struct type before `{`, got the proc `Main`")
+	expect_message(t, with_procs("x := Foo{}", ""), 3, 7, "`Foo` is not declared")
+	// A literal isn't known at compile time.
+	expect_message(t, with_procs("const D := Date{}", DATE), 3, 13, "the value of a `const` must be known at compile time")
+}

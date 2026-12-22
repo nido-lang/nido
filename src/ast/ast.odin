@@ -167,6 +167,23 @@ Expr :: union {
 	^Unary_Expr,
 	^Binary_Expr,
 	^Ternary_Expr,
+	^Composite_Lit,
+}
+
+// Type{values}: `Date{2026, 12, 22}`, `Date{Year = 2026}` or `Date{}`.
+Composite_Lit :: struct {
+	pos:   Pos,  // start of the type
+	type:  Expr,
+	elems: [dynamic]Lit_Elem,
+	open:  Pos,  // `{`
+	close: Pos,  // `}`
+}
+
+// One element of a composite literal: `key = value`, or a value alone, with
+// no key.
+Lit_Elem :: struct {
+	key:   Expr, // nil for a value given by position
+	value: Expr,
 }
 
 Ident :: struct {
@@ -231,6 +248,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Unary_Expr:    return n.pos
 	case ^Binary_Expr:   return n.pos
 	case ^Ternary_Expr:  return n.pos
+	case ^Composite_Lit: return n.pos
 	}
 	return {}
 }

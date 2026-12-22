@@ -964,6 +964,23 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		opf(e, -1, "initobj %s", il_type(e, t))
 		opf(e, +1, "ldloc %d", temp)
 
+	case ^ast.Composite_Lit:
+		// Built in a zeroed hidden local, field by field in the order
+		// written, so it can read the variable it is then stored in.
+		temp := new_temp(e, e.proc_decl, "__lit", t)
+		opf(e, +1, "ldloca %d", temp)
+		opf(e, -1, "initobj %s", il_type(e, t))
+		for elem, i in n.elems {
+			f := &t.fields[i]
+			if key, is_named := elem.key.(^ast.Ident); is_named {
+				f, _ = checker.find_field(t, key.name)
+			}
+			opf(e, +1, "ldloca %d", temp)
+			write_expr(e, elem.value)
+			opf(e, -2, "stfld %s %s::'%s'", il_type(e, f.type), il_type(e, t), f.name)
+		}
+		opf(e, +1, "ldloc %d", temp)
+
 	case ^ast.Selector_Expr:
 		// A field is read through its struct's address when it has one, so
 		// the struct isn't copied first; otherwise from the value itself.

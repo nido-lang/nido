@@ -969,6 +969,52 @@ pair :: proc() -> (Date, int)
 }
 
 @(test)
+build_and_run_struct_literals :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Date :: struct
+	Year, Month, Day: int
+;
+
+Account :: struct
+	Owner:   string
+	Opened:  Date
+	balance: i64
+;
+
+Main :: proc()
+	a := Account{Owner = "Tausy", Opened = Date{2026, 12, 22}}
+	fmt.Println(a.Owner, a.Opened.Year, a.Opened.Day, a.balance)
+	b := Account{
+		Owner = "Sam",
+		balance = 100,
+	}
+	fmt.Println(b.Owner, b.Opened.Year, b.balance)
+	fmt.Println(Date{1, 2, 3}.Month, make(7).Day)
+	n := 1
+	d := Date{n, n + 1, n + 2}
+	n = 10
+	fmt.Println(d.Year, d.Month, d.Day)
+	d = Date{Day = d.Year, Year = d.Day}
+	fmt.Println(d.Year, d.Month, d.Day)
+	e := Date{}
+	fmt.Println(e.Year)
+;
+
+make :: func(day: int) -> Date => Date{Day = day}
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	// The literal assigned to `d` reads the old `d`.
+	want := "Tausy 2026 22 0\nSam 0 100\n2 7\n1 2 3\n3 0 1\n0\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

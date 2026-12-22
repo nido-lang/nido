@@ -729,3 +729,23 @@ nested_fields_and_parameters :: proc(t: ^testing.T) {
 			"    .locals init (" + POINT + " '__zero')\n    ldloca 0\n    initobj " + POINT + "\n    ldloc 0\n    ret\n"),
 	))
 }
+
+@(test)
+struct_literals_emit :: proc(t: ^testing.T) {
+	// A literal is built in a zeroed hidden local, field by field in the
+	// order written, so it can read the variable it is assigned to.
+	POINT :: "valuetype 'Hello'.'Point'"
+	src := "Main :: proc()\n\tp := Point{1, 2}\n\tp = Point{y = p.X}\n;\nPoint :: struct\n\tX, y: int\n;"
+	expect_il(t, src, program_with(
+		{".class public sequential ansi sealed beforefieldinit 'Hello'.'Point'\n  extends [System.Runtime]System.ValueType\n{\n" +
+			"  .field public int32 'X'\n  .field assembly int32 'y'\n}\n"},
+		main_method("    .locals init (" + POINT + " 'p', " + POINT + " '__lit', " + POINT + " '__lit#2')\n" +
+			"    ldloca 1\n    initobj " + POINT + "\n" +
+			"    ldloca 1\n    ldc.i4 1\n    stfld int32 " + POINT + "::'X'\n" +
+			"    ldloca 1\n    ldc.i4 2\n    stfld int32 " + POINT + "::'y'\n" +
+			"    ldloc 1\n    stloc 0\n" +
+			"    ldloca 2\n    initobj " + POINT + "\n" +
+			"    ldloca 2\n    ldloca 0\n    ldfld int32 " + POINT + "::'X'\n    stfld int32 " + POINT + "::'y'\n" +
+			"    ldloc 2\n    stloc 0\n"),
+	))
+}

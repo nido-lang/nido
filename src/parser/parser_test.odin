@@ -779,3 +779,24 @@ struct_errors :: proc(t: ^testing.T) {
 	// A bad field is skipped, and the rest of the struct still parses.
 	expect_recovery(t, "P :: struct\n\tX int\n\tY: int\n;\nMain :: proc()\n;", "(file (struct P (Y int)) (proc Main))", {{2, 4}})
 }
+
+@(test)
+struct_literals :: proc(t: ^testing.T) {
+	// Trees: (lit Type values…), with (= Field value) for a named field.
+	expect_ast(t, in_main("d := Date{2026, 12, 22}"), main_tree("(var d = (lit Date 2026 12 22))"))
+	expect_ast(t, in_main("d := Date{Year = 2026, Day = 1}"), main_tree("(var d = (lit Date (= Year 2026) (= Day 1)))"))
+	expect_ast(t, in_main("d := Date{}"), main_tree("(var d = (lit Date))"))
+	// Literals nest, can be selected from, and can be arguments.
+	expect_ast(t, in_main("f(Line{Point{1, 2}, B = Point{}}.A.X)"), main_tree("(call f (. (. (lit Line (lit Point 1 2) (= B (lit Point))) A) X))"))
+	// Inside the braces newlines are skipped, and a trailing comma is allowed.
+	expect_ast(t, in_main_lines("a := Account{", "\tOwner = \"x\",", "\tOpened = Date{1, 2, 3},", "}"),
+		main_tree("(var a = (lit Account (= Owner \"x\") (= Opened (lit Date 1 2 3))))"))
+	expect_ast(t, in_main_lines("d := Date{", "\t1,", "\t2", "}"), main_tree("(var d = (lit Date 1 2))"))
+}
+
+@(test)
+struct_literal_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main("d := Date{1 2}"), 2, 14, "expected `,` or `}` in the literal, got `2`")
+	expect_message(t, in_main("d := Date{Year = }"), 2, 19, "expected an expression, got `}`")
+	expect_message(t, in_main("d := Date{1,"), 3, 1, "expected an expression, got `;`")
+}

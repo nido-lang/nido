@@ -1142,7 +1142,7 @@ parse_unary_expr :: proc(p: ^Parser) -> ast.Expr {
 	return parse_primary_expr(p)
 }
 
-// PrimaryExpr = Operand { Selector | Arguments } .
+// PrimaryExpr = Operand { Selector | Arguments | LiteralValue } .
 // Operand     = identifier | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "(" Expr ")" .
 // Selector    = "." identifier .
 parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
@@ -1182,10 +1182,66 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 				return nil
 			}
 			expr = call
+		case .Open_Brace:
+			// A composite literal: the checker makes sure `expr` is a type.
+			lit := parse_literal_value(p, expr)
+			if lit == nil {
+				return nil
+			}
+			expr = lit
 		case:
 			return expr
 		}
 	}
+}
+
+// LiteralValue = "{" [ Element { "," Element } [ "," ] ] "}" .
+// Element      = [ Expr "=" ] Expr .
+//
+// Newlines inside the braces are skipped, as in a call.
+parse_literal_value :: proc(p: ^Parser, type: ast.Expr) -> ^ast.Composite_Lit {
+	lit := new_node(p, ast.Composite_Lit)
+	lit.pos = ast.expr_pos(type)
+	lit.type = type
+	lit.elems = make([dynamic]ast.Lit_Elem, p.allocator)
+	lit.open = p.tok.pos
+	p.bracket_depth += 1
+	defer p.bracket_depth -= 1
+	next(p) // {
+	skip_newlines(p)
+
+	for p.tok.kind != .Close_Brace {
+		elem: ast.Lit_Elem
+		elem.value = parse_expr(p)
+		if elem.value == nil {
+			return nil
+		}
+		if p.tok.kind == .Eq {
+			next(p) // =
+			skip_newlines(p)
+			elem.key = elem.value
+			elem.value = parse_expr(p)
+			if elem.value == nil {
+				return nil
+			}
+		}
+		append(&lit.elems, elem)
+		skip_newlines(p)
+
+		if p.tok.kind == .Comma {
+			next(p)
+			skip_newlines(p)
+			continue
+		}
+		if p.tok.kind != .Close_Brace {
+			error_here(p, fmt.aprintf("expected `,` or `}` in the literal, got %s", describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+	}
+
+	lit.close = p.tok.pos
+	next(p) // }
+	return lit
 }
 
 // parse_paren_expr parses `( Expr )`. Newlines inside are skipped.
