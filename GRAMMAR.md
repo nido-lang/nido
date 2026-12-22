@@ -280,7 +280,7 @@ The optional identifier is an alias (`import netutils "net/utils"`). The string 
 
 ```
 TopLevelDecl = ProcDecl | StructDecl | VarDecl .
-ProcDecl     = [ identifier "." ] identifier "::" ( "proc" | "func" ) Signature [ "->" Results ] ( Block | "=>" Expr ) .
+ProcDecl     = [ identifier "." ] identifier "::" [ "static" ] ( "proc" | "func" ) Signature [ "->" Results ] ( Block | "=>" Expr ) .
 Results      = Type | "(" Type { "," Type } [ "," ] ")"
              | "(" ParamGroup { "," ParamGroup } [ "," ] ")" .
 Signature    = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
@@ -300,7 +300,7 @@ Type         = identifier .
 - A declaration can have several names: `a, b := 1, "x"`, `a, b: int = 1, 2`, `a, b: int`. Each name gets the value in the same position, or, with a single call that has several results, the result in the same position: `q, r := divmod(a, b)`. A constant has one name. `_` stands for a value that is thrown away (NIDO_DESIGN.md, "Parameters and results").
 - At the top level the grammar accepts any `VarDecl`, but only constants are supported so far; global variables are a checker error.
 - After `Name ::`, the token `proc` or `func` makes a proc declaration, and `struct` a struct; anything else is the start of a value. A `func` is written exactly like a `proc`; the checker enforces its rules.
-- `Type.Name :: proc(…)` declares a method of the struct `Type` (milestone 5a). Inside it, `self` is the value the method was called on; `self` is a keyword, used like a name.
+- `Type.Name :: proc(…)` declares a method of the struct `Type` (milestone 5a). Inside it, `self` is the value the method was called on; `self` is a keyword, used like a name. `Type.Name :: static proc(…)` declares a `static` method, which has no `self` and is called through its type: `Account.Open("Tausy")`. The grammar accepts `static` on any proc; the checker allows it only on methods.
 - A struct lists one group of fields per line, with no commas between lines, and ends with `;`: `Date :: struct`, then `Year, Month, Day: int`, then `;`. Structs are declared only at the top level (milestone 5a).
 - `Type` is only a name so far: a built-in type (`int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` or `string`) or a struct.
 
@@ -373,7 +373,6 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 5a, structs:** `static` methods. (Struct declarations, fields and methods are in "Declarations", and literals in "Expressions".)
 - **Milestone 5b, references and type names:** `^T`, `new`, `&`, and `as` declarations (aliases and `distinct`).
 - **Milestone 6, .NET:** `dotnet:` imports.
 - **Milestone 7, packages:** several files and packages, and global variables.

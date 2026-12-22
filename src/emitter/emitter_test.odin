@@ -500,8 +500,8 @@ helpers_for_division_shifts_and_decimals :: proc(t: ^testing.T) {
 		"call int32 'Hello'::'__shl_i32'(int32, uint64)",
 		"call int32 'Hello'::'__shr_i32'(int32, uint64)",
 		"call string 'Hello'::'__f64_text'(float64)",
-		".method private static int32 '__div_i32'(int32 a, int32 b) cil managed",
-		".method private static string '__f64_text'(float64 x) cil managed",
+		".method assembly static int32 '__div_i32'(int32 a, int32 b) cil managed",
+		".method assembly static string '__f64_text'(float64 x) cil managed",
 	}) {
 		testing.expectf(t, strings.contains(il, want), "want %q in the IL", want)
 	}
@@ -536,7 +536,7 @@ string_comparisons :: proc(t: ^testing.T) {
 		"call string 'Hello'::'__str'(string)",
 		"call bool [System.Runtime]System.String::op_Equality(string, string)",
 		"call int32 [System.Runtime]System.String::CompareOrdinal(string, string)",
-		".method private static string '__str'(string s) cil managed",
+		".method assembly static string '__str'(string s) cil managed",
 	}) {
 		testing.expectf(t, strings.contains(il, want), "want %q in the IL", want)
 	}
@@ -771,7 +771,7 @@ struct_equality_emit :: proc(t: ^testing.T) {
 			"    ldloca 0\n    initobj " + P + "\n    ldloca 1\n    initobj " + P + "\n" +
 			"    ldloc 0\n    ldloc 1\n    call bool 'Hello'::'__eq_Point'(" + P + ", " + P + ")\n    stloc 2\n" +
 			"    ldloc 0\n    ldloc 1\n    call bool 'Hello'::'__eq_Point'(" + P + ", " + P + ")\n    ldc.i4 0\n    ceq\n    stloc 3\n"),
-		"  .method private static bool '__eq_Point'(" + P + " a, " + P + " b) cil managed\n  {\n    .maxstack 8\n" +
+		"  .method assembly static bool '__eq_Point'(" + P + " a, " + P + " b) cil managed\n  {\n    .maxstack 8\n" +
 		"    ldarga 0\n    ldfld int32 " + P + "::'X'\n    ldarga 1\n    ldfld int32 " + P + "::'X'\n    bne.un L0\n" +
 		"    ldarga 0\n    ldfld string " + P + "::'s'\n    call string 'Hello'::'__str'(string)\n" +
 		"    ldarga 1\n    ldfld string " + P + "::'s'\n    call string 'Hello'::'__str'(string)\n" +
@@ -780,10 +780,10 @@ struct_equality_emit :: proc(t: ^testing.T) {
 		"    ldarga 0\n    ldfld " + I + " " + P + "::'inner'\n    ldarga 1\n    ldfld " + I + " " + P + "::'inner'\n" +
 		"    call bool 'Hello'::'__eq_Inner'(" + I + ", " + I + ")\n    brfalse L0\n" +
 		"    ldc.i4 1\n    ret\n  L0:\n    ldc.i4 0\n    ret\n  }\n",
-		"  .method private static bool '__eq_Inner'(" + I + " a, " + I + " b) cil managed\n  {\n    .maxstack 8\n" +
+		"  .method assembly static bool '__eq_Inner'(" + I + " a, " + I + " b) cil managed\n  {\n    .maxstack 8\n" +
 		"    ldarga 0\n    ldfld bool " + I + "::'ok'\n    ldarga 1\n    ldfld bool " + I + "::'ok'\n    bne.un L0\n" +
 		"    ldc.i4 1\n    ret\n  L0:\n    ldc.i4 0\n    ret\n  }\n",
-		"  .method private static string '__str'(string s) cil managed\n  {\n    .maxstack 8\n" +
+		"  .method assembly static string '__str'(string s) cil managed\n  {\n    .maxstack 8\n" +
 		"    ldarg.0\n    dup\n    brtrue L0\n    pop\n    ldstr \"\"\n  L0:\n    ret\n  }\n",
 	))
 }
@@ -802,15 +802,15 @@ printing_structs_emit :: proc(t: ^testing.T) {
 	il := emit_src(t, src)
 	for want in ([]string{
 		"    ldloc 0\n    call string 'Hello'::'__text_Pair'(" + P + ")\n    call void [System.Console]System.Console::WriteLine(string)\n",
-		"  .method private static string '__text_Pair'(" + P + " v) cil managed\n",
+		"  .method assembly static string '__text_Pair'(" + P + " v) cil managed\n",
 		"    ldstr \"Pair{name = \"\n",
 		"    ldarga 0\n    ldfld string " + P + "::'name'\n    call string 'Hello'::'__quote'(string)\n",
 		"    ldstr \", inner = \"\n",
 		"    ldarga 0\n    ldfld " + I + " " + P + "::'inner'\n    call string 'Hello'::'__text_Inner'(" + I + ")\n",
 		"    ldstr \"}\"\n",
 		"    call string [System.Runtime]System.String::Concat(string[])\n    ret\n",
-		"  .method private static string '__text_Inner'(" + I + " v) cil managed\n",
-		"  .method private static string '__quote'(string s) cil managed\n",
+		"  .method assembly static string '__text_Inner'(" + I + " v) cil managed\n",
+		"  .method assembly static string '__quote'(string s) cil managed\n",
 	}) {
 		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
 	}
@@ -846,5 +846,24 @@ methods_emit :: proc(t: ^testing.T) {
 			"    add\n    stloc 1\n"),
 		full_method("assembly", C, "make", "",
 			"    .locals init (" + C + " '__zero')\n    ldloca 0\n    initobj " + C + "\n    ldloc 0\n    ret\n"),
+	))
+}
+
+@(test)
+static_methods_emit :: proc(t: ^testing.T) {
+	// A static method is a static method of its struct, with no `self`.
+	C :: "valuetype 'Hello'.'Counter'"
+	src := "Main :: proc()\n\tc := Counter.Open(3)\n;\nCounter :: struct\n\tn: int\n;\nCounter.Open :: static func(n: int) -> Counter\n\tc: Counter\n\tc.n = n\n\treturn c\n;\n"
+	expect_il(t, src, program_with(
+		{".class public sequential ansi sealed beforefieldinit 'Hello'.'Counter'\n  extends [System.Runtime]System.ValueType\n{\n" +
+			"  .field assembly int32 'n'\n\n" +
+			"  .method public static " + C + " 'Open'(int32 'n') cil managed\n  {\n    .maxstack 8\n" +
+			"    .locals init (" + C + " 'c')\n" +
+			"    ldloca 0\n    initobj " + C + "\n" +
+			"    ldloca 0\n    ldarg 0\n    stfld int32 " + C + "::'n'\n" +
+			"    ldloc 0\n    ret\n  }\n" +
+			"}\n"},
+		main_method("    .locals init (" + C + " 'c')\n" +
+			"    ldc.i4 3\n    call " + C + " " + C + "::'Open'(int32)\n    stloc 0\n"),
 	))
 }

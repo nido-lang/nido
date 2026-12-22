@@ -255,7 +255,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	strings.write_string(&e.b, "  .method ")
 	strings.write_string(&e.b, access)
 	result := e.info.results[d]
-	strings.write_string(&e.b, " instance " if d.receiver != nil else " static ")
+	strings.write_string(&e.b, " instance " if checker.has_self(d) else " static ")
 	strings.write_string(&e.b, il_type(e, result) if result != nil else "void")
 	strings.write_byte(&e.b, ' ')
 	write_name(e, name)
@@ -891,11 +891,14 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 
 // write_method_call writes `value.Method(args)`: the value's address, then
 // the arguments, then the call. A value with no address of its own, such
-// as a call's result, is stored in a hidden local first.
+// as a call's result, is stored in a hidden local first. A `static` method,
+// `Type.Method(args)`, has no value to pass.
 write_method_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, m: ^ast.Proc_Decl) {
 	receiver := call.callee.(^ast.Selector_Expr).expr
 	t := e.info.receivers[m]
-	if addressable(e, receiver) {
+	if m.is_static {
+		// `Type.Method(args)`: no value to pass.
+	} else if addressable(e, receiver) {
 		write_address(e, receiver)
 	} else {
 		write_expr(e, receiver)
@@ -909,7 +912,7 @@ write_method_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, m: ^ast.Proc_Decl) 
 	params := e.info.params[m]
 	result := e.info.results[m]
 	b := strings.builder_make(e.allocator)
-	fmt.sbprintf(&b, "call instance %s %s::", il_type(e, result) if result != nil else "void", il_type(e, t))
+	fmt.sbprintf(&b, "call %s%s %s::", "" if m.is_static else "instance ", il_type(e, result) if result != nil else "void", il_type(e, t))
 	write_quoted(&b, m.name.name)
 	strings.write_byte(&b, '(')
 	for param, i in params {
@@ -919,7 +922,7 @@ write_method_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, m: ^ast.Proc_Decl) 
 		strings.write_string(&b, il_type(e, param.type))
 	}
 	strings.write_byte(&b, ')')
-	op(e, strings.to_string(b), (1 if result != nil else 0) - len(params) - 1)
+	op(e, strings.to_string(b), (1 if result != nil else 0) - len(params) - (0 if m.is_static else 1))
 }
 
 // write_quoted writes a name in single quotes into a builder.
@@ -1076,7 +1079,7 @@ write_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 	}
 	op(e, "ret", -1)
 
-	fmt.sbprintf(&e.b, "  .method private static string '__text_%s'(%s v) cil managed\n  {{\n", t.name, ty)
+	fmt.sbprintf(&e.b, "  .method assembly static string '__text_%s'(%s v) cil managed\n  {{\n", t.name, ty)
 	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
 	strings.write_string(&e.b, strings.to_string(e.body))
 	strings.write_string(&e.b, "  }\n")
@@ -1528,7 +1531,7 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		t := "int64" if wide else "int32"
 		ldc := "ldc.i8" if wide else "ldc.i4"
 		is_div := h == .Div_I32 || h == .Div_I64
-		fmt.sbprintf(b, "  .method private static %s '%s'(%s a, %s b) cil managed\n  {{\n    .maxstack 8\n", t, helper_info(h).name, t, t)
+		fmt.sbprintf(b, "  .method assembly static %s '%s'(%s a, %s b) cil managed\n  {{\n    .maxstack 8\n", t, helper_info(h).name, t, t)
 		fmt.sbprintf(b, "    ldarg.1\n    %s -1\n    bne.un L0\n", ldc)
 		if is_div {
 			strings.write_string(b, "    ldarg.0\n    neg\n    ret\n")
@@ -1550,7 +1553,7 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		} else if h == .Shr_U32 || h == .Shr_U64 {
 			instruction = "shr.un"
 		}
-		fmt.sbprintf(b, "  .method private static %s '%s'(%s x, uint64 n) cil managed\n  {{\n    .maxstack 8\n", t, helper_info(h).name, t)
+		fmt.sbprintf(b, "  .method assembly static %s '%s'(%s x, uint64 n) cil managed\n  {{\n    .maxstack 8\n", t, helper_info(h).name, t)
 		fmt.sbprintf(b, "    ldarg.1\n    ldc.i8 %d\n    blt.un L0\n", width)
 		if instruction == "shr" {
 			fmt.sbprintf(b, "    ldarg.0\n    ldc.i4 %d\n    shr\n    ret\n", width - 1)
@@ -1560,7 +1563,7 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		fmt.sbprintf(b, "  L0:\n    ldarg.0\n    ldarg.1\n    conv.i4\n    %s\n    ret\n  }}\n", instruction)
 
 	case .Str:
-		strings.write_string(b, "  .method private static string '__str'(string s) cil managed\n  {\n    .maxstack 8\n")
+		strings.write_string(b, "  .method assembly static string '__str'(string s) cil managed\n  {\n    .maxstack 8\n")
 		strings.write_string(b, "    ldarg.0\n    dup\n    brtrue L0\n    pop\n    ldstr \"\"\n  L0:\n    ret\n  }\n")
 
 	case .Quote:
@@ -1570,7 +1573,7 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		SB :: "class [System.Runtime]System.Text.StringBuilder"
 		APPEND_CHAR :: "callvirt instance " + SB + " [System.Runtime]System.Text.StringBuilder::Append(char)"
 		APPEND_STRING :: "callvirt instance " + SB + " [System.Runtime]System.Text.StringBuilder::Append(string)"
-		strings.write_string(b, "  .method private static string '__quote'(string s) cil managed\n  {\n    .maxstack 8\n")
+		strings.write_string(b, "  .method assembly static string '__quote'(string s) cil managed\n  {\n    .maxstack 8\n")
 		fmt.sbprintf(b, "    .locals init (%s, int32, char, int32)\n", SB)
 		strings.write_string(b, "    newobj instance void [System.Runtime]System.Text.StringBuilder::.ctor()\n    stloc 0\n")
 		fmt.sbprintf(b, "    ldloc 0\n    ldc.i4 34\n    %s\n    pop\n", APPEND_CHAR)
@@ -1602,7 +1605,7 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		if h == .F32_Text {
 			t, net = "float32", "Single"
 		}
-		fmt.sbprintf(b, "  .method private static string '%s'(%s x) cil managed\n  {{\n    .maxstack 8\n", helper_info(h).name, t)
+		fmt.sbprintf(b, "  .method assembly static string '%s'(%s x) cil managed\n  {{\n    .maxstack 8\n", helper_info(h).name, t)
 		fmt.sbprintf(b, "    ldarg.0\n    call bool [System.Runtime]System.%s::IsNaN(%s)\n    brfalse L0\n    ldstr \"NaN\"\n    ret\n", net, t)
 		fmt.sbprintf(b, "  L0:\n    ldarg.0\n    call bool [System.Runtime]System.%s::IsPositiveInfinity(%s)\n    brfalse L1\n    ldstr \"+Inf\"\n    ret\n", net, t)
 		fmt.sbprintf(b, "  L1:\n    ldarg.0\n    call bool [System.Runtime]System.%s::IsNegativeInfinity(%s)\n    brfalse L2\n    ldstr \"-Inf\"\n    ret\n", net, t)
@@ -1628,7 +1631,7 @@ equals_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 write_equals :: proc(e: ^Emitter, t: ^checker.Type) {
 	b := &e.b
 	ty := il_type(e, t)
-	fmt.sbprintf(b, "  .method private static bool '__eq_%s'(%s a, %s b) cil managed\n  {{\n    .maxstack 8\n", t.name, ty, ty)
+	fmt.sbprintf(b, "  .method assembly static bool '__eq_%s'(%s a, %s b) cil managed\n  {{\n    .maxstack 8\n", t.name, ty, ty)
 	for f in t.fields {
 		ref := fmt.aprintf("%s %s::'%s'", il_type(e, f.type), ty, f.name, allocator = e.allocator)
 		#partial switch f.type.kind {
