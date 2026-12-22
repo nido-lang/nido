@@ -429,7 +429,7 @@ parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
 		return d
 	}
 
-	d.body = parse_block(p)
+	d.body = parse_block(p, fmt.aprintf("the body of `%s`", d.name.name, allocator = p.allocator), d.pos)
 	if d.body == nil {
 		return nil
 	}
@@ -574,21 +574,24 @@ results_are_named :: proc(p: ^Parser) -> bool {
 // --- Blocks -----------------------------------------------------------------
 
 // Block = NL { Statement NL } ";" .
-// Returns nil if the block doesn't start on a new line.
-parse_block :: proc(p: ^Parser) -> ^ast.Block {
+// `what` and `from` name the statement the block belongs to, such as "the
+// `if`", for the error when its `;` is missing. Returns nil if the block
+// doesn't start on a new line.
+parse_block :: proc(p: ^Parser, what: string, from: lexer.Pos) -> ^ast.Block {
 	b := parse_block_body(p)
 	if b == nil {
 		return nil
 	}
-	close_block(p, b)
+	close_block(p, b, what, from)
 	return b
 }
 
 // close_block consumes the `;` that ends a block, or reports what is there
-// instead. It records the `;`'s position as the block's end.
-close_block :: proc(p: ^Parser, b: ^ast.Block) -> bool {
+// instead, naming the statement that `what` and `from` describe. It records
+// the `;`'s position as the block's end.
+close_block :: proc(p: ^Parser, b: ^ast.Block, what: string, from: lexer.Pos) -> bool {
 	if p.tok.kind != .Semicolon {
-		error_here(p, fmt.aprintf("expected `;` to close the block, got %s", describe(p, p.tok), allocator = p.allocator))
+		error_here(p, fmt.aprintf("expected `;` to close %s from line %d, got %s", what, from.line, describe(p, p.tok), allocator = p.allocator))
 		return false
 	}
 	b.end = p.tok.pos
@@ -689,7 +692,7 @@ parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 		s.body.stmts = make([dynamic]ast.Stmt, 0, 1, p.allocator)
 		append(&s.body.stmts, stmt)
 	case .Newline:
-		s.body = parse_block(p)
+		s.body = parse_block(p, "the `for`", s.pos)
 		if s.body == nil {
 			return nil
 		}
@@ -717,9 +720,13 @@ parse_branch :: proc(p: ^Parser) -> ^ast.Branch_Stmt {
 //
 // The whole chain ends with one `;`. A one-line `if … do` has no `else`, and
 // an `else if` takes a block. Returns nil after reporting an error.
-parse_if :: proc(p: ^Parser, in_chain := false) -> ^ast.If_Stmt {
+//
+// `chain` is the position of the `if` that starts the chain, which the
+// missing-`;` error names.
+parse_if :: proc(p: ^Parser, in_chain := false, chain := lexer.Pos{}) -> ^ast.If_Stmt {
 	s := new_node(p, ast.If_Stmt)
 	s.pos = p.tok.pos
+	chain := chain if in_chain else s.pos
 	next(p) // if
 	if at_setup(p) {
 		s.setup, s.cond = parse_setup(p, "if")
@@ -762,7 +769,7 @@ parse_if :: proc(p: ^Parser, in_chain := false) -> ^ast.If_Stmt {
 	if p.tok.kind == .Else {
 		next(p) // else
 		if p.tok.kind == .If {
-			s.else_if = parse_if(p, in_chain = true) // it consumes the chain's `;`
+			s.else_if = parse_if(p, in_chain = true, chain = chain) // it consumes the chain's `;`
 			if s.else_if == nil {
 				return nil
 			}
@@ -772,12 +779,12 @@ parse_if :: proc(p: ^Parser, in_chain := false) -> ^ast.If_Stmt {
 		if s.else_block == nil {
 			return nil
 		}
-		if !close_block(p, s.else_block) {
+		if !close_block(p, s.else_block, "the `if`", chain) {
 			return nil
 		}
 		return s
 	}
-	if !close_block(p, s.then_block) {
+	if !close_block(p, s.then_block, "the `if`", chain) {
 		return nil
 	}
 	return s

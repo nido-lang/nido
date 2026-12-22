@@ -447,7 +447,7 @@ if_errors :: proc(t: ^testing.T) {
 	// `else if` takes a block, not `do`.
 	expect_message(t, in_main_lines("if a", "\tf()", "else if b do g()", ";"), 4, 12, "expected a new line after the condition of `else if`, got `do`")
 	// A stray `else` ends the block it is in.
-	expect_message(t, in_main_lines("f()", "else", "g()"), 3, 2, "expected `;` to close the block, got `else`")
+	expect_message(t, in_main_lines("f()", "else", "g()"), 3, 2, "expected `;` to close the body of `Main` from line 1, got `else`")
 }
 
 @(test)
@@ -672,11 +672,22 @@ keywords_are_not_names :: proc(t: ^testing.T) {
 error_messages :: proc(t: ^testing.T) {
 	expect_message(t, "Main proc()\n;", 1, 6, "expected `::`, `:=` or `:` after `Main`, got `proc`")
 	expect_message(t, in_main(`f("a" "b")`), 2, 8, "expected `,` or `)` in the argument list, got `\"b\"`")
-	expect_message(t, "Main :: proc()", 1, 15, "expected `;` to close the block, got the end of the file")
+	expect_message(t, "Main :: proc()", 1, 15, "expected `;` to close the body of `Main` from line 1, got the end of the file")
 	expect_message(t, `import "a" "b"`, 1, 12, "expected a new line after the import, got `\"b\"`")
 	expect_message(t, in_main("f() g()"), 2, 6, "expected a new line after the statement, got `g`")
 	expect_message(t, in_main("* x"), 2, 2, "expected an expression, got `*`")
 	expect_message(t, "import 5", 1, 8, "expected an import path, got `5`")
+}
+
+@(test)
+missing_semicolon_names_the_block :: proc(t: ^testing.T) {
+	// The innermost open block is named, with the line it starts on. One
+	// `;` closes a whole `if` chain, so an `else` reports the `if`.
+	expect_message(t, "Main :: proc()\n\tif a\n\t\tf()", 3, 6, "expected `;` to close the `if` from line 2, got the end of the file")
+	expect_message(t, "Main :: proc()\n\tif a\n\t\tf()\n\telse if b\n\t\tg()\n\telse\n\t\th()", 7, 6, "expected `;` to close the `if` from line 2, got the end of the file")
+	expect_message(t, "Main :: proc()\n\tfor i in 0..<3\n\t\tf()", 3, 6, "expected `;` to close the `for` from line 2, got the end of the file")
+	expect_message(t, "Main :: proc()\n\touter: for\n\t\tf()", 3, 6, "expected `;` to close the `for` from line 2, got the end of the file")
+	expect_message(t, "A :: func() -> int\n\treturn 1", 2, 10, "expected `;` to close the body of `A` from line 1, got the end of the file")
 }
 
 // --- Step 5: positions and whole programs -----------------------------------

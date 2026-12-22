@@ -62,7 +62,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 10 | Proc values, closures and procedure groups | Sorting with a callback |
 
 - **The checker arrives in milestone 2** because the emitter can't write IL for anything past string literals without types: `a + b` is the `add` instruction for numbers but `String.Concat` for strings, `fmt.Println(x)` calls a different `WriteLine` for each type, and .NET requires every local's type up front. It starts small and each later milestone adds its own rules.
-- **Plan review after milestone 4** (2026-12-22): milestones 5 and 9 were each split in two (5a/5b, 9a/9b) to keep milestones a similar size. `core:fmt` moved from milestone 7 to 9a, since writing `Println` in Nido needs `any` and variadic parameters. `defer` settled in 9b, now with Go's rules. Global variables, `rune` and string loops, `min`/`max`/`append` and procedure groups, which were designed but not scheduled, got milestones, and warnings got a step of their own before 5a.
+- **Plan review after milestone 4** (2026-12-22): milestones 5 and 9 were each split in two (5a/5b, 9a/9b) to keep milestones a similar size. `core:fmt` moved from milestone 7 to 9a, since writing `Println` in Nido needs `any` and variadic parameters. `defer` settled in 9b, now with Go's rules. Global variables, `rune` and string loops, `min`/`max`/`append` and procedure groups, which were designed but not scheduled, got milestones, and warnings got a step of their own before 5a. That step was then dropped (2026-12-22), along with the planned indentation warning: Nido doesn't look at indentation, so a missing `;` is found through its error, which names the block left open and the line it starts on. Warnings arrive in milestone 6, which needs one.
 - **Milestone 6 works around two later features:** failures in .NET calls (a missing file, say) are panics until `try` arrives in 9b, and .NET methods that take or return arrays wait for slices and arrays in milestone 8. The target program uses `File.ReadAllText` and `File.WriteAllText`, which need neither.
 - **A short metadata experiment came right after milestone 2** (done 2026-12-21): reading .NET's reference assemblies from Odin, through a C# helper like the planned one, to find problems in the riskiest piece while they are cheap to fix. Its code was throwaway; its findings are in "Milestone 6: findings from the metadata experiment".
 
@@ -126,7 +126,7 @@ Agreed and finished 2026-12-21; the program is [examples/fizzbuzz](examples/fizz
 
 **In scope:** `if`, `else if` and `else`; every `for` form (ranges with `..<`, `..=` and a constant `step`, `for cond`, and bare `for`); `break`, `again` and labels; one-line `do` forms; block scopes; and setup declarations (`if x := f(), x > 10`).
 
-**Not in scope:** loops over slices, maps and strings (milestone 8, with those types); `switch` (milestone 8); `defer` (milestone 9b, after the plan review); the indentation warning, which needs the compiler to support warnings and will be its own small feature.
+**Not in scope:** loops over slices, maps and strings (milestone 8, with those types); `switch` (milestone 8); `defer` (milestone 9b, after the plan review).
 
 **Target program,** now `examples/fizzbuzz`:
 
@@ -335,14 +335,12 @@ From the throwaway experiment of 2026-12-21. A C# program using `System.Reflecti
 - **Unusable or not-yet-supported signatures,** which overload resolution must skip so it never picks one Nido can't call: raw pointers such as `char*` (in 2,013 methods; never usable), `Span`/`ReadOnlySpan` (2,172; stack-only types Nido has no counterpart for yet), `in` and `ref readonly` (68; could map to `&` later) and function pointers (4).
 - **Details for the real helper:** explicit interface implementations appear as public-looking properties named like `System.Collections.Generic.ICollection<T>.IsReadOnly` and must be filtered out by their accessors' visibility; indexers are properties named `Item`; nested types are written `Outer+Inner`; generic parameters appear as `!0` (of the type) and `!!0` (of the method) and must be substituted.
 
+**Warnings come with milestone 6.** The compiler can so far only report errors. Milestone 6 needs its first warning (a `^` Nido type passed as a type argument to a .NET generic method; NIDO_DESIGN.md, ".NET interop and CIL mapping"), so it adds warnings, `file:line:column: warning: message`, which don't stop a build. The warning for shadowing a built-in type name such as `int := 5` (GRAMMAR.md, "Keywords") comes with them.
+
 **Open questions for milestone 6**
 
 - [ ] **Calling .NET with small or mismatched number types.** There is no `Console.WriteLine` for `i8`, `i16`, `u8` or `u16`, so under the rule that number types never mix, `console.WriteLine(small)` matches no overload. Either require an explicit conversion (`console.WriteLine(int(small))`), or allow only widening conversions when choosing a .NET overload.
 - [ ] **Generic methods.** 2,579 public methods are generic (`Array.Empty<T>()`, LINQ's `Select`, much of `Enumerable`). NIDO_DESIGN.md covers using .NET's generic *types* (`List(string)`), but not generic *methods*: how they are written, and whether their type arguments are inferred from the arguments.
-
-### Before milestone 5a: warnings
-
-The compiler can so far only report errors. A small step of its own adds warnings, `file:line:column: warning: message`, which don't stop a build, and the first ones the design asks for: indentation that disagrees with where blocks actually close (NIDO_DESIGN.md, "Syntax basics"), and shadowing a built-in type name such as `int := 5` (GRAMMAR.md, "Keywords"). The warning for a `defer` as the last statement of its block was dropped with Odin-style `defer`.
 
 ### Before milestone 2
 

@@ -9,7 +9,7 @@ Design as of Dec 15, 2026. Author: Tausy.
 - **The compiler is written in Odin.** A small C# helper reads .NET metadata (see Compiler architecture). There is no runtime library.
 - **Everything below is decided** unless it appears under "Possible future features" or "Open questions." Don't reintroduce rejected options: braces for blocks, `Result` types or exceptions for Nido errors, `using`, tagged unions (deferred), writing your own generics (deferred; using .NET generics is in), C#-facing exports (deferred), or a retargetable backend.
 - **Companion docs:** [GRAMMAR.md](GRAMMAR.md) is the formal grammar (full lexical grammar, syntax growing per milestone); [COMPILER_DESIGN.md](COMPILER_DESIGN.md) is how the compiler is split and built.
-- **Status:** milestones 1 to 4 are done: the pipeline runs end to end (lexer, parser, checker, emitter, `ilasm`, `dotnet`) for values of every built-in type, operators, conversions, variables, constants, `zero`, `if` and every `for` form with `break`, `again` and labels, setup declarations, procs and `func`s with parameters and results (several, named or not), `=>` bodies, declarations with several names, `_`, and `fmt.Println`. What it can do, its temporary shortcuts and the next stages are in [COMPILER_DESIGN.md](COMPILER_DESIGN.md); [README.md](README.md) covers building and using it, and [examples/](examples/) holds tested example programs. Next come warnings, then milestone 5a, structs.
+- **Status:** milestones 1 to 4 are done: the pipeline runs end to end (lexer, parser, checker, emitter, `ilasm`, `dotnet`) for values of every built-in type, operators, conversions, variables, constants, `zero`, `if` and every `for` form with `break`, `again` and labels, setup declarations, procs and `func`s with parameters and results (several, named or not), `=>` bodies, declarations with several names, `_`, and `fmt.Println`. What it can do, its temporary shortcuts and the next stages are in [COMPILER_DESIGN.md](COMPILER_DESIGN.md); [README.md](README.md) covers building and using it, and [examples/](examples/) holds tested example programs. Next comes milestone 5a, structs.
 
 ## Overview
 
@@ -120,7 +120,7 @@ else:          fmt.Println("fine")
 ;
 ```
 
-Planned: the compiler warns when indentation disagrees with where blocks actually close, so a forgotten `;` is caught near the mistake rather than at end of file.
+Indentation is never checked. A forgotten `;` is reported where the compiler finds something else instead, often the end of the file, and the error names the block left open and the line it starts on: "expected `;` to close the `if` from line 3, got the end of the file".
 
 ## Declarations
 
