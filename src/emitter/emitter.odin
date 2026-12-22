@@ -30,6 +30,7 @@ Emitter :: struct {
 	stack:      int, // values on the stack at this point in the body
 	max_stack:  int,
 	next_label: int,
+	last:       string, // the last instruction written, or "" after a label
 
 	helpers: bit_set[Helper], // the helper methods the program uses
 
@@ -159,7 +160,10 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	}
 	strings.write_string(&e.b, "  .method ")
 	strings.write_string(&e.b, access)
-	strings.write_string(&e.b, " static void ")
+	result := e.info.results[d]
+	strings.write_string(&e.b, " static ")
+	strings.write_string(&e.b, il_type(result) if result != nil else "void")
+	strings.write_byte(&e.b, ' ')
 	write_name(e, name)
 	strings.write_byte(&e.b, '(')
 	for param, i in e.info.params[d] {
@@ -199,7 +203,12 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 		strings.write_string(&e.b, ")\n")
 	}
 	strings.write_string(&e.b, strings.to_string(e.body))
-	strings.write_string(&e.b, "    ret\n  }\n")
+	// A proc with a result can't reach its end (the checker makes sure), so
+	// only a proc without one needs a final `ret`.
+	if result == nil {
+		strings.write_string(&e.b, "    ret\n")
+	}
+	strings.write_string(&e.b, "  }\n")
 }
 
 // write_entry writes the program's real entry point, which calls Main inside
@@ -263,6 +272,7 @@ il_type :: proc(t: ^checker.Type) -> string {
 // op writes one instruction into the method body. `delta` is how it changes
 // the number of values on the stack (+1 for a push, -1 for a pop).
 op :: proc(e: ^Emitter, instruction: string, delta: int) {
+	e.last = instruction
 	strings.write_string(&e.body, "    ")
 	strings.write_string(&e.body, instruction)
 	strings.write_byte(&e.body, '\n')
@@ -280,7 +290,14 @@ new_label :: proc(e: ^Emitter) -> int {
 }
 
 write_label :: proc(e: ^Emitter, label: int) {
+	e.last = ""
 	fmt.sbprintf(&e.body, "  L%d:\n", label)
+}
+
+// flow_ended reports whether the last instruction written was a `ret` or an
+// unconditional `br`, so the next one can't be reached by falling through.
+flow_ended :: proc(e: ^Emitter) -> bool {
+	return e.last == "ret" || strings.has_prefix(e.last, "br ")
 }
 
 // --- Statements -------------------------------------------------------------
@@ -291,7 +308,19 @@ WRITE_LINE_EMPTY :: "call void [System.Console]System.Console::WriteLine()"
 write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 	switch s in stmt {
 	case ^ast.Expr_Stmt:
-		write_call(e, s.expr.(^ast.Call_Expr))
+		call := s.expr.(^ast.Call_Expr)
+		write_call(e, call)
+		if target, is_proc := e.info.calls[call].(^ast.Proc_Decl); is_proc && e.info.results[target] != nil {
+			op(e, "pop", -1) // the result isn't used
+		}
+
+	case ^ast.Return_Stmt:
+		if s.value != nil {
+			write_expr(e, s.value)
+			op(e, "ret", -1)
+		} else {
+			op(e, "ret", 0)
+		}
 
 	case ^ast.Var_Decl:
 		entity := e.info.defs[s]
@@ -399,8 +428,12 @@ write_if :: proc(e: ^Emitter, s: ^ast.If_Stmt, d: ^ast.Proc_Decl) {
 	opf(e, -1, "brfalse L%d", otherwise)
 	write_block(e, s.then_block, d)
 	if has_else {
+		// When every branch returns, `done` is never jumped to. It may then
+		// be the method's very end, which a branch mustn't target.
 		done := new_label(e)
-		opf(e, 0, "br L%d", done)
+		if !flow_ended(e) {
+			opf(e, 0, "br L%d", done)
+		}
 		write_label(e, otherwise)
 		write_else(e, s, d)
 		write_label(e, done)
@@ -500,8 +533,11 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 			write_expr(e, arg)
 		}
 		params := e.info.params[target]
+		result := e.info.results[target]
 		b := strings.builder_make(e.allocator)
-		strings.write_string(&b, "call void ")
+		strings.write_string(&b, "call ")
+		strings.write_string(&b, il_type(result) if result != nil else "void")
+		strings.write_byte(&b, ' ')
 		strings.write_byte(&b, '\'')
 		strings.write_string(&b, e.name)
 		strings.write_string(&b, "'::'")
@@ -514,7 +550,7 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 			strings.write_string(&b, il_type(param.type))
 		}
 		strings.write_byte(&b, ')')
-		op(e, strings.to_string(b), -len(params))
+		op(e, strings.to_string(b), (1 if result != nil else 0) - len(params))
 	case checker.Builtin:
 		switch target {
 		case .Println:
@@ -692,10 +728,13 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		write_label(e, done)
 
 	case ^ast.Call_Expr:
-		to := e.info.calls[n].(^checker.Type)
-		arg := n.args[0]
-		write_expr(e, arg)
-		write_conversion(e, checker.type_of(e.info, arg), to)
+		if to, is_conversion := e.info.calls[n].(^checker.Type); is_conversion {
+			arg := n.args[0]
+			write_expr(e, arg)
+			write_conversion(e, checker.type_of(e.info, arg), to)
+		} else {
+			write_call(e, n)
+		}
 
 	case:
 		panic("emitter: an expression it can't write yet")

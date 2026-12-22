@@ -625,6 +625,75 @@ describe :: proc(f: f64, ok: bool, s: string)
 }
 
 @(test)
+build_and_run_results :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Main :: proc()
+	fmt.Println("fact", fact(10))
+	fmt.Println("sign", sign(-4), sign(0), sign(9))
+	fmt.Println("first", first_over(20))
+	fmt.Println("half", half(7), small(), name() == "")
+	twice(5)
+	early(1)
+	early(-1)
+;
+
+fact :: proc(n: int) -> int
+	if n < 2 do return 1
+	return n * fact(n - 1)
+;
+
+sign :: proc(n: int) -> int
+	if n > 0
+		return 1
+	else if n < 0
+		return -1
+	else
+		return 0
+	;
+;
+
+first_over :: proc(limit: int) -> int
+	n := 1
+	for
+		n *= 3
+		if n > limit do return n
+	;
+;
+
+half :: proc(n: int) -> f64
+	return f64(n) / 2
+;
+
+small :: proc() -> u8
+	return 255
+;
+
+name :: proc() -> string
+	return zero
+;
+
+twice :: proc(n: int) -> int
+	fmt.Println("twice called")
+	return n * 2
+;
+
+early :: proc(n: int)
+	if n < 0 do return
+	fmt.Println("not early", n)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "fact 3628800\nsign -1 0 1\nfirst 27\nhalf 3.5 255 true\ntwice called\nnot early 1\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

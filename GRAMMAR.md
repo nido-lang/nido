@@ -276,7 +276,7 @@ The optional identifier is an alias (`import netutils "net/utils"`). The string 
 
 ```
 TopLevelDecl = ProcDecl | VarDecl .
-ProcDecl     = identifier "::" "proc" Signature Block .
+ProcDecl     = identifier "::" "proc" Signature [ "->" Type ] Block .
 Signature    = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
 ParamGroup   = identifier { "," identifier } ":" Type .
 VarDecl      = [ "const" ] identifier ( ":=" Expr | "::" Expr
@@ -284,7 +284,7 @@ VarDecl      = [ "const" ] identifier ( ":=" Expr | "::" Expr
 Type         = identifier .
 ```
 
-- Parameters that share a type are grouped: `proc(a, b: int, label: string)`. Inside the parentheses newlines are skipped, as in a call, and a trailing comma is allowed. Return types arrive later in milestone 4.
+- Parameters that share a type are grouped: `proc(a, b: int, label: string)`. Inside the parentheses newlines are skipped, as in a call, and a trailing comma is allowed. `-> Type` gives the proc a result; several results arrive later in milestone 4.
 - A `VarDecl` declares a variable (`x := 5`, `x: int = 5`, `x: int`), an immutable variable (`x :: 5`, `x: int : 5`) or a constant (`const x := 5`, `const x: int = 5`). `x : = 5` and `x : : 5` are the same as `x := 5` and `x :: 5`. A constant must have a value and can't use `::`. With `x: int` and no value, the variable starts at its type's zero value.
 - One name per declaration for now; several (`a, b := 1, 2`) arrive with multiple return values.
 - At the top level the grammar accepts any `VarDecl`, but only constants are supported so far; global variables are a checker error.
@@ -302,10 +302,11 @@ A block starts on the line after its header, holds one statement per line and en
 ### Statements
 
 ```
-Statement    = VarDecl | AssignStmt | IfStmt | ForStmt | BranchStmt | ExprStmt .
+Statement    = VarDecl | AssignStmt | IfStmt | ForStmt | BranchStmt | ReturnStmt | ExprStmt .
 ForStmt      = [ identifier ":" ] "for" [ [ Setup ] ( Expr | Range ) ] ( "do" Statement | BlockBody ";" ) .
 Range        = identifier "in" Expr ( "..<" | "..=" ) Expr [ "step" Expr ] .
 BranchStmt   = ( "break" | "again" ) [ identifier ] .
+ReturnStmt   = "return" [ Expr ] .
 IfStmt       = "if" [ Setup ] Expr ( "do" Statement
              | BlockBody { "else" "if" [ Setup ] Expr BlockBody } [ "else" BlockBody ] ";" ) .
 Setup        = identifier ( ":=" Expr | "::" Expr | ":" [ Type ] ( "=" Expr | ":" Expr ) ) "," .

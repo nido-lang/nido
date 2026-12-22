@@ -174,6 +174,23 @@ proc_parameter_errors :: proc(t: ^testing.T) {
 	expect_message(t, "Main :: proc(\n;", 2, 1, "expected a parameter name or `)`, got `;`")
 }
 
+@(test)
+proc_results :: proc(t: ^testing.T) {
+	expect_ast(t, "Two :: proc() -> int\n\treturn 2\n;", "(file (proc Two (result int) (return 2)))")
+	expect_ast(t, "Add :: proc(a, b: int) -> int\n\treturn a + b\n;", "(file (proc Add (params (a int) (b int)) (result int) (return (+ a b))))")
+	// A bare `return`, and `return` in a one-line `if`.
+	expect_ast(t, "Main :: proc()\n\tif x do return\n\treturn\n;", "(file (proc Main (if x ((return))) (return)))")
+	// The value may continue onto the next line after an operator.
+	expect_ast(t, "F :: proc() -> int\n\treturn 1 +\n\t\t2\n;", "(file (proc F (result int) (return (+ 1 2))))")
+}
+
+@(test)
+proc_result_errors :: proc(t: ^testing.T) {
+	expect_message(t, "F :: proc() ->\n;", 2, 1, "expected a type, got `;`")
+	expect_message(t, "F :: proc() int\n;", 1, 13, "expected the block to start on a new line, got `int`")
+	expect_message(t, "Main :: proc()\n\treturn 1 2\n;", 2, 11, "expected a new line after the statement, got `2`")
+}
+
 // --- Step 3: expressions and statements -------------------------------------
 
 @(test)

@@ -30,11 +30,12 @@ Decl :: union {
 	^Var_Decl, // only `const` is supported at the top level so far
 }
 
-// Name :: proc(params) <block>
+// Name :: proc(params) [-> result] <block>
 Proc_Decl :: struct {
 	pos:    Pos, // the name
 	name:   ^Ident,
 	params: [dynamic]^Param,
+	result: Expr, // the result type; nil if the proc returns nothing
 	body:   ^Block,
 }
 
@@ -77,6 +78,13 @@ Stmt :: union {
 	^If_Stmt,
 	^For_Stmt,
 	^Branch_Stmt,
+	^Return_Stmt,
+}
+
+// return [value]
+Return_Stmt :: struct {
+	pos:   Pos,  // the `return` keyword
+	value: Expr, // nil for a bare `return`
 }
 
 // [label:] for [cond] <body>, or [label:] for var in low ..< high [step s] <body>

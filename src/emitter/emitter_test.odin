@@ -93,17 +93,28 @@ method :: proc(access, name: string, body: string) -> string {
 // method_with_params is `method` with a parameter list, as IL writes it:
 // "int32 'a', string 'b'".
 method_with_params :: proc(access, name, params: string, body: string) -> string {
+	return full_method(access, "void", name, params, body)
+}
+
+// full_method is `method` with a result type and a parameter list. A method
+// with a result gets no `ret` added: its body always ends in one.
+full_method :: proc(access, result, name, params: string, body: string) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, "  .method ")
 	strings.write_string(&b, access)
-	strings.write_string(&b, " static void '")
+	strings.write_string(&b, " static ")
+	strings.write_string(&b, result)
+	strings.write_string(&b, " '")
 	strings.write_string(&b, name)
 	strings.write_string(&b, "'(")
 	strings.write_string(&b, params)
 	strings.write_string(&b, ") cil managed\n  {\n")
 	strings.write_string(&b, "    .maxstack 8\n")
 	strings.write_string(&b, body)
-	strings.write_string(&b, "    ret\n  }\n")
+	if result == "void" {
+		strings.write_string(&b, "    ret\n")
+	}
+	strings.write_string(&b, "  }\n")
 	return strings.to_string(b)
 }
 
@@ -205,6 +216,20 @@ parameters_and_arguments :: proc(t: ^testing.T) {
 		main_method("    ldc.i8 2\n    ldc.i8 3\n    call void 'Hello'::'add'(int64, int64)\n"),
 		method_with_params("assembly", "add", "int64 'a', int64 'b'",
 			"    .locals init (int64 'x')\n    ldarg 0\n    ldarg 1\n    add\n    stloc 0\n"),
+	))
+}
+
+@(test)
+results_and_return :: proc(t: ^testing.T) {
+	// `return` leaves the value on the stack for `ret`; a result ignored by
+	// a statement is popped. A body that ends in `return` gets no extra `ret`.
+	src := "Main :: proc()\n\tx := twice(4)\n\ttwice(1)\n\treturn\n;\ntwice :: proc(n: int) -> int\n\treturn n * 2\n;"
+	expect_il(t, src, class_with(
+		main_method("    .locals init (int32 'x')\n" +
+			"    ldc.i4 4\n    call int32 'Hello'::'twice'(int32)\n    stloc 0\n" +
+			"    ldc.i4 1\n    call int32 'Hello'::'twice'(int32)\n    pop\n" +
+			"    ret\n"),
+		full_method("assembly", "int32", "twice", "int32 'n'", "    ldarg 0\n    ldc.i4 2\n    mul\n    ret\n"),
 	))
 }
 

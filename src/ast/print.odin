@@ -53,6 +53,11 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 			}
 			strings.write_byte(b, ')')
 		}
+		if d.result != nil {
+			strings.write_string(b, " (result ")
+			write_expr(b, d.result)
+			strings.write_byte(b, ')')
+		}
 		if d.body != nil {
 			for stmt in d.body.stmts {
 				strings.write_byte(b, ' ')
@@ -170,6 +175,13 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 		if s.label != nil {
 			strings.write_byte(b, ')')
 		}
+	case ^Return_Stmt:
+		strings.write_string(b, "(return")
+		if s.value != nil {
+			strings.write_byte(b, ' ')
+			write_expr(b, s.value)
+		}
+		strings.write_byte(b, ')')
 	case ^Branch_Stmt:
 		strings.write_string(b, "(break" if s.kind == .Break else "(again")
 		if s.label != nil {

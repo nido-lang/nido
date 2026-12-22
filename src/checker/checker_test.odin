@@ -167,6 +167,61 @@ parameter_errors :: proc(t: ^testing.T) {
 	expect_message(t, "Main :: proc(args: string)\n;", 1, 14, "`Main` must have no parameters")
 }
 
+@(test)
+results :: proc(t: ^testing.T) {
+	expect_ok(t, with_procs("fmt.Println(Two() + 1)", "Two :: proc() -> int\n\treturn 2\n;"))
+	expect_ok(t, with_procs("x := Add(1, 2)\n\ty: i64 = Wide(x)", "Add :: proc(a, b: int) -> int\n\treturn a + b\n;\nWide :: proc(n: int) -> i64\n\treturn i64(n)\n;"))
+	// An untyped constant or `zero` takes the result's type.
+	expect_ok(t, with_procs("fmt.Println(Small(), Name())", "Small :: proc() -> u8\n\treturn 200\n;\nName :: proc() -> string\n\treturn zero\n;"))
+	// A proc's result may be ignored.
+	expect_ok(t, with_procs("Two()", "Two :: proc() -> int\n\treturn 2\n;"))
+	// A bare `return` leaves a proc with no results early.
+	expect_ok(t, with_procs("F(1)", "F :: proc(n: int)\n\tif n > 0 do return\n\tfmt.Println(n)\n;"))
+	expect_ok(t, "Main :: proc()\n\treturn\n;")
+	// Recursion, and a proc declared after its use.
+	expect_ok(t, with_procs("fmt.Println(Fact(5))", "Fact :: proc(n: int) -> int\n\tif n < 2 do return 1\n\treturn n * Fact(n - 1)\n;"))
+}
+
+@(test)
+result_errors :: proc(t: ^testing.T) {
+	two := "Two :: proc() -> int\n\treturn 2\n;"
+	// The value must have the result's type.
+	expect_message(t, with_procs("Two()", "Two :: proc() -> int\n\treturn \"two\"\n;"), 6, 9, "expected an `int`, got a `string`")
+	expect_message(t, with_procs("Two()", "Two :: proc() -> u8\n\treturn 300\n;"), 6, 9, "`300` doesn't fit in `u8`")
+	expect_message(t, with_procs("x: i64 = Two()", two), 3, 11, "expected an `i64`, got an `int`")
+	// A proc with a result must return a value; one without can't.
+	expect_message(t, with_procs("Two()", "Two :: proc() -> int\n\treturn\n;"), 6, 2, "expected 1 value after `return`, got none")
+	expect_message(t, with_procs("F()", "F :: proc()\n\treturn 1\n;"), 6, 9, "expected no value after `return`: `F` has no results")
+	// A call that returns nothing still isn't a value.
+	expect_message(t, with_procs("x := F()", "F :: proc()\n;"), 3, 7, "expected a value, got a call that returns nothing")
+	// The result type must be a type.
+	expect_message(t, with_procs("F()", "F :: proc() -> foo\n\treturn 1\n;"), 5, 16, "`foo` is not declared")
+	// Main has no results.
+	expect_message(t, "Main :: proc() -> int\n\treturn 0\n;", 1, 19, "`Main` must have no results")
+}
+
+@(test)
+missing_return :: proc(t: ^testing.T) {
+	// The body must end in a statement that can't finish normally.
+	expect_message(t, with_procs("F(1)", "F :: proc(n: int) -> int\n\tif n > 0 do return 1\n;"), 7, 1, "missing `return` at the end of `F`")
+	expect_message(t, with_procs("F()", "F :: proc() -> int\n;"), 6, 1, "missing `return` at the end of `F`")
+	// An `if` without `else`, or with a branch that can finish, isn't enough.
+	expect_error(t, with_procs("F(1)", "F :: proc(n: int) -> int\n\tif n > 0\n\t\treturn 1\n\t;\n;"), 9, 1)
+	expect_error(t, with_procs("F(1)", "F :: proc(n: int) -> int\n\tif n > 0\n\t\treturn 1\n\telse if n < 0\n\t\treturn 2\n\t;\n;"), 11, 1)
+	expect_error(t, with_procs("F(1)", "F :: proc(n: int) -> int\n\tif n > 0\n\t\treturn 1\n\telse\n\t\tfmt.Println(n)\n\t;\n;"), 11, 1)
+	// An if/else chain whose every branch returns is enough...
+	expect_ok(t, with_procs("F(1)", "F :: proc(n: int) -> int\n\tif n > 0\n\t\treturn 1\n\telse if n < 0\n\t\treturn -1\n\telse\n\t\treturn 0\n\t;\n;"))
+	// ...and so is a loop with no condition and no `break` out of it.
+	expect_ok(t, with_procs("F(1)", "F :: proc(n: int) -> int\n\tfor\n\t\tif n > 10 do return n\n\t;\n;"))
+	expect_ok(t, with_procs("F(1)", "F :: proc(n: int) -> int\n\touter: for\n\t\tfor i in 0..<n\n\t\t\tif i > 3 do break\n\t\t;\n\t\treturn n\n\t;\n;"))
+	expect_error(t, with_procs("F(1)", "F :: proc(n: int) -> int\n\tfor\n\t\tif n > 10 do break\n\t;\n;"), 9, 1)
+	expect_error(t, with_procs("F(1)", "F :: proc(n: int) -> int\n\touter: for\n\t\tfor i in 0..<n do break outer\n\t;\n;"), 9, 1)
+	// A loop with a condition can finish.
+	expect_error(t, with_procs("F(1)", "F :: proc(n: int) -> int\n\tfor n > 0\n\t\treturn 1\n\t;\n;"), 9, 1)
+	// Only the last statement counts.
+	expect_ok(t, with_procs("F(1)", "F :: proc(n: int) -> int\n\tfmt.Println(n)\n\treturn n\n;"))
+}
+
 // --- Values -----------------------------------------------------------------
 
 @(test)

@@ -328,7 +328,7 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 	return parse_ident(p)
 }
 
-// ProcDecl   = identifier "::" "proc" Signature Block .
+// ProcDecl   = identifier "::" "proc" Signature [ "->" Type ] Block .
 // Signature  = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
 // ParamGroup = identifier { "," identifier } ":" Type .
 // Returns nil after reporting an error in the header. An error inside the
@@ -350,6 +350,13 @@ parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
 	}
 	if !parse_params(p, d) {
 		return nil
+	}
+	if p.tok.kind == .Arrow {
+		next(p) // ->
+		d.result = parse_type(p)
+		if d.result == nil {
+			return nil
+		}
 	}
 
 	d.body = parse_block(p)
@@ -664,6 +671,18 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 		return nil
 	case .Break, .Again:
 		return parse_branch(p)
+	case .Return:
+		// ReturnStmt = "return" [ Expr ] .
+		s := new_node(p, ast.Return_Stmt)
+		s.pos = p.tok.pos
+		next(p) // return
+		if p.tok.kind != .Newline && p.tok.kind != .EOF {
+			s.value = parse_expr(p)
+			if s.value == nil {
+				return nil
+			}
+		}
+		return s
 	}
 	// `name: for …` is a labeled loop.
 	if p.tok.kind == .Ident && peek_kind(p, 1) == .Colon {

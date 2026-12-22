@@ -234,6 +234,7 @@ Info :: struct {
 	defs:   map[^ast.Var_Decl]^Entity,           // what each declaration declares
 	locals: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's local variables, in order
 	params: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's parameters, in order
+	results: map[^ast.Proc_Decl]^Type,           // each proc's result type; nil if it returns nothing
 	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
 	loop_vars: map[^ast.For_Stmt]^Entity,         // each range loop's variable
 	procs:  map[string]^ast.Proc_Decl,           // every proc in the file, by name
@@ -277,6 +278,7 @@ Checker :: struct {
 	proc_decl:  ^ast.Proc_Decl,  // the proc being checked, if any
 	loops:      [dynamic]^ast.For_Stmt, // the loops around the statement being checked, outermost first
 	resolving:  [dynamic]^Entity, // top-level constants being resolved, outermost first
+	broken:     map[^ast.For_Stmt]bool, // loops that a `break` leaves
 }
 
 // check_file checks a whole program. The results and error messages are
@@ -293,6 +295,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	info.defs = make(map[^ast.Var_Decl]^Entity, allocator)
 	info.locals = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.params = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
+	info.results = make(map[^ast.Proc_Decl]^Type, allocator)
 	info.branches = make(map[^ast.Branch_Stmt]^ast.For_Stmt, allocator)
 	info.loop_vars = make(map[^ast.For_Stmt]^Entity, allocator)
 	info.procs = make(map[string]^ast.Proc_Decl, allocator)
@@ -304,6 +307,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		fmt_names = make(map[string]bool, allocator),
 		resolving = make([dynamic]^Entity, allocator),
 		loops     = make([dynamic]^ast.For_Stmt, allocator),
+		broken    = make(map[^ast.For_Stmt]bool, allocator),
 	}
 	c.universe = new_scope(&c, nil)
 	Builtin_Type :: struct {
@@ -331,6 +335,8 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		error_at(&c, lexer.Pos{line = 1, column = 1}, "the program needs a `Main` proc to start from")
 	} else if len(main.params) > 0 {
 		error_at(&c, main.params[0].name.pos, "`Main` must have no parameters")
+	} else if main.result != nil {
+		error_at(&c, ast.expr_pos(main.result), "`Main` must have no results")
 	}
 
 	// Top-level constants, in any order; each is resolved when first needed.
@@ -493,6 +499,9 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		append(&params, e)
 	}
 	c.info.params[d] = params
+	if d.result != nil {
+		c.info.results[d] = resolve_type(c, d.result)
+	}
 }
 
 check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
@@ -510,8 +519,59 @@ check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	for stmt in d.body.stmts {
 		check_statement(c, stmt)
 	}
+	if d.result != nil && !is_terminating_block(c, d.body) {
+		errorf(c, d.body.end, "missing `return` at the end of `%s`", d.name.name)
+	}
 	c.scope = c.file_scope
 	c.proc_decl = nil
+}
+
+// is_terminating_block reports whether a block can't finish normally, so
+// running off its end is impossible: its last statement is terminating.
+// This is Go's rule (NIDO_DESIGN.md, "Parameters and results").
+is_terminating_block :: proc(c: ^Checker, b: ^ast.Block) -> bool {
+	if b == nil || len(b.stmts) == 0 {
+		return false
+	}
+	return is_terminating(c, b.stmts[len(b.stmts) - 1])
+}
+
+// is_terminating reports whether a statement can't finish normally: a
+// `return`, an `if` chain with an `else` whose every branch is terminating,
+// or a loop with no condition and no `break` out of it.
+is_terminating :: proc(c: ^Checker, stmt: ast.Stmt) -> bool {
+	#partial switch s in stmt {
+	case ^ast.Return_Stmt:
+		return true
+	case ^ast.If_Stmt:
+		for branch := s; ; branch = branch.else_if {
+			if !is_terminating_block(c, branch.then_block) {
+				return false
+			}
+			if branch.else_if == nil {
+				return is_terminating_block(c, branch.else_block)
+			}
+		}
+	case ^ast.For_Stmt:
+		return s.cond == nil && s.var == nil && !c.broken[s]
+	}
+	return false
+}
+
+// check_return checks a `return` against the proc's result.
+check_return :: proc(c: ^Checker, s: ^ast.Return_Stmt) {
+	result := c.info.results[c.proc_decl]
+	if result == nil {
+		if s.value != nil {
+			errorf(c, ast.expr_pos(s.value), "expected no value after `return`: `%s` has no results", c.proc_decl.name.name)
+		}
+		return
+	}
+	if s.value == nil {
+		error_at(c, s.pos, "expected 1 value after `return`, got none")
+		return
+	}
+	assign_to(c, s.value, check_value(c, s.value), result)
 }
 
 check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
@@ -533,6 +593,8 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 		check_for(c, s)
 	case ^ast.Branch_Stmt:
 		check_branch(c, s)
+	case ^ast.Return_Stmt:
+		check_return(c, s)
 	}
 }
 
@@ -654,12 +716,19 @@ check_branch :: proc(c: ^Checker, s: ^ast.Branch_Stmt) {
 		return
 	}
 	if s.label == nil {
-		c.info.branches[s] = c.loops[len(c.loops) - 1]
+		loop := c.loops[len(c.loops) - 1]
+		c.info.branches[s] = loop
+		if s.kind == .Break {
+			c.broken[loop] = true
+		}
 		return
 	}
 	#reverse for loop in c.loops {
 		if loop.label != nil && loop.label.name == s.label.name {
 			c.info.branches[s] = loop
+			if s.kind == .Break {
+				c.broken[loop] = true
+			}
 			return
 		}
 	}
@@ -1144,8 +1213,13 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 				return check_conversion(c, n, callee.name, entity.type)
 			}
 		}
-		// No proc returns anything yet, and fmt.Println never does.
 		if check_call(c, n) {
+			if target, is_proc := c.info.calls[n].(^ast.Proc_Decl); is_proc {
+				if result := c.info.results[target]; result != nil {
+					return result
+				}
+			}
+			// fmt.Println never returns anything.
 			error_at(c, n.pos, "expected a value, got a call that returns nothing")
 		}
 
