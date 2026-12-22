@@ -1015,6 +1015,47 @@ make :: func(day: int) -> Date => Date{Day = day}
 }
 
 @(test)
+build_and_run_struct_equality :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Date :: struct
+	Year, Month, Day: int
+;
+
+Entry :: struct
+	Note:   string
+	When:   Date
+	amount: f64
+;
+
+Main :: proc()
+	a := Entry{"rent", Date{2026, 12, 1}, 950}
+	b := a
+	fmt.Println(a == b, a != b)
+	b.When.Day = 2
+	fmt.Println(a == b, a.When != b.When, a.Note == b.Note)
+	empty: Entry
+	blank := Entry{Note = ""}
+	fmt.Println(empty == zero, empty == blank, a == zero)
+	nan := Entry{amount = 0.0 / zero_f64()}
+	fmt.Println(nan == nan)
+;
+
+zero_f64 :: func() -> f64 => 0
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	// `empty` has a null Note and `blank` an empty one, which Nido treats
+	// alike; NaN is never equal, not even to itself.
+	want := "true false\nfalse true true\ntrue true false\nfalse\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

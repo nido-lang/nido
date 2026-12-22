@@ -749,3 +749,41 @@ struct_literals_emit :: proc(t: ^testing.T) {
 			"    ldloc 2\n    stloc 0\n"),
 	))
 }
+
+@(test)
+struct_equality_emit :: proc(t: ^testing.T) {
+	// `==` calls a generated method per struct that compares the fields in
+	// order and stops at the first that differs: strings as Nido compares
+	// them, decimals as IEEE does (NaN is never equal), and inner structs
+	// through their own method. `!=` is the opposite of `==`.
+	P :: "valuetype 'Hello'.'Point'"
+	I :: "valuetype 'Hello'.'Inner'"
+	src := "Main :: proc()\n\tp, q: Point\n\tb := p == q\n\tc := p != q\n;\n" +
+		"Point :: struct\n\tX: int\n\ts: string\n\tf: f64\n\tinner: Inner\n;\nInner :: struct\n\tok: bool\n;"
+	expect_il(t, src, program_with(
+		{
+			".class public sequential ansi sealed beforefieldinit 'Hello'.'Point'\n  extends [System.Runtime]System.ValueType\n{\n" +
+			"  .field public int32 'X'\n  .field assembly string 's'\n  .field assembly float64 'f'\n  .field assembly " + I + " 'inner'\n}\n",
+			".class public sequential ansi sealed beforefieldinit 'Hello'.'Inner'\n  extends [System.Runtime]System.ValueType\n{\n" +
+			"  .field assembly bool 'ok'\n}\n",
+		},
+		main_method("    .locals init (" + P + " 'p', " + P + " 'q', bool 'b', bool 'c')\n" +
+			"    ldloca 0\n    initobj " + P + "\n    ldloca 1\n    initobj " + P + "\n" +
+			"    ldloc 0\n    ldloc 1\n    call bool 'Hello'::'__eq_Point'(" + P + ", " + P + ")\n    stloc 2\n" +
+			"    ldloc 0\n    ldloc 1\n    call bool 'Hello'::'__eq_Point'(" + P + ", " + P + ")\n    ldc.i4 0\n    ceq\n    stloc 3\n"),
+		"  .method private static bool '__eq_Point'(" + P + " a, " + P + " b) cil managed\n  {\n    .maxstack 8\n" +
+		"    ldarga 0\n    ldfld int32 " + P + "::'X'\n    ldarga 1\n    ldfld int32 " + P + "::'X'\n    bne.un L0\n" +
+		"    ldarga 0\n    ldfld string " + P + "::'s'\n    call string 'Hello'::'__str'(string)\n" +
+		"    ldarga 1\n    ldfld string " + P + "::'s'\n    call string 'Hello'::'__str'(string)\n" +
+		"    call bool [System.Runtime]System.String::op_Equality(string, string)\n    brfalse L0\n" +
+		"    ldarga 0\n    ldfld float64 " + P + "::'f'\n    ldarga 1\n    ldfld float64 " + P + "::'f'\n    bne.un L0\n" +
+		"    ldarga 0\n    ldfld " + I + " " + P + "::'inner'\n    ldarga 1\n    ldfld " + I + " " + P + "::'inner'\n" +
+		"    call bool 'Hello'::'__eq_Inner'(" + I + ", " + I + ")\n    brfalse L0\n" +
+		"    ldc.i4 1\n    ret\n  L0:\n    ldc.i4 0\n    ret\n  }\n",
+		"  .method private static bool '__eq_Inner'(" + I + " a, " + I + " b) cil managed\n  {\n    .maxstack 8\n" +
+		"    ldarga 0\n    ldfld bool " + I + "::'ok'\n    ldarga 1\n    ldfld bool " + I + "::'ok'\n    bne.un L0\n" +
+		"    ldc.i4 1\n    ret\n  L0:\n    ldc.i4 0\n    ret\n  }\n",
+		"  .method private static string '__str'(string s) cil managed\n  {\n    .maxstack 8\n" +
+		"    ldarg.0\n    dup\n    brtrue L0\n    pop\n    ldstr \"\"\n  L0:\n    ret\n  }\n",
+	))
+}

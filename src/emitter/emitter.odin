@@ -33,6 +33,7 @@ Emitter :: struct {
 	last:       string, // the last instruction written, or "" after a label
 
 	helpers: bit_set[Helper], // the helper methods the program uses
+	equals:  map[^checker.Type]bool, // the structs compared with `==` or `!=`
 
 	// Each loop's labels: where `again` jumps (the next pass) and where
 	// `break` jumps (past the end).
@@ -82,6 +83,7 @@ emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator 
 		allocator   = allocator,
 		name        = name,
 		loop_labels = make(map[^ast.For_Stmt]Loop_Labels, allocator),
+		equals      = make(map[^checker.Type]bool, allocator),
 	}
 
 	write_header(&e)
@@ -103,6 +105,25 @@ emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator 
 		write_method(&e, d)
 	}
 	strings.write_byte(&e.b, '\n')
+	// Comparing a struct compares the structs inside it too. Written before
+	// the other helpers, which they may use.
+	for changed := true; changed; {
+		changed = false
+		for t in e.equals {
+			for f in t.fields {
+				if f.type.kind == .Struct && !e.equals[f.type] {
+					e.equals[f.type] = true
+					changed = true
+				}
+			}
+		}
+	}
+	for t in info.structs {
+		if e.equals[t] {
+			write_equals(&e, t)
+			strings.write_byte(&e.b, '\n')
+		}
+	}
 	for h in Helper {
 		if h in e.helpers {
 			write_helper(&e, h)
@@ -1016,6 +1037,17 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 				write_string_comparison(e, n)
 				return
 			}
+			if left_type.kind == .Struct {
+				write_expr(e, n.left)
+				write_expr(e, n.right)
+				e.equals[left_type] = true
+				opf(e, -1, "call bool %s", equals_name(e, left_type))
+				if n.op.kind == .Not_Eq {
+					op(e, "ldc.i4 0", +1)
+					op(e, "ceq", -1)
+				}
+				return
+			}
 			fallthrough
 		case:
 			write_expr(e, n.left)
@@ -1407,6 +1439,41 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		fmt.sbprintf(b, "    call instance string [System.Runtime]System.%s::ToString(string, class [System.Runtime]System.IFormatProvider)\n", net)
 		strings.write_string(b, "    ldstr \"E\"\n    ldstr \"e\"\n    callvirt instance string [System.Runtime]System.String::Replace(string, string)\n    ret\n  }\n")
 	}
+}
+
+// equals_name is a struct's generated equality method, as a call names it:
+// `'Bank'::'__eq_Date'(valuetype 'Bank'.'Date', valuetype 'Bank'.'Date')`.
+equals_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	ty := il_type(e, t)
+	return fmt.aprintf("'%s'::'__eq_%s'(%s, %s)", e.name, t.name, ty, ty, allocator = e.allocator)
+}
+
+// write_equals writes a struct's equality method, which `==` and `!=` call.
+// It compares the fields in declaration order and stops at the first that
+// differs: strings as Nido compares them (null and "" are equal), inner
+// structs through their own method, and anything else with `bne.un`, which
+// also counts NaN as different from everything, as IEEE requires.
+write_equals :: proc(e: ^Emitter, t: ^checker.Type) {
+	b := &e.b
+	ty := il_type(e, t)
+	fmt.sbprintf(b, "  .method private static bool '__eq_%s'(%s a, %s b) cil managed\n  {{\n    .maxstack 8\n", t.name, ty, ty)
+	for f in t.fields {
+		ref := fmt.aprintf("%s %s::'%s'", il_type(e, f.type), ty, f.name, allocator = e.allocator)
+		#partial switch f.type.kind {
+		case .String:
+			e.helpers += {.Str}
+			str := fmt.aprintf(helper_info(.Str).signature, e.name, allocator = e.allocator)
+			fmt.sbprintf(b, "    ldarga 0\n    ldfld %s\n    call %s\n", ref, str)
+			fmt.sbprintf(b, "    ldarga 1\n    ldfld %s\n    call %s\n", ref, str)
+			strings.write_string(b, "    call bool [System.Runtime]System.String::op_Equality(string, string)\n    brfalse L0\n")
+		case .Struct:
+			fmt.sbprintf(b, "    ldarga 0\n    ldfld %s\n    ldarga 1\n    ldfld %s\n", ref, ref)
+			fmt.sbprintf(b, "    call bool %s\n    brfalse L0\n", equals_name(e, f.type))
+		case:
+			fmt.sbprintf(b, "    ldarga 0\n    ldfld %s\n    ldarga 1\n    ldfld %s\n    bne.un L0\n", ref, ref)
+		}
+	}
+	strings.write_string(b, "    ldc.i4 1\n    ret\n  L0:\n    ldc.i4 0\n    ret\n  }\n")
 }
 
 // --- String literals --------------------------------------------------------

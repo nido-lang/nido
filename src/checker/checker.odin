@@ -2174,9 +2174,14 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		return t_bool
 
 	case .Cmp_Eq, .Not_Eq:
-		if lt.kind == .Struct {
-			errorf(c, ast.expr_pos(left), "`%s` on structs is not supported in this version of Nido", op_text)
-			return t_invalid
+		// Structs compare field by field; both sides must be the same one.
+		// Every field type so far can be compared, so every struct can.
+		if lt.kind == .Struct || rt.kind == .Struct {
+			if !identical(lt, rt) {
+				errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op_text, a_type(c, rt))
+				return t_invalid
+			}
+			return t_bool
 		}
 		if is_number(lt) && is_number(rt) {
 			if match_numbers(c, left, lt, right, rt, op_text) == t_invalid {
