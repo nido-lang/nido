@@ -34,12 +34,35 @@ Type_Kind :: enum u8 {
 	String,
 	Zero, // `zero` before its surroundings give it a type; it has none of its own
 	Tuple, // the results of a proc with several, such as `(int, string)`
+	Struct,
 }
 
 Type :: struct {
 	kind:  Type_Kind,
 	name:  string,  // as written in Nido, for error messages
 	elems: []^Type, // a tuple's types
+
+	// A struct's fields, in order, and its declaration. `cyclic` marks a
+	// struct that contains itself, which has been reported.
+	fields: [dynamic]Field,
+	decl:   ^ast.Struct_Decl,
+	cyclic: bool,
+}
+
+Field :: struct {
+	name: string,
+	pos:  lexer.Pos,
+	type: ^Type,
+}
+
+// find_field returns a struct's field by name, and its index, or nil.
+find_field :: proc(t: ^Type, name: string) -> (^Field, int) {
+	for &f, i in t.fields {
+		if f.name == name {
+			return &f, i
+		}
+	}
+	return nil, -1
 }
 
 // new_tuple makes the type of several results.
@@ -168,13 +191,14 @@ bits :: proc(t: ^Type) -> int {
 // ("an f64", "a u8"); for a word, its first sound ("an int", "a uint").
 a_type :: proc(c: ^Checker, t: ^Type) -> string {
 	article := "a"
+	first := t.name[0] | 0x20 if 'A' <= t.name[0] && t.name[0] <= 'Z' else t.name[0] // lowercase
 	if len(t.name) > 1 && '0' <= t.name[1] && t.name[1] <= '9' {
-		switch t.name[0] {
+		switch first {
 		case 'a', 'e', 'f', 'h', 'i', 'l', 'm', 'n', 'o', 'r', 's', 'x':
 			article = "an"
 		}
 	} else {
-		switch t.name[0] {
+		switch first {
 		case 'a', 'e', 'i', 'o':
 			article = "an"
 		}
@@ -276,6 +300,7 @@ Info :: struct {
 	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
 	loop_vars: map[^ast.For_Stmt]^Entity,         // each range loop's variable
 	procs:  map[string]^ast.Proc_Decl,           // every proc in the file, by name
+	structs: [dynamic]^Type,                     // every struct type, in the order declared
 }
 
 // type_of returns an expression's type, or nil if it wasn't checked.
@@ -344,6 +369,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	info.branches = make(map[^ast.Branch_Stmt]^ast.For_Stmt, allocator)
 	info.loop_vars = make(map[^ast.For_Stmt]^Entity, allocator)
 	info.procs = make(map[string]^ast.Proc_Decl, allocator)
+	info.structs = make([dynamic]^Type, allocator)
 
 	c := Checker {
 		info      = info,
@@ -373,6 +399,10 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 
 	check_imports(&c, file)
 	collect_top_level(&c, file)
+	for t in info.structs {
+		resolve_fields(&c, t)
+	}
+	check_struct_cycles(&c)
 	for decl in file.decls {
 		if d, is_proc := decl.(^ast.Proc_Decl); is_proc {
 			check_signature(&c, d)
@@ -475,6 +505,15 @@ collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
 			if declare(c, c.file_scope, e) {
 				c.info.procs[d.name.name] = d
 			}
+		case ^ast.Struct_Decl:
+			t := new(Type, c.allocator)
+			t.kind = .Struct
+			t.name = d.name.name
+			t.decl = d
+			t.fields = make([dynamic]Field, c.allocator)
+			if declare(c, c.file_scope, new_entity(c, .Type, d.name.name, d.pos, t)) {
+				append(&c.info.structs, t)
+			}
 		case ^ast.Var_Decl:
 			if d.kind != .Constant {
 				error_at(c, d.names[0].pos, "global variables are not supported in this version of Nido")
@@ -486,6 +525,71 @@ collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
 			if declare(c, c.file_scope, e) {
 				c.info.defs[name] = e
 			}
+		}
+	}
+}
+
+// resolve_fields works out a struct's field types, once every type at the
+// top level is declared, so a field can name a struct declared further down.
+// Grouped fields share one type expression, which is resolved once.
+resolve_fields :: proc(c: ^Checker, t: ^Type) {
+	fields := t.decl.fields
+	ft: ^Type
+	for field, i in fields {
+		if i == 0 || field.type != fields[i - 1].type {
+			ft = resolve_type(c, field.type)
+		}
+		if f, _ := find_field(t, field.name.name); f != nil {
+			errorf(c, field.name.pos, "`%s` is already a field of `%s`", field.name.name, t.name)
+			continue
+		}
+		append(&t.fields, Field{name = field.name.name, pos = field.name.pos, type = ft})
+	}
+}
+
+// check_struct_cycles reports each struct that contains itself, directly or
+// through other structs' fields: a plain value that would have no end. Each
+// cycle is reported once, at the struct where the search first meets it.
+check_struct_cycles :: proc(c: ^Checker) {
+	State :: enum u8 {Unvisited, Visiting, Done}
+	state := make(map[^Type]State, c.allocator)
+	path := make([dynamic]^Type, c.allocator)
+
+	visit :: proc(c: ^Checker, t: ^Type, state: ^map[^Type]State, path: ^[dynamic]^Type) {
+		state[t] = .Visiting
+		append(path, t)
+		for f in t.fields {
+			ft := f.type
+			if ft.kind != .Struct {
+				continue
+			}
+			switch state[ft] {
+			case .Unvisited:
+				visit(c, ft, state, path)
+			case .Visiting:
+				start := 0
+				for p, i in path {
+					if p == ft {
+						start = i
+					}
+				}
+				b := strings.builder_make(c.allocator)
+				for p in path[start:] {
+					fmt.sbprintf(&b, "`%s` -> ", p.name)
+					p.cyclic = true
+				}
+				fmt.sbprintf(&b, "`%s`", ft.name)
+				errorf(c, ft.decl.pos, "`%s` contains itself: %s", ft.name, strings.to_string(b))
+			case .Done:
+			}
+		}
+		pop(path)
+		state[t] = .Done
+	}
+
+	for t in c.info.structs {
+		if state[t] == .Unvisited {
+			visit(c, t, &state, &path)
 		}
 	}
 }
@@ -1210,41 +1314,97 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 
 	for target, i in a.targets {
 		value, vt := values[i], value_types[i]
-		id, is_ident := target.(^ast.Ident)
-		if !is_ident {
+		tt: ^Type // the target's type
+		#partial switch n in target {
+		case ^ast.Ident:
+			if n.name == "_" && a.op.kind == .Eq {
+				use_value(c, value, vt) // `_ = v` discards v
+				continue
+			}
+			e := lookup(c.scope, n.name)
+			if e == nil {
+				errorf(c, n.pos, "`%s` is not declared", n.name)
+				continue
+			}
+			c.info.uses[n] = e
+			if !check_changeable(c, n, e, a.op.text) {
+				continue
+			}
+			tt = e.type
+			if tt != t_invalid {
+				c.info.types[n] = tt
+			}
+		case ^ast.Selector_Expr:
+			tt = check_value(c, n)
+			if tt == t_invalid || !check_field_changeable(c, n, a.op.text) {
+				continue
+			}
+		case:
 			errorf(c, ast.expr_pos(target), "expected a variable on the left of `%s`", a.op.text)
 			continue
 		}
-		if id.name == "_" && a.op.kind == .Eq {
-			use_value(c, value, vt) // `_ = v` discards v
+		if vt == t_invalid || tt == t_invalid {
 			continue
 		}
-		e := lookup(c.scope, id.name)
-		if e == nil {
-			errorf(c, id.pos, "`%s` is not declared", id.name)
-			continue
-		}
-		c.info.uses[id] = e
-		if !check_changeable(c, id, e, a.op.text) {
-			continue
-		}
-		if vt == t_invalid || e.type == t_invalid {
-			continue
-		}
-		c.info.types[id] = e.type
 
 		if a.op.kind == .Eq {
-			assign_to(c, value, vt, e.type)
+			assign_to(c, value, vt, tt)
 			continue
 		}
-		// `x += v` is checked as `x + v`, which must give the variable's type.
+		// `x += v` is checked as `x + v`, which must give the target's type.
 		op := a.op
 		op.kind = compound_base(a.op.kind)
-		result := check_binary_types(c, op.kind, a.op.text, target, e.type, value, vt)
-		if result != t_invalid && result != e.type {
-			errorf(c, ast.expr_pos(value), "expected %s, got %s", a_type(c, e.type), a_type(c, result))
+		result := check_binary_types(c, op.kind, a.op.text, target, tt, value, vt)
+		if result != t_invalid && result != tt {
+			errorf(c, ast.expr_pos(value), "expected %s, got %s", a_type(c, tt), a_type(c, result))
 		}
 	}
+}
+
+// check_field_changeable reports whether a field such as `a.Opened.Day`
+// can be assigned: the variable it belongs to must be one that can change.
+check_field_changeable :: proc(c: ^Checker, sel: ^ast.Selector_Expr, op_text: string) -> bool {
+	root := sel.expr
+	for {
+		inner, is_sel := root.(^ast.Selector_Expr)
+		if !is_sel {
+			break
+		}
+		root = inner.expr
+	}
+	#partial switch n in root {
+	case ^ast.Ident:
+		e := c.info.uses[n]
+		if e == nil || e.kind != .Variable {
+			return false // already reported
+		}
+		why: string
+		switch {
+		case e.loop_var:  why = "is a loop variable"
+		case e.param:     why = "is a parameter"
+		case e.immutable: why = "is declared with `::`"
+		case:
+			return true
+		}
+		errorf(c, sel.pos, "`%s` can't be changed: `%s` %s", selector_text(c, sel), n.name, why)
+	case ^ast.Call_Expr:
+		error_at(c, sel.pos, "a field of a call's result can't be changed")
+	case:
+		errorf(c, sel.pos, "expected a variable on the left of `%s`", op_text)
+	}
+	return false
+}
+
+// selector_text writes a chain of names such as `a.Opened.Day`, for error
+// messages.
+selector_text :: proc(c: ^Checker, e: ast.Expr) -> string {
+	#partial switch n in e {
+	case ^ast.Ident:
+		return n.name
+	case ^ast.Selector_Expr:
+		return strings.concatenate({selector_text(c, n.expr), ".", n.field.name}, c.allocator)
+	}
+	return "…"
 }
 
 // check_changeable reports whether the name `id`, referring to `e`, can be
@@ -1326,7 +1486,11 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		}
 		ok := true
 		for arg in call.args {
-			if use_value(c, arg, check_value(c, arg)) == t_invalid {
+			t := use_value(c, arg, check_value(c, arg))
+			if t == t_invalid {
+				ok = false
+			} else if t.kind == .Struct {
+				error_at(c, ast.expr_pos(arg), "printing a struct is not supported in this version of Nido")
 				ok = false
 			}
 		}
@@ -1422,6 +1586,10 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
 	case .Zero:
 		error_at(c, ast.expr_pos(e), ZERO_HAS_NO_TYPE)
 		return t_invalid
+	case .Struct:
+		// Not a constant: the emitter makes a zeroed value.
+		c.info.types[key] = to
+		return to
 	case:                            value = i128(0)
 	}
 	c.info.values[key] = value
@@ -1609,16 +1777,36 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 
 	case ^ast.Selector_Expr:
-		pkg, is_ident := n.expr.(^ast.Ident)
-		if is_ident && pkg.name in c.fmt_names {
+		if pkg, is_ident := n.expr.(^ast.Ident); is_ident && pkg.name in c.fmt_names {
 			errorf(c, n.pos, "expected a value, got `%s.%s`", pkg.name, n.field.name)
-		} else if is_ident {
-			errorf(c, pkg.pos, "`%s` is not an imported package", pkg.name)
-		} else {
-			error_at(c, n.pos, "expected a value")
+			return t_invalid
 		}
+		return check_field(c, n)
 	}
 	return t_invalid
+}
+
+// check_field checks `x.Name`, a field of a struct value, and returns its
+// type.
+check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
+	t := check_value(c, n.expr)
+	if t == t_invalid {
+		return t_invalid
+	}
+	if t == t_zero {
+		error_at(c, ast.expr_pos(n.expr), ZERO_HAS_NO_TYPE)
+		return t_invalid
+	}
+	if t.kind != .Struct {
+		errorf(c, ast.expr_pos(n.expr), "expected a struct before `.%s`, got %s", n.field.name, a_type(c, t))
+		return t_invalid
+	}
+	f, _ := find_field(t, n.field.name)
+	if f == nil {
+		errorf(c, n.field.pos, "`%s` has no field `%s`", t.name, n.field.name)
+		return t_invalid
+	}
+	return f.type
 }
 
 // check_literal checks a literal and records its value. An integer literal
@@ -1895,6 +2083,10 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		return t_bool
 
 	case .Cmp_Eq, .Not_Eq:
+		if lt.kind == .Struct {
+			errorf(c, ast.expr_pos(left), "`%s` on structs is not supported in this version of Nido", op_text)
+			return t_invalid
+		}
 		if is_number(lt) && is_number(rt) {
 			if match_numbers(c, left, lt, right, rt, op_text) == t_invalid {
 				return t_invalid

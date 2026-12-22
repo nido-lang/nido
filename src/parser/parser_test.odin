@@ -645,8 +645,8 @@ broken_proc_header_skips_its_body :: proc(t: ^testing.T) {
 
 @(test)
 several_broken_proc_headers :: proc(t: ^testing.T) {
-	src := "A proc()\n\tf()\n;\nB :: struct()\n\tg()\n;\nC :: proc()\n\th()\n;"
-	expect_recovery(t, src, "(file (proc C (call h)))", {{1, 3}, {4, 6}})
+	src := "A proc()\n\tf()\n;\nB :: proc(5)\n\tg()\n;\nC :: proc()\n\th()\n;"
+	expect_recovery(t, src, "(file (proc C (call h)))", {{1, 3}, {4, 11}})
 }
 
 @(test)
@@ -754,4 +754,28 @@ node_positions :: proc(t: ^testing.T) {
 	}
 	at(t, "selector", sel.pos, 4, 2)
 	at(t, "selector field", sel.field.pos, 4, 6)
+}
+
+// --- Milestone 5a: structs ---------------------------------------------------
+
+@(test)
+struct_declarations :: proc(t: ^testing.T) {
+	// Trees: (struct Name (field type)…), one entry per field, so grouped
+	// fields appear one by one.
+	expect_ast(t, "Date :: struct\n\tYear, Month, Day: int\n;", "(file (struct Date (Year int) (Month int) (Day int)))")
+	expect_ast(t, "Account :: struct\n\tOwner: string\n\n\tOpened: Date // when\n;", "(file (struct Account (Owner string) (Opened Date)))")
+	expect_ast(t, "Empty :: struct\n;", "(file (struct Empty))")
+	expect_ast(t, "Main :: proc()\n;\nP :: struct\n\tx: int\n;", "(file (proc Main) (struct P (x int)))")
+}
+
+@(test)
+struct_errors :: proc(t: ^testing.T) {
+	expect_message(t, "P :: struct X: int\n;", 1, 13, "expected a new line after `struct`, got `X`")
+	expect_message(t, "P :: struct\n\tX int\n;", 2, 4, "expected `,` or `:` after `X`, got `int`")
+	// A line ending in `:` continues on the next one.
+	expect_message(t, "P :: struct\n\tX:\n;", 3, 1, "expected a type, got `;`")
+	expect_message(t, "P :: struct\n\t5\n;", 2, 2, "expected a field name, got `5`")
+	expect_message(t, "P :: struct\n\tX: int", 2, 8, "expected `;` to close the struct `P` from line 1, got the end of the file")
+	// A bad field is skipped, and the rest of the struct still parses.
+	expect_recovery(t, "P :: struct\n\tX int\n\tY: int\n;\nMain :: proc()\n;", "(file (struct P (Y int)) (proc Main))", {{2, 4}})
 }

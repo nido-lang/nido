@@ -28,6 +28,22 @@ Import :: struct {
 Decl :: union {
 	^Proc_Decl,
 	^Var_Decl, // only `const` is supported at the top level so far
+	^Struct_Decl,
+}
+
+// Name :: struct, then one field group per line, then `;`
+Struct_Decl :: struct {
+	pos:    Pos, // the name
+	name:   ^Ident,
+	fields: [dynamic]^Field,
+	end:    Pos, // the closing `;`
+}
+
+// One field. Grouped names (`X, Y: int`) become one Field each, sharing the
+// same type expression.
+Field :: struct {
+	name: ^Ident,
+	type: Expr,
 }
 
 // Name :: proc(params) [-> result] <block>, or Name :: proc(params) [-> result] => expr;

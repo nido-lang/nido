@@ -915,3 +915,57 @@ setup_declarations_check :: proc(t: ^testing.T) {
 	// Errors in the setup are reported as usual.
 	expect_message(t, in_main_fmt("if x: bool = 5, x do fmt.Println(1)"), 3, 15, "expected a `bool`, got an `int`")
 }
+
+// --- Milestone 5a: structs ---------------------------------------------------
+
+DATE :: "Date :: struct\n\tYear, Month, Day: int\n;\n"
+ACCOUNT :: "Account :: struct\n\tOwner: string\n\tOpened: Date\n\tbalance: i64\n;\n"
+
+@(test)
+struct_fields_check :: proc(t: ^testing.T) {
+	// Fields can be read and assigned, at any depth; a struct type can be
+	// used before it is declared.
+	expect_ok(t, with_procs("d: Date\n\td.Year = 2026\n\td.Month += 1\n\tfmt.Println(d.Year, d.Month * 2)", DATE))
+	expect_ok(t, with_procs("a: Account\n\ta.Opened.Day = 1\n\ta.balance -= 5\n\tfmt.Println(a.Owner, a.Opened.Day + 1)", ACCOUNT + DATE))
+	// Struct values are copied, passed, returned and reset with `zero`.
+	expect_ok(t, with_procs("d: Date\n\te := d\n\te = zero\n\tshow(e)\n\tfmt.Println(next(d).Year)", DATE +
+		"show :: proc(d: Date)\n\tfmt.Println(d.Day)\n;\nnext :: func(d: Date) -> Date\n\te := d\n\te.Year += 1\n\treturn e\n;"))
+	expect_ok(t, with_procs("d, n := pair()\n\tfmt.Println(d.Day, n)", DATE + "pair :: proc() -> (Date, int)\n\td: Date\n\treturn d, 1\n;"))
+	expect_ok(t, with_procs("d: Date\n\tok := true\n\te := ok ? d : zero\n\tfmt.Println(e.Day)", DATE))
+	// Several targets may be fields.
+	expect_ok(t, with_procs("d: Date\n\td.Year, d.Month = d.Month, d.Year\n\td.Day, _ = pair()", DATE + "pair :: proc() -> (int, int)\n\treturn 1, 2\n;"))
+	// An empty struct, and one whose fields are all private.
+	expect_ok(t, with_procs("e: Empty\n\tp: pair\n\tp.a = 1", "Empty :: struct\n;\npair :: struct\n\ta, b: int\n;"))
+}
+
+@(test)
+struct_field_errors :: proc(t: ^testing.T) {
+	expect_message(t, with_procs("d: Date\n\tfmt.Println(d.Hour)", DATE), 4, 16, "`Date` has no field `Hour`")
+	expect_message(t, with_procs("d: Date\n\td.Hour = 1", DATE), 4, 4, "`Date` has no field `Hour`")
+	expect_message(t, with_procs("x := 1\n\tfmt.Println(x.Y)", ""), 4, 14, "expected a struct before `.Y`, got an `int`")
+	expect_message(t, with_procs("d: Date\n\td.Year = \"x\"", DATE), 4, 11, "expected an `int`, got a `string`")
+	expect_message(t, with_procs("a: Account\n\ta.Opened = 5", ACCOUNT + DATE), 4, 13, "expected a `Date`, got an `int`")
+	// What can't be changed.
+	expect_message(t, with_procs("d: Date : zero\n\td.Year = 1", DATE), 4, 2, "`d.Year` can't be changed: `d` is declared with `::`")
+	expect_message(t, with_procs("a: Account : zero\n\ta.Opened.Day += 1", ACCOUNT + DATE), 4, 2, "`a.Opened.Day` can't be changed: `a` is declared with `::`")
+	expect_message(t, with_procs("d: Date\n\tf(d)", DATE + "f :: proc(d: Date)\n\td.Day = 1\n;"), 10, 2, "`d.Day` can't be changed: `d` is a parameter")
+	expect_message(t, with_procs("make().Day = 1", DATE + "make :: proc() -> Date\n\td: Date\n\treturn d\n;"), 3, 2, "a field of a call's result can't be changed")
+	// Using a struct type as a value, and an article that fits its name.
+	expect_message(t, with_procs("x := Date", DATE), 3, 7, "expected a value, got the type `Date`")
+	expect_message(t, with_procs("a: Account\n\tx: int = a", ACCOUNT + DATE), 4, 11, "expected an `int`, got an `Account`")
+	// Not supported until later features of this milestone.
+	expect_message(t, with_procs("d, e: Date\n\tfmt.Println(d == e)", DATE), 4, 14, "`==` on structs is not supported in this version of Nido")
+	expect_message(t, with_procs("d: Date\n\tfmt.Println(d)", DATE), 4, 14, "printing a struct is not supported in this version of Nido")
+}
+
+@(test)
+struct_declaration_errors :: proc(t: ^testing.T) {
+	expect_message(t, with_procs("", "P :: struct\n\tX: int\n\tX: bool\n;"), 7, 2, "`X` is already a field of `P`")
+	expect_message(t, with_procs("", "P :: struct\n\tX, X: int\n;"), 6, 5, "`X` is already a field of `P`")
+	expect_message(t, with_procs("", "P :: struct\n\tX: Foo\n;"), 6, 5, "`Foo` is not declared")
+	expect_message(t, with_procs("", "P :: struct\n\tX: Main\n;"), 6, 5, "expected a type, got the proc `Main`")
+	expect_message(t, with_procs("", "P :: struct\n;\nP :: proc()\n;"), 7, 1, "`P` is already declared")
+	// A struct can't contain itself, directly or through other structs.
+	expect_message(t, with_procs("", "Node :: struct\n\tnext: Node\n;"), 5, 1, "`Node` contains itself: `Node` -> `Node`")
+	expect_message(t, with_procs("", "A :: struct\n\tb: B\n;\nB :: struct\n\tc: C\n;\nC :: struct\n\ta: A\n;"), 5, 1, "`A` contains itself: `A` -> `B` -> `C` -> `A`")
+}

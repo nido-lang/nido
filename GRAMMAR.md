@@ -279,7 +279,7 @@ The optional identifier is an alias (`import netutils "net/utils"`). The string 
 ### Declarations
 
 ```
-TopLevelDecl = ProcDecl | VarDecl .
+TopLevelDecl = ProcDecl | StructDecl | VarDecl .
 ProcDecl     = identifier "::" ( "proc" | "func" ) Signature [ "->" Results ] ( Block | "=>" Expr ) .
 Results      = Type | "(" Type { "," Type } [ "," ] ")"
              | "(" ParamGroup { "," ParamGroup } [ "," ] ")" .
@@ -290,6 +290,8 @@ VarDecl      = "const" identifier ( ":=" Expr | ":" [ Type ] "=" Expr )
              | ":" [ Type ] ( "=" ExprList | ":" ExprList | ) ) .
 NameList     = identifier { "," identifier } .
 ExprList     = Expr { "," Expr } .
+StructDecl   = identifier "::" "struct" NL { FieldGroup NL } ";" .
+FieldGroup   = identifier { "," identifier } ":" Type .
 Type         = identifier .
 ```
 
@@ -297,8 +299,9 @@ Type         = identifier .
 - A `VarDecl` declares a variable (`x := 5`, `x: int = 5`, `x: int`), an immutable variable (`x :: 5`, `x: int : 5`) or a constant (`const x := 5`, `const x: int = 5`). `x : = 5` and `x : : 5` are the same as `x := 5` and `x :: 5`. A constant must have a value and can't use `::`. With `x: int` and no value, the variable starts at its type's zero value.
 - A declaration can have several names: `a, b := 1, "x"`, `a, b: int = 1, 2`, `a, b: int`. Each name gets the value in the same position, or, with a single call that has several results, the result in the same position: `q, r := divmod(a, b)`. A constant has one name. `_` stands for a value that is thrown away (NIDO_DESIGN.md, "Parameters and results").
 - At the top level the grammar accepts any `VarDecl`, but only constants are supported so far; global variables are a checker error.
-- After `Name ::`, the token `proc` or `func` makes a proc declaration; anything else is the start of a value. A `func` is written exactly like a `proc`; the checker enforces its rules.
-- `Type` is only a name so far: one of the built-in types `int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` and `string`.
+- After `Name ::`, the token `proc` or `func` makes a proc declaration, and `struct` a struct; anything else is the start of a value. A `func` is written exactly like a `proc`; the checker enforces its rules.
+- A struct lists one group of fields per line, with no commas between lines, and ends with `;`: `Date :: struct`, then `Year, Month, Day: int`, then `;`. Structs are declared only at the top level (milestone 5a).
+- `Type` is only a name so far: a built-in type (`int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` or `string`) or a struct.
 
 ### Blocks
 
@@ -327,7 +330,7 @@ ExprStmt     = Expr .
 
 - A statement starting with `const`, or with a list of names followed by `:=`, `::` or `:`, is a declaration.
 - An assignment with several targets (`a, b = b, a`) uses `=`; a compound form such as `+=` changes one variable.
-- An expression statement must be a call, and the left side of an assignment must be a variable; the checker enforces both, not the grammar.
+- An expression statement must be a call, and the left side of an assignment must be a variable or a field of one (`a.Opened.Day = 1`); the checker enforces both, not the grammar.
 - Declarations and assignments were added in milestone 2; `if`, `for`, `break`, `again` and setups in milestone 3; and `return`, several names and `_` in milestone 4.
 - `for cond` repeats while `cond` is true; a bare `for` repeats until a `break`; `for i in start ..< end` (or `..=`, optionally with `step`) counts through a range. A `for` followed by a name and `in` is a range loop.
 - A **setup** is a declaration followed by a comma at the start of an `if`, `else if` or `for` header: `if x := f(), x > 10`. Its names belong to that statement and end at its `;`; an `else if` setup's names are visible from there to the end of the chain (NIDO_DESIGN.md, "Conditions and blocks"). The parser recognizes one by a list of names followed by `:=`, `::` or `:`, which no condition can start with. A `for` with a setup must also have a condition or a range, and a setup can't be `const`. The comma-separated values run on into the condition, so the last expression is the condition (in a `for`, possibly the name that starts a range): `if a, b := f(), g(), a < b`, `for n := len(s), i in 0..<n`.
@@ -365,7 +368,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 5a, structs:** struct declarations and literals, fields, methods (`Type.Name`), `static` and `self`.
+- **Milestone 5a, structs:** struct literals, methods (`Type.Name`), `static` and `self`. (Struct declarations and fields are in "Declarations".)
 - **Milestone 5b, references and type names:** `^T`, `new`, `&`, and `as` declarations (aliases and `distinct`).
 - **Milestone 6, .NET:** `dotnet:` imports.
 - **Milestone 7, packages:** several files and packages, and global variables.

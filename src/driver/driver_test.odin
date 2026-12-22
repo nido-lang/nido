@@ -904,6 +904,71 @@ find :: proc(id: int) -> (name: string, ok: bool)
 }
 
 @(test)
+build_and_run_structs :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Date :: struct
+	Year, Month, Day: int
+;
+
+Account :: struct
+	Owner:   string
+	Opened:  Date
+	balance: i64
+;
+
+Main :: proc()
+	a: Account
+	a.Owner = "Tausy"
+	a.Opened.Year = 2026
+	a.Opened.Month = 12
+	a.Opened.Day = 22
+	a.balance += 500
+	b := a
+	b.balance -= 200
+	b.Owner = "Sam"
+	fmt.Println(a.Owner, a.balance, b.Owner, b.balance)
+	fmt.Println(a.Opened.Year, a.Opened.Month, next_year(a.Opened).Year)
+	show(b)
+	a = zero
+	fmt.Println(a.Owner == "", a.balance, a.Opened.Day)
+	d, n := pair()
+	fmt.Println(d.Day, n)
+	d.Month, d.Day = d.Day, 1
+	fmt.Println(d.Month, d.Day)
+	for i in 0..<3
+		e: Date
+		e.Day += i
+		fmt.Println(e.Day)
+	;
+;
+
+next_year :: func(d: Date) -> Date
+	e := d
+	e.Year += 1
+	return e
+;
+
+show :: proc(a: Account) => fmt.Println(a.Owner, a.Opened.Day)
+
+pair :: proc() -> (Date, int)
+	d: Date
+	d.Day = 9
+	return d, 1
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	// The loop's `e` starts at zero on every pass.
+	want := "Tausy 500 Sam 300\n2026 12 2027\nSam 22\ntrue 0 0\n9 1\n9 1\n0\n1\n2\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

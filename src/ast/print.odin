@@ -90,6 +90,18 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 			}
 		}
 		strings.write_byte(b, ')')
+	case ^Struct_Decl:
+		// (struct Date (Year int) (Month int))
+		strings.write_string(b, "(struct ")
+		strings.write_string(b, d.name.name)
+		for field in d.fields {
+			strings.write_string(b, " (")
+			strings.write_string(b, field.name.name)
+			strings.write_byte(b, ' ')
+			write_expr(b, field.type)
+			strings.write_byte(b, ')')
+		}
+		strings.write_byte(b, ')')
 	case:
 		strings.write_string(b, "<nil>")
 	}

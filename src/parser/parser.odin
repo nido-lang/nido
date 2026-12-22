@@ -209,7 +209,7 @@ parse_source_file :: proc(p: ^Parser) -> ^ast.File {
 
 // --- Declarations -----------------------------------------------------------
 
-// TopLevelDecl = ProcDecl | VarDecl .
+// TopLevelDecl = ProcDecl | StructDecl | VarDecl .
 // Returns nil after reporting an error.
 parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 	#partial switch p.tok.kind {
@@ -223,6 +223,12 @@ parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 		case .Double_Colon:
 			if kind := peek_kind(p, 2); kind == .Proc || kind == .Func {
 				if d := parse_proc_decl(p); d != nil {
+					return d
+				}
+				return nil
+			}
+			if peek_kind(p, 2) == .Struct {
+				if d := parse_struct_decl(p); d != nil {
 					return d
 				}
 				return nil
@@ -434,6 +440,70 @@ parse_proc_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
 		return nil
 	}
 	return d
+}
+
+// StructDecl = identifier "::" "struct" NL { FieldGroup NL } ";" .
+// Returns nil after reporting an error in the header. A broken field is
+// reported and skipped, and the rest of the struct still parses.
+parse_struct_decl :: proc(p: ^Parser) -> ^ast.Struct_Decl {
+	d := new_node(p, ast.Struct_Decl)
+	d.pos = p.tok.pos
+	d.name = parse_ident(p)
+	next(p) // ::
+	next(p) // struct
+	if p.tok.kind != .Newline {
+		error_here(p, fmt.aprintf("expected a new line after `struct`, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	d.fields = make([dynamic]^ast.Field, p.allocator)
+	skip_newlines(p)
+	for p.tok.kind != .Semicolon && p.tok.kind != .EOF {
+		if parse_field_group(p, d) {
+			expect_line_end(p, "the field", in_block = true)
+		} else {
+			skip_statement(p)
+		}
+	}
+	if p.tok.kind != .Semicolon {
+		error_here(p, fmt.aprintf("expected `;` to close the struct `%s` from line %d, got %s", d.name.name, d.pos.line, describe(p, p.tok), allocator = p.allocator))
+		return d
+	}
+	d.end = p.tok.pos
+	next(p) // ;
+	return d
+}
+
+// FieldGroup = identifier { "," identifier } ":" Type .
+// Adds one field per name to `d`. Returns false after reporting an error.
+parse_field_group :: proc(p: ^Parser, d: ^ast.Struct_Decl) -> bool {
+	names := make([dynamic]^ast.Ident, p.allocator)
+	for {
+		if p.tok.kind != .Ident {
+			error_here(p, fmt.aprintf("expected a field name, got %s", describe(p, p.tok), allocator = p.allocator))
+			return false
+		}
+		append(&names, parse_ident(p))
+		if p.tok.kind != .Comma {
+			break
+		}
+		next(p) // ,
+	}
+	if p.tok.kind != .Colon {
+		error_here(p, fmt.aprintf("expected `,` or `:` after `%s`, got %s", names[len(names) - 1].name, describe(p, p.tok), allocator = p.allocator))
+		return false
+	}
+	next(p) // :
+	type := parse_type(p)
+	if type == nil {
+		return false
+	}
+	for name in names {
+		field := new_node(p, ast.Field)
+		field.name = name
+		field.type = type
+		append(&d.fields, field)
+	}
+	return true
 }
 
 // parse_params parses a signature's parameter list, from `(` to `)`.

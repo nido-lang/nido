@@ -242,7 +242,7 @@ Every type is a struct (a CLR value type); `^T` is for references you keep, and 
 **Structs** (rules for plain values agreed for milestone 5a, 2026-12-22)
 
 - **Declared at the top level only,** one field per line, with grouped fields allowed: `Year, Month, Day: int`. An empty struct is allowed. A field can be another struct.
-- **A struct can't contain itself,** directly or through other structs' fields, since a plain value would have no end: "`Node` contains itself: `Node` → `Link` → `Node`". A link to another value of the same type needs `^T`.
+- **A struct can't contain itself,** directly or through other structs' fields, since a plain value would have no end: "`Node` contains itself: `Node` -> `Link` -> `Node`". A link to another value of the same type needs `^T`.
 - **Literals follow Go's rules.** `Date{2026, 12, 22}` gives every field, in order. `Date{Year = 2026}` names fields, and the ones left out are zero. One literal can't mix the two forms or name a field twice. A literal can span several lines, with a trailing comma allowed. `Date{}` is the zero value.
 - **What can change:** a field of a variable, and of `self` in a `proc` method, can be assigned, at any depth: `a.Opened.Day = 1`. A field of a `::` value, a parameter, a call result, or `self` in a `func` can't, and a `proc` method can't be called on them either. `func` methods can be called on anything. `self` itself can't be assigned, like a parameter; its fields can.
 - **`==` and `!=` compare field by field,** in declaration order. Every struct whose fields can all be compared can be compared, which today is every struct. `p == zero` checks for the zero value.
