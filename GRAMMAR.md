@@ -374,9 +374,11 @@ Binary operators bind according to the precedence table in Part 1, and operators
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
 - **Milestone 5b, references and type names:** `^T`, `new`, `&`, and `as` declarations (aliases and `distinct`).
-- **Milestone 6, .NET:** `dotnet:` imports.
+- **Milestone 6a, .NET:** `dotnet:` imports.
+- **Milestone 6b, .NET generics:** generic type arguments (`coll.List(string)`).
 - **Milestone 7, packages:** several files and packages, and global variables.
-- **Milestone 8, more types:** slice, map and fixed-array types and literals, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`); `for v, i in x` over strings, slices and maps.
+- **Milestone 8a, sequences:** slice and fixed-array types and literals, and `for v, i in x` over strings and slices.
+- **Milestone 8b, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
 - **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup), `x.(T)`, and variadic parameters (`..args`).
 - **Milestone 9b, errors:** `or_return`, `or_else`, `try` and `defer`.
 - **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`).

@@ -140,7 +140,7 @@ Indentation is never checked. A forgotten `;` is reported where the compiler fin
 - **`::` declares a value, or a new type with a body** (`struct`, `enum`, `interface`, and later `union`): `Add :: proc(...)`, `Player :: struct`. **`as` names an existing type**, or makes a distinct one from it: `MyPlayer as Player`, `Meters as distinct f64`, `Callback as proc(cmd: string) -> int` (see "Type names: `as`"). Either way, a name bound to a proc or type can't be rebound.
 - `const` initializers must be evaluable at compile time. A `const` may be declared at the top level or inside a proc; uses are replaced by its value, so it needs no setup code.
 - **Constant expressions are computed with 64-bit precision** (`i64` for integers, `f64` for decimals), not with Go's unlimited precision. The result must then fit its type: `x: i8 = 300` is a compile error.
-- **Unused local variables are allowed** for now; whether they become an error, as in Go, is decided later.
+- **Unused local variables are allowed** for now; whether they become an error, as in Go, or a warning is decided in milestone 6b, when warnings arrive.
 - **Immutability is shallow:** `::` locks what the variable holds. For a `^T` that is the reference: `p :: new Player{}` always points at the same player, but `p.hp = 0` and `p.Hit()` are allowed. For a plain struct the value is the whole struct, so `pt :: Point{1, 2}` can't have its fields changed, and calling a `proc` method on it (`pt.Move(1)`) is a compile error; `func` methods are fine. Deep immutability may be added later.
 - **No `&` on `::` values** for now. Read-only references (CIL `in` / `readonly ref`) are planned for later.
 - **`const` allows primitives and strings only**, matching what CIL `literal` fields support.
