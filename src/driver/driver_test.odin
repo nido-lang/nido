@@ -1355,6 +1355,50 @@ Main :: proc()
 }
 
 @(test)
+build_and_run_printing_references :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Pos :: struct
+	X, Y: int
+;
+
+Player :: struct
+	Name:   string
+	pos:    Pos
+	target: ^Player
+;
+
+Main :: proc()
+	a := new Player{Name = "A \"the first\""}
+	b := new Player{Name = "B", pos = {1, 2}}
+	nobody: ^Player
+	fmt.Println(a)
+	fmt.Println(nobody, a.target)
+	// Two players that refer to each other: inside a value, a reference
+	// isn't followed.
+	a.target = b
+	b.target = a
+	fmt.Println(a)
+	fmt.Println(b^)
+	fmt.Println("count:", 3, b.target.target)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := `new Player{Name = "A \"the first\"", pos = Pos{X = 0, Y = 0}, target = nil}
+nil nil
+new Player{Name = "A \"the first\"", pos = Pos{X = 0, Y = 0}, target = new Player{...}}
+Player{Name = "B", pos = Pos{X = 1, Y = 2}, target = new Player{...}}
+count: 3 new Player{Name = "B", pos = Pos{X = 1, Y = 2}, target = new Player{...}}
+`
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 nil_reference_panics :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	src := `import "core:fmt"

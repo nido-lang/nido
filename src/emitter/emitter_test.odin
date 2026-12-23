@@ -895,3 +895,24 @@ through_references_emit :: proc(t: ^testing.T) {
 		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
 	}
 }
+
+@(test)
+printing_references_emit :: proc(t: ^testing.T) {
+	// A `^T` prints through a generated method: `nil`, or `new ` and the
+	// struct it points at. Inside another value it prints as `new T{...}`
+	// without its fields, so values that refer to each other can't print
+	// forever.
+	P :: "valuetype 'Hello'.'Point'"
+	src := "Main :: proc()\n\tp := new Point{}\n\tfmt.Println(p)\n;\nPoint :: struct\n\tX: int\n\tnext: ^Point\n;\n"
+	il := emit_src(t, strings.concatenate({"import \"core:fmt\"\n", src}, context.temp_allocator))
+	for want in ([]string{
+		"    ldloc 0\n    call string 'Hello'::'__text_ref_Point'(object)\n" + WRITE_LINE,
+		"  .method assembly static string '__text_ref_Point'(object v) cil managed\n  {\n    .maxstack 8\n" +
+		"    ldarg.0\n    brtrue L0\n    ldstr \"nil\"\n    ret\n" +
+		"  L0:\n    ldstr \"new \"\n    ldarg.0\n    unbox.any " + P + "\n    call string 'Hello'::'__text_Point'(" + P + ")\n" +
+		"    call string [System.Runtime]System.String::Concat(string, string)\n    ret\n  }\n",
+		"    ldarga 0\n    ldfld object " + P + "::'next'\n    brtrue L0\n    ldstr \"nil\"\n    br L1\n  L0:\n    ldstr \"new Point{...}\"\n  L1:\n",
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+}

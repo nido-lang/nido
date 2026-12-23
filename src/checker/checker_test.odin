@@ -1128,6 +1128,8 @@ references_check :: proc(t: ^testing.T) {
 	// `new {…}` takes its type from its surroundings, like `{…}`.
 	expect_ok(t, with_procs("p: ^Player = new {Name = \"x\"}\n\tp = new {}\n\tq := new Player{target = new {}}\n\tfmt.Println(p == make(\"y\"), q != new {})", PLAYER +
 		"make :: func(name: string) -> ^Player => new {Name = name}\n"))
+	// References print, alone or inside a struct.
+	expect_ok(t, with_procs("p: ^Player\n\ta: Player\n\tfmt.Println(p, a, new Player{}, p == nil)", PLAYER))
 	// A struct can hold a reference to its own type.
 	expect_ok(t, with_procs("", "Node :: struct\n\tnext: ^Node\n;\n"))
 }
@@ -1165,9 +1167,6 @@ reference_errors_check :: proc(t: ^testing.T) {
 	// References compare only for being the same.
 	expect_message(t, with_procs("p, q: ^Player\n\tfmt.Println(p < q)", PLAYER), 4, 14, "expected a number on the left of `<`, got a `^Player`")
 	expect_message(t, with_procs("p: ^Player\n\ta: Player\n\tfmt.Println(p == a)", PLAYER), 5, 19, "expected a `^Player` on the right of `==`, got a `Player`")
-	// Printing references comes later in milestone 5b.
-	expect_message(t, with_procs("p: ^Player\n\tfmt.Println(p)", PLAYER), 4, 14, "printing a `^Player` isn't supported in this version of Nido")
-	expect_message(t, with_procs("a: Player\n\tfmt.Println(a)", PLAYER), 4, 14, "printing a `Player`, which holds a `^Player`, isn't supported in this version of Nido")
 }
 
 PLAYER_METHODS :: "Player.Hit :: proc(n: int)\n\tself.hp -= n\n;\nPlayer.Alive :: func -> bool => self.hp > 0\nmake :: func -> ^Player => new {}\n"

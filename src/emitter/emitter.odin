@@ -35,6 +35,7 @@ Emitter :: struct {
 	helpers: bit_set[Helper], // the helper methods the program uses
 	equals:  map[^checker.Type]bool, // the structs compared with `==` or `!=`
 	texts:   map[^checker.Type]bool, // the structs printed
+	ref_texts: map[^checker.Type]bool, // the structs printed through a `^T`
 
 	// Each loop's labels: where `again` jumps (the next pass) and where
 	// `break` jumps (past the end).
@@ -88,6 +89,7 @@ emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator 
 		loop_labels = make(map[^ast.For_Stmt]Loop_Labels, allocator),
 		equals      = make(map[^checker.Type]bool, allocator),
 		texts       = make(map[^checker.Type]bool, allocator),
+		ref_texts   = make(map[^checker.Type]bool, allocator),
 	}
 
 	write_header(&e)
@@ -118,11 +120,19 @@ emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator 
 			strings.write_byte(&e.b, '\n')
 		}
 	}
-	// Likewise, printing a struct prints the structs inside it.
+	// Likewise, printing a struct prints the structs inside it, and
+	// printing a `^T` prints the struct it points at.
+	for t in e.ref_texts {
+		e.texts[t] = true
+	}
 	close_over_fields(&e.texts)
 	for t in info.structs {
 		if e.texts[t] {
 			write_text_method(&e, t)
+			strings.write_byte(&e.b, '\n')
+		}
+		if e.ref_texts[t] {
+			write_ref_text_method(&e, t)
 			strings.write_byte(&e.b, '\n')
 		}
 	}
@@ -1001,9 +1011,9 @@ write_as_string :: proc(e: ^Emitter, arg: ast.Expr) {
 }
 
 // write_text turns the value of type `t` on the stack into the text
-// fmt.Println prints for it. With `quote`, a string is written in quotes,
-// as inside a printed struct.
-write_text :: proc(e: ^Emitter, t: ^checker.Type, quote := false) {
+// fmt.Println prints for it. `inside` is for a value inside a printed
+// struct: a string is written in quotes, and a `^T` isn't followed.
+write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 	#partial switch t.kind {
 	case .I8, .I16, .I32, .I64, .U8, .U16, .U32, .U64:
 		// The same digits on every computer: the invariant culture. Small
@@ -1031,12 +1041,28 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, quote := false) {
 		op(e, `ldstr "true"`, +1)
 		write_label(e, done)
 	case .String:
-		if quote {
-			call_helper(e, .Quote)
+		if inside {
+			call_helper(e, .Quote) // inside a value, strings are in quotes
 		}
 	case .Struct:
 		e.texts[t] = true
 		opf(e, 0, "call string %s", text_name(e, t))
+	case .Pointer:
+		if !inside {
+			e.ref_texts[t.elem] = true
+			opf(e, 0, "call string '%s'::'__text_ref_%s'(object)", e.name, t.elem.name)
+			return
+		}
+		// Inside another value, a reference isn't followed, so values that
+		// refer to each other can't print forever.
+		some, done := new_label(e), new_label(e)
+		opf(e, -1, "brtrue L%d", some)
+		op(e, `ldstr "nil"`, +1)
+		opf(e, 0, "br L%d", done)
+		write_label(e, some)
+		e.stack -= 1 // this path arrives without the "nil"
+		opf(e, +1, "ldstr %s", il_string_literal(fmt.aprintf("new %s{{...}}", t.elem.name, allocator = e.allocator), e.allocator))
+		write_label(e, done)
 	}
 }
 
@@ -1076,7 +1102,7 @@ write_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 			begin(e, &part)
 			op(e, "ldarga 0", +1)
 			opf(e, 0, "ldfld %s %s::'%s'", il_type(e, f.type), ty, f.name)
-			write_text(e, f.type, quote = true)
+			write_text(e, f.type, inside = true)
 			op(e, "stelem.ref", -3)
 		}
 		begin(e, &part)
@@ -1090,6 +1116,16 @@ write_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
 	strings.write_string(&e.b, strings.to_string(e.body))
 	strings.write_string(&e.b, "  }\n")
+}
+
+// write_ref_text_method writes the printing method for a `^T`: `nil`, or
+// `new ` and the struct it points at, `new Player{Name = "Sam", …}`.
+write_ref_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
+	ty := il_type(e, t)
+	fmt.sbprintf(&e.b, "  .method assembly static string '__text_ref_%s'(object v) cil managed\n  {{\n    .maxstack 8\n", t.name)
+	strings.write_string(&e.b, "    ldarg.0\n    brtrue L0\n    ldstr \"nil\"\n    ret\n")
+	fmt.sbprintf(&e.b, "  L0:\n    ldstr \"new \"\n    ldarg.0\n    unbox.any %s\n    call string %s\n", ty, text_name(e, t))
+	strings.write_string(&e.b, "    call string [System.Runtime]System.String::Concat(string, string)\n    ret\n  }\n")
 }
 
 // constant_text is how fmt.Println prints a constant.

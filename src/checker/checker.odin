@@ -1650,16 +1650,7 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		}
 		ok := true
 		for arg in call.args {
-			t := use_value(c, arg, check_value(c, arg))
-			if t == t_invalid {
-				ok = false
-			} else if r := reference_inside(t); r != nil {
-				// Printing references comes later in milestone 5b.
-				if r == t {
-					errorf(c, ast.expr_pos(arg), "printing %s isn't supported in this version of Nido", a_type(c, t))
-				} else {
-					errorf(c, ast.expr_pos(arg), "printing %s, which holds %s, isn't supported in this version of Nido", a_type(c, t), a_type(c, r))
-				}
+			if use_value(c, arg, check_value(c, arg)) == t_invalid {
 				ok = false
 			}
 		}
@@ -1668,25 +1659,6 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 	}
 	error_at(c, call.pos, "only calls to procs and to fmt.Println are supported in this version of Nido")
 	return false
-}
-
-// reference_inside returns `t` if it is a `^T`, or the first `^T` among a
-// struct's fields at any depth, or nil.
-reference_inside :: proc(t: ^Type) -> ^Type {
-	#partial switch t.kind {
-	case .Pointer:
-		return t
-	case .Struct:
-		if t.cyclic {
-			return nil
-		}
-		for f in t.fields {
-			if r := reference_inside(f.type); r != nil {
-				return r
-			}
-		}
-	}
-	return nil
 }
 
 // check_method_call checks `value.Method(args)`. A `proc` method may change
