@@ -55,7 +55,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 3 | Control flow: `if`/`else if`/`else`, every `for` form, `break`, `again`, labels | FizzBuzz (done) |
 | 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes (done) |
 | 5a | Structs as plain values: declarations, literals (`Point{1, 2}`, `Point{}`), fields, methods with `self` | A bank account (done) |
-| 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct` of built-in types and Nido structs) | A small game with shared players and a distinct type |
+| 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct` of built-in types and Nido structs) | A small game with shared players and a distinct type (agreed) |
 | 6a | **`dotnet:` imports**: the metadata helper, metadata and the .NET view (parts 5 and 6): .NET classes, constructors with `new`, methods, properties and overloads | Reading and writing a file |
 | 6b | .NET generic types and methods (`List(string)`); warnings, with the first two (a `^` Nido type as a .NET type argument, shadowing a built-in type name); deciding about unused variables | A program using `List` and `Dictionary` |
 | 7 | Multiple files and packages: the loader (part 4); privacy across packages (capitalized types, fields and methods are visible to other packages, lowercase ones aren't); and global variables, set up by each package's `__init()` in dependency order | A multi-package project |
@@ -423,6 +423,121 @@ true true
 year 1 105000
 year 2 110250
 year 3 115762
+```
+
+### Milestone 5b: references and type names (agreed)
+
+Agreed 2026-12-23. The language decisions are in NIDO_DESIGN.md, "Types and memory" ("`^T` rules", "`&` rules", "Type names: `as`", "Aliases" and "Distinct types"), "Declarations" (`const` of a distinct type), "Procedures and methods" ("Methods") and "Printing".
+
+**In scope:** `^T` types for structs, `new T{}`, `nil`, and `==` and `!=` comparing identity; a struct holding a `^` to its own type; reading and assigning fields and calling methods through a `^T`, and `p^`; printing `^T`; `&` parameters of any type and `&x` at the call site, with what can be lent; assigning `self` as a whole in a `proc` method; aliases (`Score as int`) and distinct types (`HP as distinct int`) of built-in types and Nido structs, with their conversions, arithmetic, printing and methods, and `const`s of distinct number types; and the `func` rules for all of these (reading through `^T` and `&` is allowed, writing isn't, and `new T{}` is).
+
+**Not in scope:** `^` on .NET classes (milestone 6a) and `^T` as a .NET type argument (6b); global variables (7); `&a[3]` and arrays of references (8a); interfaces (9a); `as` for proc types (10); lending `&mp` as a `&Player` (a possible future feature).
+
+**Build order,** one commit each, tests first:
+
+1. `^T` types, `new`, `nil`, and identity `==`; structs may hold a `^` to their own type
+2. Fields and methods through `^T`, and `p^`
+3. Printing `^T`
+4. `&` parameters and `&x`, and assigning `self`
+5. Aliases (`as`)
+6. Distinct types: numbers, strings and structs, with conversions and methods
+7. The example and the docs
+
+**Target program,** to become `examples/game`:
+
+```odin
+import "core:fmt"
+
+HP as distinct int
+Score as int
+
+Pos :: struct
+	X, Y: int
+;
+
+Player :: struct
+	Name:   string
+	hp:     HP
+	pos:    Pos
+	target: ^Player // who they are fighting, or nil
+;
+
+NewPlayer :: func(name: string, hp: HP) -> ^Player
+	=> new Player{Name = name, hp = hp}
+
+Player.Alive :: func -> bool => self.hp > 0
+
+Player.Hit :: proc(damage: HP)
+	self.hp -= damage
+	if self.hp < 0 do self.hp = 0
+;
+
+Player.Attack :: proc(damage: HP)
+	if self.target == nil do return
+	self.target.Hit(damage)
+;
+
+move :: proc(p: &Pos, dx, dy: int)
+	p.X += dx
+	p.Y += dy
+;
+
+heal :: proc(hp: &HP, amount: HP)
+	hp += amount
+;
+
+Main :: proc
+	tausy := NewPlayer("Tausy", 100)
+	sam := NewPlayer("Sam", 80)
+	tausy.target = sam
+	sam.target = tausy
+	tausy.Attack(30)
+	sam.Attack(15)
+	fmt.Println(tausy.Name, tausy.hp, "-", sam.Name, sam.hp)
+
+	// Two references to the same player share it.
+	same := sam
+	same.Hit(10)
+	fmt.Println(sam.hp, same == sam, same == tausy)
+
+	// `^` copies the player out.
+	snapshot := sam^
+	sam.Hit(100)
+	fmt.Println(snapshot.hp, sam.hp, snapshot.Alive(), sam.Alive())
+
+	move(&tausy.pos, 3, 4)
+	heal(&tausy.hp, 25)
+	fmt.Println(tausy.pos, tausy.hp)
+
+	// A `::` reference always points at the same player, who can still change.
+	boss :: NewPlayer("Boss", 500)
+	boss.Hit(1)
+	fmt.Println(boss)
+	fmt.Println(snapshot)
+
+	nobody: ^Player
+	ghost := new Player{Name = "Ghost"}
+	ghost.Attack(5)
+	fmt.Println(nobody == nil, nobody, ghost.target == nil, int(ghost.hp) + 1)
+
+	// An alias is the same type under another name; a distinct type isn't.
+	s: Score = 7
+	total: int = s * 2
+	fmt.Println(total, HP(total) + tausy.hp)
+;
+```
+
+It must print:
+
+```
+Tausy 85 - Sam 50
+40 true false
+40 0 true false
+Pos{X = 3, Y = 4} 110
+new Player{Name = "Boss", hp = 499, pos = Pos{X = 0, Y = 0}, target = nil}
+Player{Name = "Sam", hp = 40, pos = Pos{X = 0, Y = 0}, target = new Player{...}}
+true nil true 1
+14 124
 ```
 
 ### Milestone 6: findings from the metadata experiment

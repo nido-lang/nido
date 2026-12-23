@@ -143,7 +143,7 @@ Indentation is never checked. A forgotten `;` is reported where the compiler fin
 - **Unused local variables are allowed** for now; whether they become an error, as in Go, or a warning is decided in milestone 6b, when warnings arrive.
 - **Immutability is shallow:** `::` locks what the variable holds. For a `^T` that is the reference: `p :: new Player{}` always points at the same player, but `p.hp = 0` and `p.Hit()` are allowed. For a plain struct the value is the whole struct, so `pt :: Point{1, 2}` can't have its fields changed, and calling a `proc` method on it (`pt.Move(1)`) is a compile error; `func` methods are fine. Deep immutability may be added later.
 - **No `&` on `::` values** for now. Read-only references (CIL `in` / `readonly ref`) are planned for later.
-- **`const` allows primitives and strings only**, matching what CIL `literal` fields support.
+- **`const` allows primitives and strings only**, matching what CIL `literal` fields support, and distinct types made from them (`const Max: HP = 100`, agreed for milestone 5b): a `const` is written in place wherever it is used, so a distinct type compiling to a struct doesn't matter.
 - **Globals initialize in dependency order, not file order.** Packages are set up first to last in import order (see Packages). Within a package, the compiler builds a graph of which of its globals each initializer reads (including through any procs or funcs it calls), sorts it, and emits the package's `__init()` in that order. Reading another package's globals is always safe, because every imported package is already set up. Declaration order never matters.
 - **Calls the compiler can't resolve are assumed to reach every possible target** in the same package and the packages it imports, never in packages that import it, since their code hasn't run yet. An interface call such as `shape.Area()` counts the reads of every matching method of every such type that satisfies the interface, and a call through a proc value counts every such proc ever used as a value. This can report a cycle that wouldn't happen at runtime; the fix is to move that setup into `Main`.
 - **Initialization cycles are a compile error**, e.g. `initialization cycle: A -> B -> A`.
@@ -245,7 +245,7 @@ Every type is a struct (a CLR value type); `^T` is for references you keep, and 
 - **A struct can't contain itself,** directly or through other structs' fields, since a plain value would have no end: "`Node` contains itself: `Node` -> `Link` -> `Node`". A link to another value of the same type needs `^T`.
 - **Literals follow Go's rules.** `Date{2026, 12, 22}` gives every field, in order. `Date{Year = 2026}` names fields, and the ones left out are zero. One literal can't mix the two forms or name a field twice. A literal can span several lines, with a trailing comma allowed. `Date{}` is the zero value.
 - **The type can be left off where it is already fixed,** following the same rule as `zero`: `{2026, 12, 22}` takes the type its surroundings expect. That is a declared type (`d: Date = {}`), the variable or field it is stored in (`a.opened = {Year = 2027}`), a parameter (`show({1, 2, 3})`), a result (`=> {owner = owner, opened = opened}`, `return {year, 12, 25}`), a field of another literal (`Account{opened = {2026, 12, 22}}`), and the other side of `==`, `!=` or `? :`. Where nothing gives it a type it is a compile error: `x := {1, 2}`, `fmt.Println({1, 2})`, `{1} == {1}`. Go allows this only inside another literal; Odin allows it wherever a type is expected, as Nido does.
-- **What can change:** a field of a variable, and of `self` in a `proc` method, can be assigned, at any depth: `a.opened.Day = 1`. A field of a `::` value, a parameter, a call result, or `self` in a `func` can't, and a `proc` method can't be called on them either. `func` methods can be called on anything. `self` itself can't be assigned, like a parameter; its fields can.
+- **What can change:** a field of a variable, and of `self` in a `proc` method, can be assigned, at any depth: `a.opened.Day = 1`. A field of a `::` value, a parameter, a call result, or `self` in a `func` can't, and a `proc` method can't be called on them either. `func` methods can be called on anything. In a `proc` method `self` can also be assigned as a whole (`self = {}`), which changes the value the method was called on, like assigning a `&` parameter (milestone 5b); in a `func` it can't.
 - **`==` and `!=` compare field by field,** in declaration order. Every struct whose fields can all be compared can be compared, which today is every struct. `p == zero` checks for the zero value.
 - **Copies:** assigning, passing and returning a struct copies the whole value.
 - **Visibility:** fields and methods follow the uppercase rule, which matters only across packages (milestone 7).
@@ -253,6 +253,8 @@ Every type is a struct (a CLR value type); `^T` is for references you keep, and 
 **`^T` rules**
 
 - Comes only from `new T{}`. `&` never produces a `^`, so no escape analysis is needed.
+- **For now `^T` is for structs only** (and .NET classes, milestone 6a): `^int` and `new int{}` are errors. `&` works with any type. Allowing `^` on other types later breaks nothing.
+- **A nil `^T`:** a `^T` starts as `nil` (`p: ^Player`), and `p == nil` or `p == zero` checks for it. Reading a field or calling a method through a nil reference is a panic, reported by the crash catch-all like division by zero.
 - `==` on `^T` compares identity; on a plain `T` it compares values.
 - Uses the CLR's own boxing: `new Player{}` boxes a `Player`, and calls through `^Player` use `unbox` to get a mutable reference to the value inside the box.
 - **`.` dereferences automatically**, as in Odin and Go: with `player: ^Player`, `player.hp` reads and `player.hp = 50` or `player.Heal(5)` changes the real player, with no copy. `player^` copies out the whole value: `snapshot := player^` is a plain `Player`.
@@ -266,6 +268,8 @@ Every type is a struct (a CLR value type); `^T` is for references you keep, and 
 - Works on locals, fields inside heap objects, and array elements: `Move(&a)`, `Move(&player.Pos)`, `Move(&points[3])`.
 - Cannot be stored in a field, array or heap value; cannot be returned; cannot be captured by a closure.
 - These limits can be loosened later without breaking existing code.
+- **Inside the proc, a `&` parameter works like the value itself, as `self` does** (agreed for milestone 5b): reading it reads the caller's value, and assigning it or its fields changes the caller's value, so `heal :: proc(hp: &HP, n: HP)` can do `hp += n`. It is the one kind of parameter that can be assigned. In a `func` it can only be read.
+- **Every call that lends writes `&`,** including passing a `&` parameter on: `move(&p, 1, 2)` inside a proc whose `p` is a `&Pos`. What can be lent is what can be assigned: a variable that can change, a field of one, a field reached through a `^T` (even a `::` one, since immutability is shallow), `p^`, a `&` parameter, and `self` in a `proc` method. A `::` value, an ordinary parameter, a loop variable, a call result and a constant can't be lent.
 
 ```odin
 Move :: proc(p: &Point, dx: f32)
@@ -351,6 +355,8 @@ Callback as proc(cmd: string) -> int
 - **`proc` methods can't be called on a conversion result,** because a conversion copies: `Player(mp).Heal(5)` would change a temporary copy, so it is a compile error, like calling a `proc` method on a copy from .NET. `func` methods are fine.
 - **`distinct` on an interface, a `^T` or a .NET class is an error.** A distinct type compiles to a struct with one field, so a distinct interface would be a struct wrapping an interface value, with no methods.
 - **`distinct` on a proc type is an error for now** (`Handler as distinct proc(cmd: string) -> int`); see "Possible future features."
+- **A distinct number works like its original number type, but only with itself** (agreed for milestone 5b, as in Go): with `HP as distinct int`, `hp + 5`, `hp - damage` (both `HP`) and `hp > 0` work and give an `HP` (or a `bool`), while `hp + n` with an `int` `n` is an error. It converts like any number type: `HP(n)`, `int(hp)`, `f64(hp)`. A distinct `string` works like a string: `+`, comparisons, and printing.
+- **A distinct type prints like its original:** an `HP` prints as `100`, and a distinct struct like the struct, under its own name.
 - Typical uses: units, and IDs of different kinds (`PlayerId` vs `ItemId`).
 
 **Not included:** Odin's `using`. Nested fields are always written in full (`e.pos.X`).
@@ -404,7 +410,7 @@ Callback as proc(cmd: string) -> int
 **Methods**
 
 - Declared with a qualified name: `Type.Name :: proc(...)`.
-- `self` is implicit and is a `&T`, so changes stick whether called on a value or through a `^T`. `self` is a reserved keyword.
+- `self` is implicit and is a `&T`, so changes stick whether called on a value or through a `^T`. Like any `&` parameter it reads as the value, and in a `proc` method it can be assigned as a whole. `self` is a reserved keyword.
 - Methods must be in the same package as the type, and a method can't share a name with a field.
 - **Nothing is implied inside a method:** another method or field of the same value is always written `self.Deposit(…)` or `self.balance`.
 - **There are no static methods,** as in Go. A proc that belongs with a type but has no value to work on, such as one that builds a value, is a package-level proc named after it: `NewAccount(…)`, called from other packages as `bank.NewAccount(…)` (see "Nido structs have no constructors"). Packages already keep names apart. `static` stays a reserved keyword, so static methods could be added later without breaking code (they were built in milestone 5a and removed on 2026-12-22, before any code relied on them).
@@ -492,6 +498,7 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 - **Decimals:** with `.` as the decimal point, never `,`, in the shortest form that reads back as exactly the same number: `62.5`, `3` for 3.0, and `0.30000000000000004` for 0.1 + 0.2. Infinity and not-a-number print as `+Inf`, `-Inf` and `NaN`. Very large and very small values switch to exponent form, following .NET's shortest round-trip format with a lowercase `e`: `1e+20`, `1e-05`. Values up to about 10¹⁵ are written out in full (`1000000`); Go switches to exponents much earlier (`1e+06`).
 - **Strings:** as they are.
 - **Structs:** the way the value would be written, with field names and strings in quotes: `Account{owner = "Tausy", opened = Date{Year = 2026, Month = 12, Day = 22}, balance = 7550, count = 3}`. A string field is written as a Nido literal: `"`, `\`, a new line, a carriage return and a tab as `\"`, `\\`, `\n`, `\r` and `\t`, any other control character as `\xHH`, and everything else as it is (`"é"` stays `"é"`). An empty struct prints as `Empty{}`.
+- **`^T`:** the struct it points to, written as it would be made: `new Player{Name = "Boss", hp = 499, pos = Pos{X = 0, Y = 0}, target = nil}`. A nil reference prints as `nil`. A `^T` inside another value prints as `new Player{...}`, without its fields, so values that refer to each other can't print forever (Go prints an address there, which .NET doesn't have). Agreed for milestone 5b.
 
 `fmt.Print` and formatted printing arrive with the real `core:fmt` package.
 
