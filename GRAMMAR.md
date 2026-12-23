@@ -331,7 +331,7 @@ ExprStmt     = Expr .
 
 - A statement starting with `const`, or with a list of names followed by `:=`, `::` or `:`, is a declaration.
 - An assignment with several targets (`a, b = b, a`) uses `=`; a compound form such as `+=` changes one variable.
-- An expression statement must be a call, and the left side of an assignment must be a variable or a field of one (`a.Opened.Day = 1`); the checker enforces both, not the grammar.
+- An expression statement must be a call, and the left side of an assignment must be a variable or a field of one (`a.opened.Day = 1`); the checker enforces both, not the grammar.
 - Declarations and assignments were added in milestone 2; `if`, `for`, `break`, `again` and setups in milestone 3; `return`, several names and `_` in milestone 4; and assignments to fields in milestone 5a.
 - `for cond` repeats while `cond` is true; a bare `for` repeats until a `break`; `for i in start ..< end` (or `..=`, optionally with `step`) counts through a range. A `for` followed by a name and `in` is a range loop.
 - A **setup** is a declaration followed by a comma at the start of an `if`, `else if` or `for` header: `if x := f(), x > 10`. Its names belong to that statement and end at its `;`; an `else if` setup's names are visible from there to the end of the chain (NIDO_DESIGN.md, "Conditions and blocks"). The parser recognizes one by a list of names followed by `:=`, `::` or `:`, which no condition can start with. A `for` with a setup must also have a condition or a range, and a setup can't be `const`. The comma-separated values run on into the condition, so the last expression is the condition (in a `for`, possibly the name that starts a range): `if a, b := f(), g(), a < b`, `for n := len(s), i in 0..<n`.

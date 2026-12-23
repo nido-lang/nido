@@ -5,14 +5,14 @@ Date :: struct
 ;
 
 Account :: struct
-	Owner:   string
-	Opened:  Date
+	owner:   string
+	opened:  Date
 	balance: i64    // in cents
 	count:   int    // transactions so far
 ;
 
 NewAccount :: func(owner: string, opened: Date) -> Account
-	=> {Owner = owner, Opened = opened}
+	=> {owner = owner, opened = opened}
 
 Account.Deposit :: proc(cents: i64)
 	self.balance += cents
@@ -30,7 +30,10 @@ Account.AddInterest :: proc(percent: i64)
 	self.Deposit(self.balance * percent / 100)
 ;
 
+Account.Owner :: func() -> string => self.owner
+Account.Opened :: func() -> Date => self.opened
 Account.Balance :: func() -> i64 => self.balance
+Account.Count :: func() -> int => self.count
 Account.IsEmpty :: func() -> bool => self.balance == 0
 
 show :: proc(a: Account) => fmt.Println(a)
@@ -41,13 +44,13 @@ Main :: proc()
 	a.Deposit(2550)
 	fmt.Println("withdrew 5000:", a.Withdraw(5000))
 	fmt.Println("too much:", a.Withdraw(1000000))
-	fmt.Println(a.Owner, "has", a.Balance(), "cents after", a.count, "transactions")
+	fmt.Println(a.Owner(), "has", a.Balance(), "cents after", a.Count(), "transactions")
 
 	// A struct is a plain value: `b` is a separate copy.
 	b := a
 	b.Deposit(100)
 	fmt.Println(a.Balance(), b.Balance(), a == b)
-	fmt.Println(a.Opened == Date{2026, 12, 22})
+	fmt.Println(a.Opened() == Date{2026, 12, 22})
 	show(a)
 
 	empty: Account

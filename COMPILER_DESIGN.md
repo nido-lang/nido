@@ -336,9 +336,9 @@ Agreed and finished 2026-12-22; the program is [examples/bank](examples/bank/mai
 6. `static` methods (built, then removed; see below)
 7. The example and the docs
 
-**Static methods were removed** after the milestone (2026-12-22). Go has none: a proc that builds a value is a package-level `NewT`, and packages already keep names apart, so `Account.Open(…)` was a second way to write `NewAccount(…)`. Adding them back later breaks no code, while removing them later would; `static` stays a reserved keyword. The target program now uses `NewAccount`.
+**Static methods were removed** after the milestone (2026-12-22). Go has none: a proc that builds a value is a package-level `NewT`, and packages already keep names apart, so `Account.Open(…)` was a second way to write `NewAccount(…)`. Adding them back later breaks no code, while removing them later would; `static` stays a reserved keyword. The target program now uses `NewAccount`. Its fields were then made lowercase, with getters (`Owner()`, `Opened()`, `Balance()`, `Count()`), the usual Go style for a type whose fields have rules to keep.
 
-**Literals without a type were added** after the milestone too (2026-12-22): `{Owner = owner, Opened = opened}` takes its type from where it is used, by the same rule as `zero`, so the target program's `NewAccount` uses one.
+**Literals without a type were added** after the milestone too (2026-12-22): `{owner = owner, opened = opened}` takes its type from where it is used, by the same rule as `zero`, so the target program's `NewAccount` uses one.
 
 **Target program,** now `examples/bank`:
 
@@ -350,14 +350,14 @@ Date :: struct
 ;
 
 Account :: struct
-	Owner:   string
-	Opened:  Date
+	owner:   string
+	opened:  Date
 	balance: i64    // in cents
 	count:   int    // transactions so far
 ;
 
 NewAccount :: func(owner: string, opened: Date) -> Account
-	=> {Owner = owner, Opened = opened}
+	=> {owner = owner, opened = opened}
 
 Account.Deposit :: proc(cents: i64)
 	self.balance += cents
@@ -375,7 +375,10 @@ Account.AddInterest :: proc(percent: i64)
 	self.Deposit(self.balance * percent / 100)
 ;
 
+Account.Owner :: func() -> string => self.owner
+Account.Opened :: func() -> Date => self.opened
 Account.Balance :: func() -> i64 => self.balance
+Account.Count :: func() -> int => self.count
 Account.IsEmpty :: func() -> bool => self.balance == 0
 
 show :: proc(a: Account) => fmt.Println(a)
@@ -386,13 +389,13 @@ Main :: proc()
 	a.Deposit(2550)
 	fmt.Println("withdrew 5000:", a.Withdraw(5000))
 	fmt.Println("too much:", a.Withdraw(1000000))
-	fmt.Println(a.Owner, "has", a.Balance(), "cents after", a.count, "transactions")
+	fmt.Println(a.Owner(), "has", a.Balance(), "cents after", a.Count(), "transactions")
 
 	// A struct is a plain value: `b` is a separate copy.
 	b := a
 	b.Deposit(100)
 	fmt.Println(a.Balance(), b.Balance(), a == b)
-	fmt.Println(a.Opened == Date{2026, 12, 22})
+	fmt.Println(a.Opened() == Date{2026, 12, 22})
 	show(a)
 
 	empty: Account
@@ -415,7 +418,7 @@ too much: false
 Tausy has 7550 cents after 3 transactions
 7550 7650 false
 true
-Account{Owner = "Tausy", Opened = Date{Year = 2026, Month = 12, Day = 22}, balance = 7550, count = 3}
+Account{owner = "Tausy", opened = Date{Year = 2026, Month = 12, Day = 22}, balance = 7550, count = 3}
 true true
 year 1 105000
 year 2 110250
@@ -482,7 +485,7 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 - **Names and scopes.** Each name refers to an entity: a variable, a constant, a proc or a type. Scopes are nested: the built-in names (`int`, `bool`, `string`), the file's top level (procs and constants, usable before their declaration, in any order), each proc's body, and each block inside it, such as an `if` branch (locals, usable only after their declaration and ending at their block's `;`). A local may shadow a top-level name. A constant defined in terms of itself is reported with its chain, `A` -> `B` -> `A`.
 - **Constants are worked out at compile time** (constant folding), with Nido's rules: division rounds toward zero, `>>` keeps the sign, and dividing by a constant zero is an error. A `const` is written in place wherever it is used and gets no local. An untyped constant next to a variable takes the variable's type, so `x + 3000000000` is an error when `x` is an `int`.
 - The side tables also record what each name refers to (`uses`), what each declaration declares (`defs`), each proc's local variables in order (`locals`), and each proc's parameters, result type (a tuple for several) and named results (`params`, `results`, `named_results`). Parameters and named results share the body's scope, as in Go.
-- **Structs.** Struct types are declared with the procs and constants, so they can be used anywhere in the file; their fields are worked out once every type is declared, and then a search through the fields reports any struct that contains itself, with its chain. A field is checked like any other value (`a.Opened.Day`); assigning one needs the variable it belongs to to be one that can change. A literal gives every field by position or some by name, never both. A literal without a type is checked like `zero`: it has no type until its surroundings give it one (`convert_zero`), and only then are its values checked against that struct. `==` and `!=` need both sides to be the same struct. Methods are added to their struct once every struct has its fields, so a method can come before its struct; one whose type isn't a struct, or whose name repeats a field or method, is reported and skipped. A method's body has `self` in its scope, a variable that can't be assigned and, in a `func`, whose fields can't change either. A `proc` method may change its value, so it can only be called on a variable that can change, or a field of one; the same check, `why_unchangeable`, decides whether a field can be assigned. Messages name a method in full, as `Account.Deposit`.
+- **Structs.** Struct types are declared with the procs and constants, so they can be used anywhere in the file; their fields are worked out once every type is declared, and then a search through the fields reports any struct that contains itself, with its chain. A field is checked like any other value (`a.opened.Day`); assigning one needs the variable it belongs to to be one that can change. A literal gives every field by position or some by name, never both. A literal without a type is checked like `zero`: it has no type until its surroundings give it one (`convert_zero`), and only then are its values checked against that struct. `==` and `!=` need both sides to be the same struct. Methods are added to their struct once every struct has its fields, so a method can come before its struct; one whose type isn't a struct, or whose name repeats a field or method, is reported and skipped. A method's body has `self` in its scope, a variable that can't be assigned and, in a `func`, whose fields can't change either. A `proc` method may change its value, so it can only be called on a variable that can change, or a field of one; the same check, `why_unchangeable`, decides whether a field can be assigned. Messages name a method in full, as `Account.Deposit`.
 - **`fmt.Println` is built into the checker and emitter.** `import "core:fmt"` only allows the name `fmt` (or its alias); no `core:fmt` package exists. While every argument is a constant, the emitter joins them with spaces at compile time and prints them with one `Console.WriteLine`. Once packages, `dotnet:` imports, `any` and variadic parameters exist (milestone 9a), `core:fmt` becomes an ordinary Nido package and the special case is removed; programs don't change.
 
 **IL conventions**
@@ -525,7 +528,7 @@ Places where the compiler doesn't yet follow the design; each says where it will
 
 Changes to the generated code that would make it faster or smaller without changing what programs do. None is needed yet; each waits until it matters.
 
-- **Build a struct literal straight into its variable** (noted 2026-12-22). A literal is always built in a hidden local and then copied (see "IL conventions"), which is what keeps `d = Date{Day = d.Year}` correct. When the literal can't read the variable it is stored in, as in a new declaration (`a := Account{Owner = "Tausy"}`), it could be built in the variable itself, saving the extra local and the copy. .NET's JIT often removes that copy already.
+- **Build a struct literal straight into its variable** (noted 2026-12-22). A literal is always built in a hidden local and then copied (see "IL conventions"), which is what keeps `d = Date{Day = d.Year}` correct. When the literal can't read the variable it is stored in, as in a new declaration (`a := Account{owner = "Tausy"}`), it could be built in the variable itself, saving the extra local and the copy. .NET's JIT often removes that copy already.
 
 ## Decisions
 
