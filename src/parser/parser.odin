@@ -438,11 +438,16 @@ parse_proc_decl :: proc(p: ^Parser, receiver: ^ast.Ident = nil, receiver_pos := 
 	}
 	d.is_func = p.tok.kind == .Func
 	next(p) // proc or func
-	if p.tok.kind != .Open_Paren {
-		error_here(p, fmt.aprintf("expected `(`, got %s", describe(p, p.tok), allocator = p.allocator))
-		return nil
-	}
-	if !parse_params(p, d) {
+	// With no parameters, the `()` may be left out: `Main :: proc`.
+	#partial switch p.tok.kind {
+	case .Open_Paren:
+		if !parse_params(p, d) {
+			return nil
+		}
+	case .Arrow, .Fat_Arrow, .Newline:
+		d.params = make([dynamic]^ast.Param, p.allocator)
+	case:
+		error_here(p, fmt.aprintf("expected `(`, `->`, `=>` or a new line after `%s`, got %s", "func" if d.is_func else "proc", describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
 	d.results = make([dynamic]^ast.Param, p.allocator)

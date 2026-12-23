@@ -247,7 +247,7 @@ import "core:fmt"
 
 const TaxRate := 0.25
 
-Main :: proc()
+Main :: proc
 	for quantity in 1..=4
 		total := 12.5 * f64(quantity) * (1 + TaxRate)
 		if quantity == 3 do again
@@ -280,7 +280,7 @@ The optional identifier is an alias (`import netutils "net/utils"`). The string 
 
 ```
 TopLevelDecl = ProcDecl | StructDecl | VarDecl .
-ProcDecl     = [ identifier "." ] identifier "::" ( "proc" | "func" ) Signature [ "->" Results ] ( Block | "=>" Expr ) .
+ProcDecl     = [ identifier "." ] identifier "::" ( "proc" | "func" ) [ Signature ] [ "->" Results ] ( Block | "=>" Expr ) .
 Results      = Type | "(" Type { "," Type } [ "," ] ")"
              | "(" ParamGroup { "," ParamGroup } [ "," ] ")" .
 Signature    = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
@@ -295,6 +295,7 @@ FieldGroup   = identifier { "," identifier } ":" Type .
 Type         = identifier .
 ```
 
+- A proc with no parameters may leave out the `()`: `Main :: proc` is the same as `Main :: proc()`, and `Account.Owner :: func -> string => self.owner` as `func() -> string`. After `proc` or `func`, the parser expects `(`, `->`, `=>` or a new line. A proc or func literal (milestone 10) may leave out the `()` only before `=>` (`proc => count += 1`); one with a block body always writes them.
 - Parameters that share a type are grouped: `proc(a, b: int, label: string)`. Inside the parentheses newlines are skipped, as in a call, and a trailing comma is allowed. `-> Type` gives the proc a result, and `-> (int, string)` several; one type in parentheses is the same as without them. Results can be named, all or none, grouped like parameters: `-> (q, r: int)`, `-> (n: int)`. The parser tells names from types by the `:` after the first names. `=> Expr` is an expression body, written on the declaration's line (or after a line break following `=>`); it returns the expression's value, or just runs it if it is a call that returns nothing.
 - A `VarDecl` declares a variable (`x := 5`, `x: int = 5`, `x: int`), an immutable variable (`x :: 5`, `x: int : 5`) or a constant (`const x := 5`, `const x: int = 5`). `x : = 5` and `x : : 5` are the same as `x := 5` and `x :: 5`. A constant must have a value and can't use `::`. With `x: int` and no value, the variable starts at its type's zero value.
 - A declaration can have several names: `a, b := 1, "x"`, `a, b: int = 1, 2`, `a, b: int`. Each name gets the value in the same position, or, with a single call that has several results, the result in the same position: `q, r := divmod(a, b)`. A constant has one name. `_` stands for a value that is thrown away (NIDO_DESIGN.md, "Parameters and results").

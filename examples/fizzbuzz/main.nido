@@ -1,6 +1,6 @@
 import "core:fmt"
 
-Main :: proc()
+Main :: proc
 	// FizzBuzz, 1 to 15
 	for i in 1..=15
 		if i % 15 == 0

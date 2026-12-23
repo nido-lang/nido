@@ -812,6 +812,19 @@ literals_without_a_type :: proc(t: ^testing.T) {
 }
 
 @(test)
+procs_without_parameters_drop_the_parens :: proc(t: ^testing.T) {
+	// `proc` and `proc()` mean the same; the tree is the same either way.
+	expect_ast(t, "Main :: proc\n\tf()\n;", "(file (proc Main (call f)))")
+	expect_ast(t, "Main :: proc()\n\tf()\n;", "(file (proc Main (call f)))")
+	expect_ast(t, "two :: func -> int => 2", "(file (func two (result int) (=> 2)))")
+	expect_ast(t, "Log :: proc => f()", "(file (proc Log (=> (call f))))")
+	expect_ast(t, "Account.Owner :: func -> string => self.owner", "(file (func Account.Owner (result string) (=> (. self owner))))")
+	expect_ast(t, "pair :: func -> (int, int)\n\treturn 1, 2\n;", "(file (func pair (results int int) (return 1 2)))")
+	expect_message(t, "Main :: proc 5\n;", 1, 14, "expected `(`, `->`, `=>` or a new line after `proc`, got `5`")
+	expect_message(t, "Main :: func x\n;", 1, 14, "expected `(`, `->`, `=>` or a new line after `func`, got `x`")
+}
+
+@(test)
 method_declarations :: proc(t: ^testing.T) {
 	// Trees: (proc Type.Name …), like any other proc; `self` is a name.
 	expect_ast(t, "Account.Deposit :: proc(cents: i64)\n\tself.balance += cents\n\tself.Log()\n;",

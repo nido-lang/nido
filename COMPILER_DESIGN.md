@@ -62,7 +62,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 8a | Slices and fixed arrays; `rune`, `len`, `append`, `min`, `max`; loops over strings and slices; `u8"…"` strings; .NET methods that take or return arrays | A Caesar cipher |
 | 8b | Maps and loops over them, enums and `.Name`, `switch` (with setups) | Word count |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), and `core:fmt` as a real Nido package (revisit when decimals switch to exponent form; see "Decisions") | Shapes behind an interface |
-| 9b | Errors as values, `or_return`, `or_else`, `try`, `defer` (Go's rules), `Main :: proc() -> Error` | A config file parser |
+| 9b | Errors as values, `or_return`, `or_else`, `try`, `defer` (Go's rules), `Main :: proc -> Error` | A config file parser |
 | 10 | Proc values, closures and procedure groups | Sorting with a callback |
 
 - **The checker arrives in milestone 2** because the emitter can't write IL for anything past string literals without types: `a + b` is the `add` instruction for numbers but `String.Concat` for strings, `fmt.Println(x)` calls a different `WriteLine` for each type, and .NET requires every local's type up front. It starts small and each later milestone adds its own rules.
@@ -86,7 +86,7 @@ import "core:fmt"
 
 const TaxRate := 0.25
 
-Main :: proc()
+Main :: proc
 	// Numbers and arithmetic
 	a := 17
 	b := 5
@@ -138,7 +138,7 @@ Agreed and finished 2026-12-21; the program is [examples/fizzbuzz](examples/fizz
 ```odin
 import "core:fmt"
 
-Main :: proc()
+Main :: proc
 	// FizzBuzz, 1 to 15
 	for i in 1..=15
 		if i % 15 == 0
@@ -220,14 +220,14 @@ Agreed and finished 2026-12-22; the program is [examples/primes](examples/primes
 
 **In scope:** parameters, including grouped ones (`a, b: int`); results with `->`, one or several, named or not; `return`, including a bare `return` with named results; `func` and its checks (it may call only `func`s, and its results can't be ignored); `=>` bodies, with return type inference for private, non-recursive procs; declarations and assignments with several names (`a, b := 1, 2`, `a, b = b, a`, Go's rule that a `:=` with several names needs at least one new one); `_`; the missing-`return` check; and calls between procs in any order, including recursion.
 
-**Not in scope:** methods and `self` (milestone 5a) and `&` parameters (5b); how `defer` interacts with named results (decided in the plan review: as in Go; built in 9b); `Main :: proc() -> Error` (milestone 9b); proc values and procedure groups (milestone 10).
+**Not in scope:** methods and `self` (milestone 5a) and `&` parameters (5b); how `defer` interacts with named results (decided in the plan review: as in Go; built in 9b); `Main :: proc -> Error` (milestone 9b); proc values and procedure groups (milestone 10).
 
 **Target program,** now `examples/primes`:
 
 ```odin
 import "core:fmt"
 
-Main :: proc()
+Main :: proc
 	// Recursive and iterative Fibonacci
 	for i in 0..<10 do fmt.Println("fib", i, fib(i), fib_fast(i))
 	fmt.Println("fib 40:", fib_fast(40))
@@ -375,15 +375,15 @@ Account.AddInterest :: proc(percent: i64)
 	self.Deposit(self.balance * percent / 100)
 ;
 
-Account.Owner :: func() -> string => self.owner
-Account.Opened :: func() -> Date => self.opened
-Account.Balance :: func() -> i64 => self.balance
-Account.Count :: func() -> int => self.count
-Account.IsEmpty :: func() -> bool => self.balance == 0
+Account.Owner :: func -> string => self.owner
+Account.Opened :: func -> Date => self.opened
+Account.Balance :: func -> i64 => self.balance
+Account.Count :: func -> int => self.count
+Account.IsEmpty :: func -> bool => self.balance == 0
 
 show :: proc(a: Account) => fmt.Println(a)
 
-Main :: proc()
+Main :: proc
 	a := NewAccount("Tausy", Date{2026, 12, 22})
 	a.Deposit(10000)
 	a.Deposit(2550)

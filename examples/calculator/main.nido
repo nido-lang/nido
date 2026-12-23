@@ -2,7 +2,7 @@ import "core:fmt"
 
 const TaxRate := 0.25
 
-Main :: proc()
+Main :: proc
 	// Numbers and arithmetic
 	a := 17
 	b := 5

@@ -155,7 +155,7 @@ Indentation is never checked. A forgotten `;` is reported where the compiler fin
 A package is a folder: its types live in a .NET namespace named after its path, and its free procs and globals live on a static class with that same full name (`combat` → namespace `Game.Combat` for its types, class `Game.Combat` for its procs and globals).
 
 - **No package line.** The folder name is the package name, with no way to override it, so the import path, the compiled name and the name used in code always agree. Two imported packages with the same name are told apart with an import alias, as in Odin: `import netutils "net/utils"`, then `netutils.Send()`.
-- **No `package main`.** A Main proc in the root package makes a runnable program: a .dll plus .runtimeconfig.json, run with dotnet (a native launcher can be added later). It must be `Main :: proc()`, with no parameters and no results; from milestone 9b it may also be `Main :: proc() -> Error`, and a returned error is printed to stderr and exits with code 1. Building without `Main` is an error for now: nothing outside Nido can use a Nido .dll (interop is one-way and Nido libraries are shared as source), and nothing would run its packages' `__init()`s. A library .dll may come later, with exports. `nido check` type-checks code without needing `Main`, so library authors can verify their library compiles.
+- **No `package main`.** A Main proc in the root package makes a runnable program: a .dll plus .runtimeconfig.json, run with dotnet (a native launcher can be added later). It must be `Main :: proc`, with no parameters and no results; from milestone 9b it may also be `Main :: proc -> Error`, and a returned error is printed to stderr and exits with code 1. Building without `Main` is an error for now: nothing outside Nido can use a Nido .dll (interop is one-way and Nido libraries are shared as source), and nothing would run its packages' `__init()`s. A library .dll may come later, with exports. `nido check` type-checks code without needing `Main`, so library authors can verify their library compiles.
 - **One assembly.** Every package compiles into the program's single assembly, in line with the build model under Compiler architecture.
 - **Folder names must be valid identifiers.** A folder such as `my-utils` or `2d` is a compile error. This includes library folders under `lib/`, whose names are typed in code.
 - **The project folder is the exception.** Its name only appears in compiled names and stack traces, never in code, so it is converted automatically: dashes and spaces are removed and each word is capitalized (`nido-game` → `NidoGame`). If the result still isn't valid (`2d-shooter` starts with a digit), it is an error asking you to rename the folder.
@@ -207,7 +207,7 @@ NewPlayer :: proc(name: string) -> Player
 // game/game.nido
 import "combat"
 
-Main :: proc()
+Main :: proc
 	p := combat.NewPlayer("Tausy")   // Game.Combat.NewPlayer
 	p.Heal(20)
 ;
@@ -331,20 +331,20 @@ Callback as proc(cmd: string) -> int
 
 - **Why `as`:** with `::`, a proc type and the header of a proc with a body looked the same (`Compare :: proc(a, b: int) -> bool` could be either, until a `;` many lines later). Now a `proc` or `func` after `Name ::` always has a body (or a `=>` body), and the parser decides from the token after the name, `::` or `as`. Rejected alternatives: `Callback : proc : (cmd: string) -> int`, which gives the type slot of `name : type : value` a different meaning; `Callback : typeid : proc(...)`, which is wordy; and marking a type with a `;` on the header line, which would let a single line break decide between a type and an empty proc and give `;` a third meaning.
 - **`as` is allowed at the top level only.**
-- **Interface members keep `Area :: func() -> f64`.** They are method signatures inside a block, not type declarations, so they aren't ambiguous.
+- **Interface members keep `Area :: func -> f64`.** They are method signatures inside a block, not type declarations, so they aren't ambiguous.
 - **`MyInt :: int` is an error**, because `int` is an existing type. The parser sees `int` as an ordinary name, so the checker reports it: "expected a value after `::`, got the type `int`." **`Meters :: distinct f64` is an error** too, reported by the parser like any other unexpected token: "expected a value, `struct`, `enum` or `interface` after `::`, got `distinct`."
 
 **Aliases**
 
 - **Plain `as` is an alias:** the same type under a second name, so `MyPlayer` and `Player` can be used interchangeably. The CLR has no aliases, so an alias exists only in the compiler.
 - **Aliases of interfaces and of proc types are allowed** (`MyShape as Shape`, `Callback as proc(cmd: string) -> int`).
-- **Methods can't be declared through an alias.** With `MyPlayer as Player`, `MyPlayer.Heal :: proc()` is an error; every method is declared under its type's own name.
+- **Methods can't be declared through an alias.** With `MyPlayer as Player`, `MyPlayer.Heal :: proc` is an error; every method is declared under its type's own name.
 
 **Distinct types**
 
 - `Meters as distinct f64` makes a new type with the same representation as `f64` that can't be mixed with it, or with another distinct type like `Seconds`, without an explicit conversion (`f64(d)`).
 - It always compiles to a struct with one field of the underlying type. The .NET optimizer treats such a struct almost exactly like the field itself, and an array of `Meters` takes the same memory as an array of `f64`, so it costs essentially nothing at runtime.
-- Because it is a real type, a distinct type can have methods and satisfy interfaces, as in Go's `type Celsius float64` with a `String()` method: `Celsius as distinct f64`, then `Celsius.String :: func() -> string => ...`. (.NET can't attach methods to a built-in type such as `double`.)
+- Because it is a real type, a distinct type can have methods and satisfy interfaces, as in Go's `type Celsius float64` with a `String()` method: `Celsius as distinct f64`, then `Celsius.String :: func -> string => ...`. (.NET can't attach methods to a built-in type such as `double`.)
 - **Methods can be added to a distinct type by the package that declares it**, whichever package the original comes from: `MyPlayer as distinct combat.Player` in your package can have its own methods, and `combat.Player` is unchanged. A distinct type satisfies interfaces only through its own methods.
 - **A distinct struct keeps the original's fields but not its methods.** `MyPlayer as distinct Player` has `mp.Name` but starts with no methods, as in Go. `mp.Heal(5)` is an error, and for now there is no way to lend `&mp` as a `&Player`; to use `Player`'s methods, convert to a `Player` value.
 - **Converting between a distinct type and its original is explicit and copies the value:** `Player(mp)`, `MyPlayer(p)`. Converting a `^MyPlayer` to a `^Player` makes a new box holding a copy, so the two references don't share changes.
@@ -387,6 +387,7 @@ Callback as proc(cmd: string) -> int
 - **A proc with results must end in a `return`**, or in a statement that can't finish normally: an `if`/`else` whose every branch ends that way, or a `for` with no condition and no `break` out of it. Otherwise it is an error ("missing `return` at the end of `f`"). This is Go's rule, so ported code needs no change.
 - **A `proc`'s results may be ignored:** calling it as a statement is fine. **Ignoring a `func`'s results is an error**, since a `func` has no side effects and the call could do nothing.
 - **`_` discards a value:** `q, _ := divmod(a, b)`, `_ = f()`, `for _ in 0..<n`. It can be assigned to but never read, and is never declared, so `a, _ := f()` still needs `a` to be new.
+- **A proc with no parameters may leave out the `()`:** `Main :: proc` and `Account.Owner :: func -> string => self.owner`. `proc()` means the same and is still allowed; the short form is the one used in examples. A call always has its parentheses (`a.Owner()`). **A proc or func literal** (milestone 10) may leave them out only before `=>`: `button.OnClick(proc => count += 1)`. One with a block body always writes them, `button.OnClick(proc()` followed by the block, since a bare `proc` or `func` ending a line inside a call reads oddly.
 
 **One-line bodies**
 
@@ -430,7 +431,7 @@ Callback as proc(cmd: string) -> int
 - They reuse the overload resolution the compiler already needs for .NET methods and constructors.
 
 ```odin
-Circle.Area :: func() -> f64 => 3.14159 * self.Radius * self.Radius
+Circle.Area :: func -> f64 => 3.14159 * self.Radius * self.Radius
 
 Circle.Grow :: proc(by: f64)
 	self.Radius += by
@@ -446,7 +447,7 @@ Interfaces are implicit: a type satisfies one just by having the matching method
 - **Compiles to ordinary CLR interfaces.** For types in your own assembly, the compiler adds a `: Interface` declaration to each type for every interface in the program that the type matches. Every build is the whole program, so this is checked once per build, and runtime checks ("is this a `Shape`?") always give the right answer.
 - **Foreign types** (from other assemblies) get a generated adapter class that forwards calls.
 - **Private methods belong to their package (Go's rule).** A lowercase interface method such as `area` in package `geo` can only be satisfied by types in `geo`; a type in another package with its own lowercase `area` does not match, because the two are different names spelled the same. This lets a package seal an interface so only its own types can implement it.
-- **Purity can be required:** if an interface declares `Area :: func() -> f64`, implementations must be `func`s.
+- **Purity can be required:** if an interface declares `Area :: func -> f64`, implementations must be `func`s.
 - **Values vs references:** with CLR boxing, a `^T` already *is* an interface object, so `s: Shape = p` reuses the same box and changes are shared. Putting a plain `T` into an interface stores a copy.
 - **`==` on interface values means "same object."** This covers `err == nil`, sentinel errors (`err == EndOfFile`, one shared `^T` error) and two interface values holding the same `^T`. A plain value put into two interface values makes two separate copies, which are not equal; to compare contents, take the values out and compare them directly. Unlike Go, which compares contents here, Nido can't tell at runtime whether a box came from `new T{}` or from a plain value. When an adapter wraps a .NET object, `==` compares the wrapped objects, so wrapping the same object twice still counts as equal.
 - Interface methods use the same `Name :: func/proc(...)` form, without a body.
@@ -454,8 +455,8 @@ Interfaces are implicit: a type satisfies one just by having the matching method
 
 ```odin
 Shape :: interface
-	Area :: func() -> f64
-	Name :: func() -> string
+	Area :: func -> f64
+	Name :: func -> string
 ;
 
 c := new Circle{}
@@ -500,7 +501,7 @@ Errors are values returned in tuples, as in Go and Odin; the language has no `Re
 
 ```odin
 Error :: interface
-	Message :: func() -> string
+	Message :: func -> string
 ;
 
 age, err := ParseAge(input)
@@ -584,7 +585,7 @@ The CLR's rules are binding; interop is one-way, so Nido code is lowered however
 import "core:fmt"
 
 Shape :: interface
-	Area :: func() -> f64
+	Area :: func -> f64
 ;
 
 Circle :: struct
@@ -592,9 +593,9 @@ Circle :: struct
 	hits:   int
 ;
 
-Circle.Area :: func() -> f64 => 3.14159 * self.Radius * self.Radius
+Circle.Area :: func -> f64 => 3.14159 * self.Radius * self.Radius
 
-Circle.Hit :: proc()
+Circle.Hit :: proc
 	self.hits += 1
 ;
 
@@ -602,7 +603,7 @@ NewCircle :: func(radius: f64) -> Circle => Circle{Radius = radius}
 
 add :: func(x, y: int) => x + y
 
-Main :: proc()
+Main :: proc
 	c := new Circle{}
 	c.Radius = 2
 	c.Hit()
