@@ -1,12 +1,12 @@
 import "core:fmt"
 
-Main :: proc
+Main :: proc()
 	fmt.Println("Hello!")
 	Greet()
 	fmt.Println("a", "b", `raw\text`, "é 😀")
 	fmt.Println()
 ;
 
-Greet :: proc
+Greet :: proc()
 	fmt.Println("Welcome to Nido")
 ;

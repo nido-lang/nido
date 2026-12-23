@@ -5,7 +5,7 @@ Nido (NEE-doh) is a programming language with Odin-style syntax that compiles to
 ```odin
 import "core:fmt"
 
-Main :: proc
+Main :: proc()
 	fmt.Println("Hello!")
 ;
 ```

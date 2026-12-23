@@ -448,16 +448,19 @@ parse_proc_decl :: proc(p: ^Parser, receiver: ^ast.Ident = nil, receiver_pos := 
 	}
 	d.is_func = p.tok.kind == .Func
 	next(p) // proc or func
-	// With no parameters, the `()` may be left out: `Main :: proc`.
+	// With no parameters and an `=>` body, the `()` may be left out:
+	// `Owner :: func -> string => self.owner`. A block body always has it.
+	no_parens := false
 	#partial switch p.tok.kind {
 	case .Open_Paren:
 		if !parse_params(p, d) {
 			return nil
 		}
-	case .Arrow, .Fat_Arrow, .Newline:
+	case .Arrow, .Fat_Arrow:
 		d.params = make([dynamic]^ast.Param, p.allocator)
+		no_parens = true
 	case:
-		error_here(p, fmt.aprintf("expected `(`, `->`, `=>` or a new line after `%s`, got %s", "func" if d.is_func else "proc", describe(p, p.tok), allocator = p.allocator))
+		error_here(p, fmt.aprintf("expected `(`, `->` or `=>` after `%s`, got %s", "func" if d.is_func else "proc", describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
 	d.results = make([dynamic]^ast.Param, p.allocator)
@@ -488,6 +491,10 @@ parse_proc_decl :: proc(p: ^Parser, receiver: ^ast.Ident = nil, receiver_pos := 
 	full_name := d.name.name
 	if receiver != nil {
 		full_name = fmt.aprintf("%s.%s", receiver.name, d.name.name, allocator = p.allocator)
+	}
+	if no_parens {
+		error_here(p, fmt.aprintf("`%s` has no `()`, so its body must start with `=>`", full_name, allocator = p.allocator))
+		return nil
 	}
 	d.body = parse_block(p, fmt.aprintf("the body of `%s`", full_name, allocator = p.allocator), d.pos)
 	if d.body == nil {

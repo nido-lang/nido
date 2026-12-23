@@ -155,7 +155,7 @@ Indentation is never checked. A forgotten `;` is reported where the compiler fin
 A package is a folder: its types live in a .NET namespace named after its path, and its free procs and globals live on a static class with that same full name (`combat` → namespace `Game.Combat` for its types, class `Game.Combat` for its procs and globals).
 
 - **No package line.** The folder name is the package name, with no way to override it, so the import path, the compiled name and the name used in code always agree. Two imported packages with the same name are told apart with an import alias, as in Odin: `import netutils "net/utils"`, then `netutils.Send()`.
-- **No `package main`.** A Main proc in the root package makes a runnable program: a .dll plus .runtimeconfig.json, run with dotnet (a native launcher can be added later). It must be `Main :: proc`, with no parameters and no results; from milestone 9b it may also be `Main :: proc -> Error`, and a returned error is printed to stderr and exits with code 1. Building without `Main` is an error for now: nothing outside Nido can use a Nido .dll (interop is one-way and Nido libraries are shared as source), and nothing would run its packages' `__init()`s. A library .dll may come later, with exports. `nido check` type-checks code without needing `Main`, so library authors can verify their library compiles.
+- **No `package main`.** A Main proc in the root package makes a runnable program: a .dll plus .runtimeconfig.json, run with dotnet (a native launcher can be added later). It must be `Main :: proc()`, with no parameters and no results; from milestone 9b it may also be `Main :: proc() -> Error`, and a returned error is printed to stderr and exits with code 1. Building without `Main` is an error for now: nothing outside Nido can use a Nido .dll (interop is one-way and Nido libraries are shared as source), and nothing would run its packages' `__init()`s. A library .dll may come later, with exports. `nido check` type-checks code without needing `Main`, so library authors can verify their library compiles.
 - **One assembly.** Every package compiles into the program's single assembly, in line with the build model under Compiler architecture.
 - **Folder names must be valid identifiers.** A folder such as `my-utils` or `2d` is a compile error. This includes library folders under `lib/`, whose names are typed in code.
 - **The project folder is the exception.** Its name only appears in compiled names and stack traces, never in code, so it is converted automatically: dashes and spaces are removed and each word is capitalized (`nido-game` → `NidoGame`). If the result still isn't valid (`2d-shooter` starts with a digit), it is an error asking you to rename the folder.
@@ -170,7 +170,7 @@ A package is a folder: its types live in a .NET namespace named after its path, 
 | --- | --- |
 | folder `game/combat/` | namespace `Game.Combat` |
 | `Player :: struct` | type `Game.Combat.Player` |
-| `Player.Heal :: proc` | instance method on `Player` |
+| `Player.Heal :: proc()` | instance method on `Player` |
 | package-level proc or func | static method on the package class `Game.Combat` |
 | package-level global | static field on the package class |
 | package initialization | static `__init()` on the package class |
@@ -207,7 +207,7 @@ NewPlayer :: proc(name: string) -> Player
 // game/game.nido
 import "combat"
 
-Main :: proc
+Main :: proc()
 	p := combat.NewPlayer("Tausy")   // Game.Combat.NewPlayer
 	p.Heal(20)
 ;
@@ -342,7 +342,7 @@ Callback as proc(cmd: string) -> int
 
 - **Plain `as` is an alias:** the same type under a second name, so `MyPlayer` and `Player` can be used interchangeably. The CLR has no aliases, so an alias exists only in the compiler.
 - **Aliases of interfaces and of proc types are allowed** (`MyShape as Shape`, `Callback as proc(cmd: string) -> int`).
-- **Methods can't be declared through an alias.** With `MyPlayer as Player`, `MyPlayer.Heal :: proc` is an error; every method is declared under its type's own name.
+- **Methods can't be declared through an alias.** With `MyPlayer as Player`, `MyPlayer.Heal :: proc()` is an error; every method is declared under its type's own name.
 
 **Distinct types**
 
@@ -393,7 +393,7 @@ Callback as proc(cmd: string) -> int
 - **A proc with results must end in a `return`**, or in a statement that can't finish normally: an `if`/`else` whose every branch ends that way, or a `for` with no condition and no `break` out of it. Otherwise it is an error ("missing `return` at the end of `f`"). This is Go's rule, so ported code needs no change.
 - **A `proc`'s results may be ignored:** calling it as a statement is fine. **Ignoring a `func`'s results is an error**, since a `func` has no side effects and the call could do nothing.
 - **`_` discards a value:** `q, _ := divmod(a, b)`, `_ = f()`, `for _ in 0..<n`. It can be assigned to but never read, and is never declared, so `a, _ := f()` still needs `a` to be new.
-- **A proc with no parameters may leave out the `()`:** `Main :: proc` and `Account.Owner :: func -> string => self.owner`. `proc()` means the same and is still allowed; the short form is the one used in examples. A call always has its parentheses (`a.Owner()`). **A proc or func literal** (milestone 10) may leave them out only before `=>`: `button.OnClick(proc => count += 1)`. One with a block body always writes them, `button.OnClick(proc()` followed by the block, since a bare `proc` or `func` ending a line inside a call reads oddly.
+- **A proc or func with no parameters and an `=>` body may leave out the `()`:** `Account.Owner :: func -> string => self.owner`, `Log :: proc => fmt.Println("hi")`. `func() -> string` means the same and is still allowed; the short form is the one used in examples. **A block body always has the `()`**, `Main :: proc()`, since a bare `proc` or `func` ending a line reads oddly; without them the parser reports that the body must start with `=>`. The same goes for proc and func literals (milestone 10): `button.OnClick(proc => count += 1)`, but `button.OnClick(proc()` followed by a block. Signatures with no body, such as interface members (`Area :: func -> f64`), may leave them out. A call always has its parentheses (`a.Owner()`).
 
 **One-line bodies**
 
@@ -603,7 +603,7 @@ Circle :: struct
 
 Circle.Area :: func -> f64 => 3.14159 * self.Radius * self.Radius
 
-Circle.Hit :: proc
+Circle.Hit :: proc()
 	self.hits += 1
 ;
 
@@ -611,7 +611,7 @@ NewCircle :: func(radius: f64) -> Circle => Circle{Radius = radius}
 
 add :: func(x, y: int) => x + y
 
-Main :: proc
+Main :: proc()
 	c := new Circle{}
 	c.Radius = 2
 	c.Hit()

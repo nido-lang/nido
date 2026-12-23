@@ -1,6 +1,6 @@
 import "core:fmt"
 
-Main :: proc
+Main :: proc()
 	// Recursive and iterative Fibonacci
 	for i in 0..<10 do fmt.Println("fib", i, fib(i), fib_fast(i))
 	fmt.Println("fib 40:", fib_fast(40))

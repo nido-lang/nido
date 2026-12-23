@@ -1254,7 +1254,7 @@ NewPlayer :: func(name: string) -> ^Player => new {Name = name}
 
 same :: func(a, b: ^Player) -> bool => a == b
 
-Main :: proc
+Main :: proc()
 	a := NewPlayer("Tausy")
 	b := NewPlayer("Tausy")
 	c := a
@@ -1316,7 +1316,7 @@ rename :: proc(p: ^Player, name: string)
 	p.Name = name
 ;
 
-Main :: proc
+Main :: proc()
 	a := new Player{Name = "A", hp = 100}
 	b := new Player{Name = "B", hp = 80}
 	a.target = b
@@ -1363,7 +1363,7 @@ Player :: struct
 	hp: int
 ;
 
-Main :: proc
+Main :: proc()
 	p: ^Player
 	fmt.Println("before")
 	fmt.Println(p.hp)
