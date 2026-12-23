@@ -1682,3 +1682,85 @@ Main :: proc()
 	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
 	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
 }
+
+@(test)
+build_and_run_distinct_types :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+HP as distinct int
+Small as distinct u8
+Meters as distinct f64
+Name as distinct string
+Mine as distinct Player
+Armor as distinct HP
+
+Player :: struct
+	Name: string
+	hp:   HP
+	tag:  Name
+;
+
+const Max: HP = 500
+
+HP.Double :: func -> HP => self * 2
+HP.Heal :: proc(n: HP)
+	self += n
+	if self > Max do self = Max
+;
+
+Name.Shout :: func -> Name => self + "!"
+
+Mine.Hp :: func -> HP => self.hp
+
+heal :: proc(hp: &HP, n: HP) => hp.Heal(n)
+
+Main :: proc()
+	hp: HP = 100
+	damage := HP(30)
+	hp -= damage
+	hp = hp * 2 + 5
+	n := int(hp) + 1
+	fmt.Println(hp, n, -hp, hp % 7, hp << 1, hp > 0, hp == 145, hp == zero, Max - 1)
+
+	s: Small = 250
+	s += 10
+	m := Meters(n) / 2.5
+	fmt.Println(s, m, HP(m), f64(m) * 2)
+
+	hp.Heal(3)
+	heal(&hp, 1000)
+	total: HP
+	for i in HP(1)..=4 do total += i
+	fmt.Println(hp, hp.Double(), total)
+
+	name: Name = "Sam"
+	name = name + "!"
+	plain := string(name)
+	fmt.Println(name, name == "Sam!", "a" < name, name.Shout(), Name(plain) == name, plain)
+
+	p := Player{Name = "A", hp = 7, tag = "x"}
+	mine := Mine(p)
+	mine.hp += 1
+	back := Player(mine)
+	fmt.Println(mine, back, mine.Hp(), back == p, Mine(back) == mine)
+
+	r := new Mine{Name = "R"}
+	r.hp = r.Hp() + 2
+	a: Armor = 3
+	fmt.Println(r, HP(a) + hp, a)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "145 146 -145 5 290 true true false 499\n" +
+		"4 58.4 58 116.8\n" +
+		"500 1000 10\n" +
+		"Sam! true false Sam!! true Sam!\n" +
+		"Mine{Name = \"A\", hp = 8, tag = \"x\"} Player{Name = \"A\", hp = 8, tag = \"x\"} 8 false true\n" +
+		"new Mine{Name = \"R\", hp = 2, tag = \"\"} 503 3\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}

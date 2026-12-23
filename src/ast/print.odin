@@ -41,7 +41,7 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 	case ^Alias_Decl:
 		strings.write_string(b, "(as ")
 		strings.write_string(b, d.name.name)
-		strings.write_byte(b, ' ')
+		strings.write_string(b, " distinct " if d.is_distinct else " ")
 		write_expr(b, d.type)
 		strings.write_byte(b, ')')
 	case ^Proc_Decl:

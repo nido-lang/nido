@@ -97,6 +97,10 @@ emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator 
 		write_struct(&e, t)
 		strings.write_byte(&e.b, '\n')
 	}
+	for t in info.distincts {
+		write_wrapper(&e, t)
+		strings.write_byte(&e.b, '\n')
+	}
 	write_class_open(&e)
 	first := true
 	for decl in file.decls {
@@ -230,6 +234,53 @@ write_struct :: proc(e: ^Emitter, t: ^checker.Type) {
 	strings.write_string(&e.b, "}\n")
 }
 
+// write_wrapper writes a distinct number or string as a .NET value type
+// holding one value, which works like the value itself
+// (NIDO_DESIGN.md, "Distinct types"), and its methods.
+write_wrapper :: proc(e: ^Emitter, t: ^checker.Type) {
+	ty := il_type(e, t)
+	inner := il_kind_type(e, t)
+	fmt.sbprintf(&e.b, ".class %s sequential ansi sealed beforefieldinit ", "public" if is_public(t.name) else "private")
+	write_type_name(e, t)
+	strings.write_string(&e.b, "\n  extends [System.Runtime]System.ValueType\n{\n")
+	fmt.sbprintf(&e.b, "  .field assembly %s 'value'\n\n", inner)
+	fmt.sbprintf(&e.b, "  .method public hidebysig specialname rtspecialname instance void .ctor(%s v) cil managed\n  {{\n", inner)
+	fmt.sbprintf(&e.b, "    .maxstack 8\n    ldarg.0\n    ldarg.1\n    stfld %s %s::'value'\n    ret\n  }}\n", inner, ty)
+	for m in t.methods {
+		strings.write_byte(&e.b, '\n')
+		write_method(e, m)
+	}
+	strings.write_string(&e.b, "}\n")
+}
+
+// unwrap replaces a distinct number or string on the stack with the value
+// inside it; any other value is left as it is.
+unwrap :: proc(e: ^Emitter, t: ^checker.Type) {
+	if checker.is_wrapped(t) {
+		opf(e, 0, "ldfld %s %s::'value'", il_kind_type(e, t), il_type(e, t))
+	}
+}
+
+// wrap replaces the value on the stack with a distinct number or string
+// holding it, when `t` is one.
+wrap :: proc(e: ^Emitter, t: ^checker.Type) {
+	if checker.is_wrapped(t) {
+		opf(e, 0, "newobj instance void %s::.ctor(%s)", il_type(e, t), il_kind_type(e, t))
+	}
+}
+
+// write_base pushes an expression's value; for a distinct number or string,
+// the value inside it, ready for an operator.
+write_base :: proc(e: ^Emitter, expr: ast.Expr) {
+	t := checker.type_of(e.info, expr)
+	if value, is_constant := checker.value_of(e.info, expr); is_constant {
+		write_constant(e, value, t, inner = true)
+		return
+	}
+	write_expr(e, expr)
+	unwrap(e, t)
+}
+
 // write_type_name writes a struct's full name: `'Bank'.'Date'`.
 write_type_name :: proc(e: ^Emitter, t: ^checker.Type) {
 	write_name(e, e.name)
@@ -355,6 +406,15 @@ write_entry :: proc(e: ^Emitter) {
 
 // il_type is a Nido type's name in IL.
 il_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	if checker.is_wrapped(t) {
+		return fmt.aprintf("valuetype '%s'.'%s'", e.name, t.name, allocator = e.allocator)
+	}
+	return il_kind_type(e, t)
+}
+
+// il_kind_type is the IL type for a type's kind: for a distinct number or
+// string, the type of the value inside it.
+il_kind_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	#partial switch t.kind {
 	case .Tuple:  return tuple_type(e, t)
 	case .I8:     return "int8"
@@ -616,23 +676,30 @@ write_compound :: proc(e: ^Emitter, s: ^ast.Assign_Stmt) {
 			write_variable_address(e, entity)
 			op(e, "dup", +1)
 			opf(e, 0, "ldobj %s", il_type(e, entity.type))
-			write_expr(e, value)
+			unwrap(e, entity.type)
+			write_base(e, value)
 			write_binary_op(e, kind, entity.type, value)
+			wrap(e, entity.type)
 			opf(e, -2, "stobj %s", il_type(e, entity.type))
 			return
 		}
 		opf(e, +1, "ldloc %d", entity.local)
-		write_expr(e, value)
+		unwrap(e, entity.type)
+		write_base(e, value)
 		write_binary_op(e, kind, entity.type, value)
+		wrap(e, entity.type)
 		opf(e, -1, "stloc %d", entity.local)
 	case ^ast.Selector_Expr:
 		// The struct's address is used twice: to read the field, then to
 		// store the result.
+		t := checker.type_of(e.info, n)
 		write_struct_address(e, n.expr)
 		op(e, "dup", +1)
 		opf(e, 0, "ldfld %s", field_ref(e, n))
-		write_expr(e, value)
-		write_binary_op(e, kind, checker.type_of(e.info, n), value)
+		unwrap(e, t)
+		write_base(e, value)
+		write_binary_op(e, kind, t, value)
+		wrap(e, t)
 		opf(e, -2, "stfld %s", field_ref(e, n))
 	}
 }
@@ -823,7 +890,9 @@ write_range_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	entity := e.info.loop_vars[s]
 	t := entity.type
 	i := entity.local
-	end := new_temp(e, d, "__end", t)
+	// For a distinct number the loop variable is wrapped, and it is
+	// unwrapped wherever it is compared or stepped; the end isn't.
+	end := new_temp(e, d, "__end", checker.base_of(t))
 	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
 	e.loop_labels[s] = labels
 	body := new_label(e)
@@ -839,11 +908,12 @@ write_range_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 
 	write_expr(e, s.low)
 	opf(e, -1, "stloc %d", i)
-	write_expr(e, s.high)
+	write_base(e, s.high)
 	opf(e, -1, "stloc %d", end)
 
 	// Is the range empty? Up: i < end (or i <= end); down: i > end (or >=).
 	opf(e, +1, "ldloc %d", i)
+	unwrap(e, t)
 	opf(e, +1, "ldloc %d", end)
 	before := "clt" if up else "cgt"
 	if s.inclusive {
@@ -865,8 +935,10 @@ write_range_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	if up {
 		opf(e, +1, "ldloc %d", end)
 		opf(e, +1, "ldloc %d", i)
+		unwrap(e, t)
 	} else {
 		opf(e, +1, "ldloc %d", i)
+		unwrap(e, t)
 		opf(e, +1, "ldloc %d", end)
 	}
 	op(e, "sub", -1)
@@ -880,9 +952,11 @@ write_range_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 		opf(e, -1, "brfalse L%d", labels.done)
 	}
 	opf(e, +1, "ldloc %d", i)
+	unwrap(e, t)
 	opf(e, +1, "%s %d", ldc, size)
 	op(e, "add" if up else "sub", -1)
 	wrap_small(e, t)
+	wrap(e, t)
 	opf(e, -1, "stloc %d", i)
 	opf(e, 0, "br L%d", body)
 	write_label(e, labels.done)
@@ -1067,6 +1141,7 @@ write_as_string :: proc(e: ^Emitter, arg: ast.Expr) {
 // fmt.Println prints for it. `inside` is for a value inside a printed
 // struct: a string is written in quotes, and a `^T` isn't followed.
 write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
+	unwrap(e, t) // a distinct number or string prints as its value
 	#partial switch t.kind {
 	case .I8, .I16, .I32, .I64, .U8, .U16, .U32, .U64:
 		// The same digits on every computer: the invariant culture. Small
@@ -1264,7 +1339,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		opf(e, 0, "ldfld %s", field_ref(e, n))
 
 	case ^ast.Unary_Expr:
-		write_expr(e, n.operand)
+		write_base(e, n.operand)
 		#partial switch n.op.kind {
 		case .Sub:
 			op(e, "neg", 0)
@@ -1277,6 +1352,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			op(e, "ceq", -1)
 		case .Add: // nothing to do
 		}
+		wrap(e, t)
 
 	case ^ast.Binary_Expr:
 		left_type := checker.type_of(e.info, n.left)
@@ -1301,9 +1377,12 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			}
 			fallthrough
 		case:
-			write_expr(e, n.left)
-			write_expr(e, n.right)
+			// A distinct number is unwrapped for the operator, and its
+			// result wrapped again.
+			write_base(e, n.left)
+			write_base(e, n.right)
 			write_binary_op(e, n.op.kind, left_type, n.right)
+			wrap(e, t)
 		}
 
 	case ^ast.Ternary_Expr:
@@ -1326,8 +1405,15 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 	case ^ast.Call_Expr:
 		if to, is_conversion := e.info.calls[n].(^checker.Type); is_conversion {
 			arg := n.args[0]
-			write_expr(e, arg)
-			write_conversion(e, checker.type_of(e.info, arg), to)
+			from := checker.type_of(e.info, arg)
+			if to.kind == .Struct {
+				write_expr(e, arg)
+				write_struct_conversion(e, from, to)
+				return
+			}
+			write_base(e, arg)
+			write_conversion(e, from, to)
+			wrap(e, to)
 		} else {
 			write_call(e, n)
 		}
@@ -1537,7 +1623,7 @@ write_binary_op :: proc(e: ^Emitter, kind: lexer.Token_Kind, t: ^checker.Type, r
 // might be null first becomes "", since Nido treats them as the same.
 write_string_comparison :: proc(e: ^Emitter, n: ^ast.Binary_Expr) {
 	for side in ([]ast.Expr{n.left, n.right}) {
-		write_expr(e, side)
+		write_base(e, side)
 		if _, is_constant := checker.value_of(e.info, side); !is_constant {
 			call_helper(e, .Str)
 		}
@@ -1591,10 +1677,37 @@ write_conversion :: proc(e: ^Emitter, from, to: ^checker.Type) {
 	}
 }
 
+// write_struct_conversion converts the struct on the stack to a struct made
+// from the same one with `distinct`, which has the same fields: they are
+// copied one by one into a zeroed hidden local.
+write_struct_conversion :: proc(e: ^Emitter, from, to: ^checker.Type) {
+	if from == to {
+		return
+	}
+	source := new_temp(e, e.proc_decl, "__from", from)
+	result := new_temp(e, e.proc_decl, "__to", to)
+	opf(e, -1, "stloc %d", source)
+	opf(e, +1, "ldloca %d", result)
+	opf(e, -1, "initobj %s", il_type(e, to))
+	for f in to.fields {
+		opf(e, +1, "ldloca %d", result)
+		opf(e, +1, "ldloca %d", source)
+		opf(e, 0, "ldfld %s %s::'%s'", il_type(e, f.type), il_type(e, from), f.name)
+		opf(e, -2, "stfld %s %s::'%s'", il_type(e, f.type), il_type(e, to), f.name)
+	}
+	opf(e, +1, "ldloc %d", result)
+}
+
 // write_constant pushes a constant of type `t`. Integers are written by their
 // bit pattern (a u32 above the largest i32 as a negative int32, which is the
 // same bits); decimals by their exact bits, so no value can be misread.
-write_constant :: proc(e: ^Emitter, value: checker.Constant, t: ^checker.Type) {
+//
+// For a distinct number or string the value is wrapped, unless `inner`
+// asks for the value inside it.
+write_constant :: proc(e: ^Emitter, value: checker.Constant, t: ^checker.Type, inner := false) {
+	defer if t != nil && !inner {
+		wrap(e, t)
+	}
 	switch v in value {
 	case i128:
 		if t != nil && checker.bits(t) == 64 {
@@ -1616,6 +1729,7 @@ write_constant :: proc(e: ^Emitter, value: checker.Constant, t: ^checker.Type) {
 // write_zero pushes a type's zero value. A string's is null, which Nido
 // treats exactly as "" (NIDO_DESIGN.md, "Strings").
 write_zero :: proc(e: ^Emitter, t: ^checker.Type) {
+	defer wrap(e, t)
 	#partial switch t.kind {
 	case .I64, .U64:           op(e, "ldc.i8 0", +1)
 	case .F32:                 op(e, "ldc.r4 0.0", +1)
@@ -1773,6 +1887,10 @@ write_equals :: proc(e: ^Emitter, t: ^checker.Type) {
 	fmt.sbprintf(b, "  .method assembly static bool '__eq_%s'(%s a, %s b) cil managed\n  {{\n    .maxstack 8\n", t.name, ty, ty)
 	for f in t.fields {
 		ref := fmt.aprintf("%s %s::'%s'", il_type(e, f.type), ty, f.name, allocator = e.allocator)
+		if checker.is_wrapped(f.type) {
+			// Compared by the value inside.
+			ref = fmt.aprintf("%s\n    ldfld %s %s::'value'", ref, il_kind_type(e, f.type), il_type(e, f.type), allocator = e.allocator)
+		}
 		#partial switch f.type.kind {
 		case .String:
 			e.helpers += {.Str}

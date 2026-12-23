@@ -45,6 +45,12 @@ Type :: struct {
 	elems: []^Type, // a tuple's types
 	elem:  ^Type,   // the type a `^T` points at, or a `&T` lends
 
+	// A distinct type (`HP as distinct int`) has the kind of the type it is
+	// made from, so it works like it, and keeps that type in `original`.
+	// Being a different `^Type`, it never mixes with it. `pos` is its name.
+	original: ^Type,
+	pos:      lexer.Pos,
+
 	// A struct's fields, in order, and its declaration. `cyclic` marks a
 	// struct that contains itself, which has been reported.
 	fields:  [dynamic]Field,
@@ -157,6 +163,22 @@ NIL_HAS_NO_TYPE :: "`nil` has no type of its own, and nothing here gives it one"
 NEW_HAS_NO_TYPE :: "`new {…}` has no type of its own, and nothing here gives it one"
 t_int           := &t_i32_value
 t_uint          := &t_u32_value
+
+// base_of is the built-in type or struct a distinct type is made from, at
+// any depth; any other type is its own base.
+base_of :: proc(t: ^Type) -> ^Type {
+	t := t
+	for t.original != nil {
+		t = t.original
+	}
+	return t
+}
+
+// is_wrapped reports whether a type is a distinct number or string, which
+// compiles to a struct holding one value of its base type.
+is_wrapped :: proc(t: ^Type) -> bool {
+	return t.original != nil && t.kind != .Struct
+}
 
 // An integer or decimal constant starts untyped, as in Go: `2147483648 - 1`
 // is worked out first and only the result must fit `int`. It gets its type
@@ -320,7 +342,8 @@ Info :: struct {
 	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
 	loop_vars: map[^ast.For_Stmt]^Entity,         // each range loop's variable
 	procs:  map[string]^ast.Proc_Decl,           // every proc in the file, by name
-	structs: [dynamic]^Type,                     // every struct type, in the order declared
+	structs: [dynamic]^Type,                     // every struct type, in the order declared, distinct structs last
+	distincts: [dynamic]^Type,                   // every distinct number and string type
 	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
 }
 
@@ -380,6 +403,7 @@ Checker :: struct {
 	// Methods whose type or name is wrong, which are reported once and
 	// otherwise skipped.
 	broken_methods: map[^ast.Proc_Decl]bool,
+	distinct_structs: [dynamic]^Type, // distinct structs, whose fields are copied once their originals have theirs
 }
 
 // check_file checks a whole program. The results and error messages are
@@ -402,6 +426,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	info.loop_vars = make(map[^ast.For_Stmt]^Entity, allocator)
 	info.procs = make(map[string]^ast.Proc_Decl, allocator)
 	info.structs = make([dynamic]^Type, allocator)
+	info.distincts = make([dynamic]^Type, allocator)
 	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
 
 	c := Checker {
@@ -417,6 +442,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		inferring = make([dynamic]^ast.Proc_Decl, allocator),
 		inferred  = make(map[^ast.Proc_Decl]bool, allocator),
 		broken_methods = make(map[^ast.Proc_Decl]bool, allocator),
+		distinct_structs = make([dynamic]^Type, allocator),
 	}
 	c.universe = new_scope(&c, nil)
 	Builtin_Type :: struct {
@@ -445,6 +471,13 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	}
 	for t in info.structs {
 		resolve_fields(&c, t)
+	}
+	// A distinct struct has its original's fields, but its own methods.
+	for t in c.distinct_structs {
+		fields := make([dynamic]Field, len(t.original.fields), c.allocator)
+		copy(fields[:], t.original.fields[:])
+		t.fields = fields
+		append(&info.structs, t)
 	}
 	check_struct_cycles(&c)
 	// Methods, once every struct has its fields.
@@ -600,11 +633,17 @@ collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		return
 	}
 	c.info.uses[d.receiver] = entity
-	if entity.alias != nil {
+	if entity.alias != nil && !entity.alias.is_distinct {
 		errorf(c, d.receiver.pos, "`%s` is an alias, and methods can't be declared through an alias", d.receiver.name)
 		return
 	}
-	if entity.kind != .Type || entity.type.kind != .Struct {
+	if entity.kind != .Type || entity.type == t_invalid {
+		if entity.kind != .Type {
+			errorf(c, d.receiver.pos, "expected a struct type before `.%s`, got %s", d.name.name, describe_entity(c, entity))
+		}
+		return
+	}
+	if entity.type.kind != .Struct && entity.type.original == nil {
 		errorf(c, d.receiver.pos, "expected a struct type before `.%s`, got %s", d.name.name, describe_entity(c, entity))
 		return
 	}
@@ -660,8 +699,16 @@ check_struct_cycles :: proc(c: ^Checker) {
 	visit :: proc(c: ^Checker, t: ^Type, state: ^map[^Type]State, path: ^[dynamic]^Type) {
 		state[t] = .Visiting
 		append(path, t)
-		for f in t.fields {
-			ft := f.type
+		// A distinct struct contains what its original contains.
+		inside := make([dynamic]^Type, c.allocator)
+		if t.original != nil {
+			append(&inside, t.original)
+		} else {
+			for f in t.fields {
+				append(&inside, f.type)
+			}
+		}
+		for ft in inside {
 			if ft.kind != .Struct {
 				continue
 			}
@@ -681,7 +728,7 @@ check_struct_cycles :: proc(c: ^Checker) {
 					p.cyclic = true
 				}
 				fmt.sbprintf(&b, "`%s`", ft.name)
-				errorf(c, ft.decl.pos, "`%s` contains itself: %s", ft.name, strings.to_string(b))
+				errorf(c, ft.decl.pos if ft.decl != nil else ft.pos, "`%s` contains itself: %s", ft.name, strings.to_string(b))
 			case .Done:
 			}
 		}
@@ -770,7 +817,29 @@ resolve_alias :: proc(c: ^Checker, e: ^Entity) {
 		return // marked invalid by a cycle found inside
 	}
 	e.resolved = true
+	if e.alias.is_distinct && t != t_invalid {
+		t = make_distinct(c, e, t)
+	}
 	e.type = t
+}
+
+// make_distinct makes the type `e` names with `distinct`: a new type with
+// the kind and fields of `original`, which works like it but doesn't mix
+// with it, and has no methods until its own are declared.
+make_distinct :: proc(c: ^Checker, e: ^Entity, original: ^Type) -> ^Type {
+	if !(is_number(original) || original.kind == .String || original.kind == .Struct) {
+		errorf(c, ast.expr_pos(e.alias.type), "expected a number type, `string` or a struct after `distinct`, got the type `%s`", original.name)
+		return t_invalid
+	}
+	t := new(Type, c.allocator)
+	t^ = Type{kind = original.kind, name = e.name, original = original, pos = e.pos}
+	t.methods = make([dynamic]^ast.Proc_Decl, c.allocator)
+	if t.kind == .Struct {
+		append(&c.distinct_structs, t) // its fields come later
+	} else {
+		append(&c.info.distincts, t)
+	}
+	return t
 }
 
 // --- Procs and statements ---------------------------------------------------
@@ -1486,11 +1555,26 @@ assign_to :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 	if is_untyped(vt) && is_number(target) {
 		return convert_constant(c, e, target)
 	}
+	if fits_string_constant(c, e, vt, target) {
+		c.info.types[expr_key(e)] = target
+		return target
+	}
 	if !identical(vt, target) {
 		errorf(c, ast.expr_pos(e), "expected %s, got %s", a_type(c, target), a_type(c, vt))
 		return t_invalid
 	}
 	return target
+}
+
+// fits_string_constant reports whether a value is a string constant that
+// can become a distinct string: like an untyped number constant, a string
+// constant fits any string type.
+fits_string_constant :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> bool {
+	if vt != t_string || target.kind != .String || target == t_string {
+		return false
+	}
+	_, is_constant := value_of(c.info, e)
+	return is_constant
 }
 
 // check_assign checks `a, b = x, y` and the compound forms such as `+=`.
@@ -1767,7 +1851,7 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		t = t.elem // a method is called through a reference
 	}
 	name := callee.field.name
-	if t.kind != .Struct {
+	if t.kind != .Struct && t.original == nil {
 		errorf(c, ast.expr_pos(callee.expr), "expected a struct before `.%s`, got %s", name, a_type(c, t))
 		return false
 	}
@@ -2493,6 +2577,27 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 		report_no_type(c, arg)
 		return t_invalid
 	}
+	// Strings convert to strings, and a struct to the structs made from the
+	// same one, by `distinct`, at any depth.
+	switch {
+	case to.kind == .String:
+		if from.kind != .String {
+			errorf(c, ast.expr_pos(arg), "expected a string to convert to `%s`, got %s", name, a_type(c, from))
+			return t_invalid
+		}
+		if v, is_constant := value_of(c.info, arg); is_constant {
+			c.info.values[call] = v
+		}
+		c.info.calls[call] = to
+		return to
+	case to.kind == .Struct:
+		if from.kind != .Struct || base_of(from) != base_of(to) {
+			errorf(c, ast.expr_pos(arg), "expected %s to convert to `%s`, got %s", a_type(c, base_of(to)), name, a_type(c, from))
+			return t_invalid
+		}
+		c.info.calls[call] = to
+		return to
+	}
 	if !is_number(from) || !is_number(to) {
 		errorf(c, ast.expr_pos(arg), "expected a number to convert to `%s`, got %s", name, a_type(c, from))
 		return t_invalid
@@ -2618,14 +2723,23 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 	}
 
 	// Strings: `+` joins them, and comparisons order them by character code.
-	if lt == t_string {
+	// A string constant beside a distinct string takes its type.
+	if lt.kind == .String {
 		#partial switch kind {
 		case .Add, .Cmp_Eq, .Not_Eq, .Lt, .Lt_Eq, .Gt, .Gt_Eq:
-			if rt != t_string {
-				errorf(c, ast.expr_pos(right), "expected a `string` on the right of `%s`, got %s", op_text, a_type(c, rt))
+			switch {
+			case fits_string_constant(c, right, rt, lt):
+				c.info.types[expr_key(right)] = lt
+				rt = lt
+			case fits_string_constant(c, left, lt, rt):
+				c.info.types[expr_key(left)] = rt
+				lt = rt
+			}
+			if rt != lt {
+				errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op_text, a_type(c, rt))
 				return t_invalid
 			}
-			return t_string if kind == .Add else t_bool
+			return lt if kind == .Add else t_bool
 		}
 	}
 
@@ -2951,6 +3065,12 @@ check_ternary :: proc(c: ^Checker, n: ^ast.Ternary_Expr) -> ^Type {
 		if assign_to(c, n.else_value, et, tt) == t_invalid {
 			return t_invalid
 		}
+		result = tt
+	case fits_string_constant(c, n.then_value, tt, et):
+		c.info.types[expr_key(n.then_value)] = et
+		result = et
+	case fits_string_constant(c, n.else_value, et, tt):
+		c.info.types[expr_key(n.else_value)] = tt
 		result = tt
 	case tt != et:
 		errorf(c, ast.expr_pos(n.else_value), "expected %s after `:`, got %s", a_type(c, tt), a_type(c, et))

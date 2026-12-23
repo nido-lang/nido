@@ -1291,3 +1291,55 @@ alias_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("", PLAYER + "MyPlayer as Player\nMyPlayer.Heal :: proc()\n;\n"), 11, 1, "`MyPlayer` is an alias, and methods can't be declared through an alias")
 	expect_message(t, with_procs("", "Score as int\nScore.Double :: func -> int => 2\n"), 6, 1, "`Score` is an alias, and methods can't be declared through an alias")
 }
+
+DISTINCT :: "HP as distinct int\nMeters as distinct f64\nName as distinct string\nMine as distinct Player\n" + PLAYER
+
+@(test)
+distinct_check :: proc(t: ^testing.T) {
+	// A distinct number works like its number, with itself and constants,
+	// and converts like any number.
+	expect_ok(t, with_procs("hp: HP = 100\n\tdamage := HP(30)\n\thp -= damage\n\thp = hp * 2 + 5\n\tn := int(hp) + 1\n\tm := Meters(n) / 2.5\n\tfmt.Println(hp > 0, hp == 140, -hp, hp % 7, hp << 1, f64(m), HP(m), Max - 1, n, hp == zero)", DISTINCT + "const Max: HP = 500\n"))
+	// A distinct string works like a string, and string constants fit it.
+	expect_ok(t, with_procs("n: Name = \"Sam\"\n\tn = n + \"!\"\n\ts := string(n)\n\tok := true\n\tfmt.Println(n == \"Sam!\", \"a\" < n, n + Name(s), ok ? n : \"x\", Hello)", DISTINCT + "const Hello: Name = \"hi\"\n"))
+	// A distinct struct has its original's fields, converts to and from it,
+	// and has methods of its own.
+	expect_ok(t, with_procs("m := Mine{Name = \"x\", hp = 1}\n\tm.hp += 1\n\tp := Player(m)\n\tm = Mine(p)\n\tr := new Mine{}\n\tr.target = new(Player)\n\tfmt.Println(m == Mine(p), m.Hp(), r.Hp(), Player(m).Alive())",
+		DISTINCT + "Mine.Hp :: func -> int => self.hp\nPlayer.Alive :: func -> bool => self.hp > 0\n"))
+	// Methods on distinct numbers and strings, and ranges over them.
+	expect_ok(t, with_procs("hp: HP = 5\n\thp.Heal(3)\n\tfor i in HP(0)..<hp do hp.Heal(i)\n\tfmt.Println(hp.Double(), Name(\"a\").Shout())",
+		DISTINCT + "HP.Double :: func -> HP => self * 2\nHP.Heal :: proc(n: HP)\n\tself += n\n;\nName.Shout :: func -> Name => self + \"!\"\n"))
+	// A distinct type made from another, and from an alias.
+	expect_ok(t, with_procs("a: Armor = 5\n\th := HP(a)\n\tb: Big = 1\n\tfmt.Println(h, int(a) + int(b))", DISTINCT + "Armor as distinct HP\nBig as distinct Count\nCount as i64\n"))
+}
+
+@(test)
+distinct_errors_check :: proc(t: ^testing.T) {
+	expect_message(t, with_procs("hp: HP = 1\n\tn := 2\n\tx := hp + n", DISTINCT), 5, 12, "expected a `HP` on the right of `+`, got an `int`")
+	expect_message(t, with_procs("hp: HP = 1\n\tn: int = hp", DISTINCT), 4, 11, "expected an `int`, got a `HP`")
+	expect_message(t, with_procs("a: Armor = 1\n\th: HP = a", DISTINCT + "Armor as distinct HP\n"), 4, 10, "expected a `HP`, got an `Armor`")
+	expect_message(t, with_procs("hp: HP = 1.5", DISTINCT), 3, 11, "expected a `HP`, got the decimal `1.5`")
+	expect_message(t, with_procs("n: Name = \"x\"\n\ts := \"y\"\n\tfmt.Println(n == s)", DISTINCT), 5, 19, "expected a `Name` on the right of `==`, got a `string`")
+	expect_message(t, with_procs("n: Name = \"x\"\n\ts: string = n", DISTINCT), 4, 14, "expected a `string`, got a `Name`")
+	expect_message(t, with_procs("m := Mine{}\n\tp: Player = m", DISTINCT), 4, 14, "expected a `Player`, got a `Mine`")
+	expect_message(t, with_procs("m := Mine{}\n\tfmt.Println(m == Player{})", DISTINCT), 4, 19, "expected a `Mine` on the right of `==`, got a `Player`")
+	// Conversions.
+	expect_message(t, with_procs("x := Name(5)", DISTINCT), 3, 12, "expected a string to convert to `Name`, got an `int`")
+	expect_message(t, with_procs("x := HP(\"5\")", DISTINCT), 3, 10, "expected a number to convert to `HP`, got a `string`")
+	expect_message(t, with_procs("x := Mine(5)", DISTINCT), 3, 12, "expected a `Player` to convert to `Mine`, got an `int`")
+	expect_message(t, with_procs("x := Mine(Pos{})", DISTINCT + "Pos :: struct\n;\n"), 3, 12, "expected a `Player` to convert to `Mine`, got a `Pos`")
+	// A distinct struct doesn't have its original's methods.
+	expect_message(t, with_procs("m := Mine{}\n\tm.Alive()", DISTINCT + "Player.Alive :: func -> bool => self.hp > 0\n"), 4, 4, "`Mine` has no field or method `Alive`")
+	// What `distinct` can be made from.
+	expect_message(t, with_procs("", "B as distinct bool\n"), 5, 15, "expected a number type, `string` or a struct after `distinct`, got the type `bool`")
+	expect_message(t, with_procs("", PLAYER + "R as distinct ^Player\n"), 10, 15, "expected a number type, `string` or a struct after `distinct`, got the type `^Player`")
+	expect_message(t, with_procs("", "R as distinct Nope\n"), 5, 15, "`Nope` is not declared")
+	// A distinct number is not a struct: no literal, no `^`.
+	expect_message(t, with_procs("x := HP{}", DISTINCT), 3, 7, "expected a struct type before `{`, got the type `HP`")
+	expect_message(t, with_procs("x: ^HP", DISTINCT), 3, 6, "expected a struct type after `^`, got the type `HP`")
+	// A struct can't contain itself through a distinct struct.
+	expect_message(t, with_procs("", "Node :: struct\n\tm: MyNode\n;\nMyNode as distinct Node\n"), 5, 1, "`Node` contains itself: `Node` -> `MyNode` -> `Node`")
+	// A `const` of a distinct struct is not allowed, like one of a struct.
+	expect_message(t, with_procs("", DISTINCT + "const M: Mine = {}\n"), 14, 17, "the value of a `const` must be known at compile time")
+	// `proc` methods can't be called on a conversion's result.
+	expect_message(t, with_procs("hp: HP = 1\n\tHP(hp).Heal(1)", DISTINCT + "HP.Heal :: proc(n: HP)\n\tself += n\n;\n"), 4, 2, "the `proc` method `Heal` can't be called on a call's result")
+}

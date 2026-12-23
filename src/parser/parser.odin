@@ -222,11 +222,15 @@ parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 	case .Ident:
 		#partial switch peek_kind(p, 1) {
 		case .As:
-			// AliasDecl = identifier "as" Type .
+			// AliasDecl = identifier "as" [ "distinct" ] Type .
 			d := new_node(p, ast.Alias_Decl)
 			d.pos = p.tok.pos
 			d.name = parse_ident(p)
 			next(p) // as
+			if p.tok.kind == .Distinct {
+				d.is_distinct = true
+				next(p)
+			}
 			d.type = parse_type(p)
 			if d.type == nil {
 				return nil

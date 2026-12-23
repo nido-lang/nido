@@ -937,3 +937,26 @@ printing_references_emit :: proc(t: ^testing.T) {
 		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
 	}
 }
+
+@(test)
+distinct_types_emit :: proc(t: ^testing.T) {
+	// A distinct number is a value type holding the number: operators take
+	// the number out (`ldfld 'value'`) and put the result back in (`newobj`
+	// with the constructor). A distinct struct is a struct of its own with
+	// the same fields, and a conversion copies them.
+	H :: "valuetype 'Hello'.'HP'"
+	M :: "valuetype 'Hello'.'Mine'"
+	src := "Main :: proc()\n\thp: HP = 1\n\thp = hp + 2\n\tm := Mine(Pos{X = 1})\n;\n" +
+		"HP as distinct int\nPos :: struct\n\tX: int\n;\nMine as distinct Pos\n"
+	il := emit_src(t, src)
+	for want in ([]string{
+		".class public sequential ansi sealed beforefieldinit 'Hello'.'HP'\n  extends [System.Runtime]System.ValueType\n{\n  .field assembly int32 'value'\n",
+		"  .method public hidebysig specialname rtspecialname instance void .ctor(int32 v) cil managed\n",
+		"    ldc.i4 1\n    newobj instance void " + H + "::.ctor(int32)\n    stloc 0\n",
+		"    ldloc 0\n    ldfld int32 " + H + "::'value'\n    ldc.i4 2\n    add\n    newobj instance void " + H + "::.ctor(int32)\n    stloc 0\n",
+		".class public sequential ansi sealed beforefieldinit 'Hello'.'Mine'\n  extends [System.Runtime]System.ValueType\n{\n  .field public int32 'X'\n",
+		"    ldloca 4\n    ldloca 3\n    ldfld int32 valuetype 'Hello'.'Pos'::'X'\n    stfld int32 " + M + "::'X'\n",
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+}

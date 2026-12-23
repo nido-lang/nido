@@ -32,11 +32,13 @@ Decl :: union {
 	^Alias_Decl,
 }
 
-// Name as Type: a second name for an existing type.
+// Name as Type: a second name for an existing type, or with `distinct`,
+// a new type made from it.
 Alias_Decl :: struct {
-	pos:  Pos, // the name
-	name: ^Ident,
-	type: Expr,
+	pos:      Pos, // the name
+	name:     ^Ident,
+	type:     Expr,
+	is_distinct: bool,
 }
 
 // Name :: struct, then one field group per line, then `;`

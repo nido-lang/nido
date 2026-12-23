@@ -920,3 +920,13 @@ aliases :: proc(t: ^testing.T) {
 	// other unexpected token.
 	expect_message(t, in_main("Score as int"), 2, 8, "expected a new line after the statement, got `as`")
 }
+
+@(test)
+distinct_types :: proc(t: ^testing.T) {
+	// Trees: (as Name distinct Type).
+	expect_ast(t, "HP as distinct int", "(file (as HP distinct int))")
+	expect_ast(t, "Mine as distinct Player", "(file (as Mine distinct Player))")
+	expect_message(t, "HP as distinct", 1, 15, "expected a type, got a new line")
+	expect_message(t, "HP as distinct distinct int", 1, 16, "expected a type, got `distinct`")
+	expect_message(t, "HP :: distinct int", 1, 7, "expected an expression, got `distinct`")
+}
