@@ -226,12 +226,17 @@ bits :: proc(t: ^Type) -> int {
 }
 
 // a_type names a type with its article, for error messages: "an `int`".
-// For a name like `f64` or `u8` the article follows how the letter is said
-// ("an f64", "a u8"); for a word, its first sound ("an int", "a uint").
+// For a name like `f64` or `u8`, or one in capitals like `HP` or `URL`, the
+// article follows how the first letter is said ("an f64", "a u8", "an HP",
+// "a URL"); for a word, its first sound ("an int", "a uint").
 a_type :: proc(c: ^Checker, t: ^Type) -> string {
+	is_upper :: proc(b: u8) -> bool {
+		return 'A' <= b && b <= 'Z'
+	}
 	article := "a"
-	first := t.name[0] | 0x20 if 'A' <= t.name[0] && t.name[0] <= 'Z' else t.name[0] // lowercase
-	if len(t.name) > 1 && '0' <= t.name[1] && t.name[1] <= '9' {
+	first := t.name[0] | 0x20 if is_upper(t.name[0]) else t.name[0] // lowercase
+	spelled := len(t.name) > 1 && ('0' <= t.name[1] && t.name[1] <= '9' || is_upper(t.name[0]) && is_upper(t.name[1]))
+	if spelled {
 		switch first {
 		case 'a', 'e', 'f', 'h', 'i', 'l', 'm', 'n', 'o', 'r', 's', 'x':
 			article = "an"

@@ -1314,10 +1314,10 @@ distinct_check :: proc(t: ^testing.T) {
 
 @(test)
 distinct_errors_check :: proc(t: ^testing.T) {
-	expect_message(t, with_procs("hp: HP = 1\n\tn := 2\n\tx := hp + n", DISTINCT), 5, 12, "expected a `HP` on the right of `+`, got an `int`")
-	expect_message(t, with_procs("hp: HP = 1\n\tn: int = hp", DISTINCT), 4, 11, "expected an `int`, got a `HP`")
-	expect_message(t, with_procs("a: Armor = 1\n\th: HP = a", DISTINCT + "Armor as distinct HP\n"), 4, 10, "expected a `HP`, got an `Armor`")
-	expect_message(t, with_procs("hp: HP = 1.5", DISTINCT), 3, 11, "expected a `HP`, got the decimal `1.5`")
+	expect_message(t, with_procs("hp: HP = 1\n\tn := 2\n\tx := hp + n", DISTINCT), 5, 12, "expected an `HP` on the right of `+`, got an `int`")
+	expect_message(t, with_procs("hp: HP = 1\n\tn: int = hp", DISTINCT), 4, 11, "expected an `int`, got an `HP`")
+	expect_message(t, with_procs("a: Armor = 1\n\th: HP = a", DISTINCT + "Armor as distinct HP\n"), 4, 10, "expected an `HP`, got an `Armor`")
+	expect_message(t, with_procs("hp: HP = 1.5", DISTINCT), 3, 11, "expected an `HP`, got the decimal `1.5`")
 	expect_message(t, with_procs("n: Name = \"x\"\n\ts := \"y\"\n\tfmt.Println(n == s)", DISTINCT), 5, 19, "expected a `Name` on the right of `==`, got a `string`")
 	expect_message(t, with_procs("n: Name = \"x\"\n\ts: string = n", DISTINCT), 4, 14, "expected a `string`, got a `Name`")
 	expect_message(t, with_procs("m := Mine{}\n\tp: Player = m", DISTINCT), 4, 14, "expected a `Player`, got a `Mine`")
@@ -1342,4 +1342,18 @@ distinct_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("", DISTINCT + "const M: Mine = {}\n"), 14, 17, "the value of a `const` must be known at compile time")
 	// `proc` methods can't be called on a conversion's result.
 	expect_message(t, with_procs("hp: HP = 1\n\tHP(hp).Heal(1)", DISTINCT + "HP.Heal :: proc(n: HP)\n\tself += n\n;\n"), 4, 2, "the `proc` method `Heal` can't be called on a call's result")
+}
+
+@(test)
+articles_check :: proc(t: ^testing.T) {
+	// A type's article follows how its name is said: a word by its first
+	// sound, and a name with a digit or in capitals by its first letter.
+	expect_message(t, with_procs("x: int = \"a\"", ""), 3, 11, "expected an `int`, got a `string`")
+	expect_message(t, with_procs("x: uint = \"a\"", ""), 3, 12, "expected a `uint`, got a `string`")
+	expect_message(t, with_procs("x: f64 = \"a\"", ""), 3, 11, "expected an `f64`, got a `string`")
+	expect_message(t, with_procs("x: u8 = \"a\"", ""), 3, 10, "expected a `u8`, got a `string`")
+	expect_message(t, with_procs("x: ID = \"a\"", "ID as distinct int\n"), 3, 10, "expected an `ID`, got a `string`")
+	expect_message(t, with_procs("x: URL = 1", "URL as distinct string\n"), 3, 11, "expected a `URL`, got an `int`")
+	expect_message(t, with_procs("x: Hp = \"a\"", "Hp as distinct int\n"), 3, 10, "expected a `Hp`, got a `string`")
+	expect_message(t, with_procs("x: Item = \"a\"", "Item as distinct int\n"), 3, 12, "expected an `Item`, got a `string`")
 }
