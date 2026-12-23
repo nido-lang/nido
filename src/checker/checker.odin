@@ -597,6 +597,7 @@ collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
 			t.name = d.name.name
 			t.decl = d
 			t.fields = make([dynamic]Field, c.allocator)
+			t.methods = make([dynamic]^ast.Proc_Decl, c.allocator)
 			if declare(c, c.file_scope, new_entity(c, .Type, d.name.name, d.pos, t)) {
 				append(&c.info.structs, t)
 			}
