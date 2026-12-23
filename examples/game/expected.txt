@@ -1,0 +1,8 @@
+Tausy 85 - Sam 50
+40 true false
+40 0 true false
+Pos{X = 3, Y = 4} 110
+new Player{Name = "Boss", hp = 499, pos = Pos{X = 0, Y = 0}, target = nil}
+Player{Name = "Sam", hp = 40, pos = Pos{X = 0, Y = 0}, target = new Player{...}}
+true nil true 1
+14 124

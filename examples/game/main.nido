@@ -1,0 +1,79 @@
+import "core:fmt"
+
+HP as distinct int
+Score as int
+
+Pos :: struct
+	X, Y: int
+;
+
+Player :: struct
+	Name:   string
+	hp:     HP
+	pos:    Pos
+	target: ^Player // who they are fighting, or nil
+;
+
+NewPlayer :: func(name: string, hp: HP) -> ^Player
+	=> new {Name = name, hp = hp}
+
+Player.Alive :: func -> bool => self.hp > 0
+
+Player.Hit :: proc(damage: HP)
+	self.hp -= damage
+	if self.hp < 0 do self.hp = 0
+;
+
+Player.Attack :: proc(damage: HP)
+	if self.target == nil do return
+	self.target.Hit(damage)
+;
+
+move :: proc(p: &Pos, dx, dy: int)
+	p.X += dx
+	p.Y += dy
+;
+
+heal :: proc(hp: &HP, amount: HP)
+	hp += amount
+;
+
+Main :: proc()
+	tausy := NewPlayer("Tausy", 100)
+	sam := NewPlayer("Sam", 80)
+	tausy.target = sam
+	sam.target = tausy
+	tausy.Attack(30)
+	sam.Attack(15)
+	fmt.Println(tausy.Name, tausy.hp, "-", sam.Name, sam.hp)
+
+	// Two references to the same player share it.
+	same := sam
+	same.Hit(10)
+	fmt.Println(sam.hp, same == sam, same == tausy)
+
+	// `^` copies the player out.
+	snapshot := sam^
+	sam.Hit(100)
+	fmt.Println(snapshot.hp, sam.hp, snapshot.Alive(), sam.Alive())
+
+	move(&tausy.pos, 3, 4)
+	heal(&tausy.hp, 25)
+	fmt.Println(tausy.pos, tausy.hp)
+
+	// A `::` reference always points at the same player, who can still change.
+	boss :: NewPlayer("Boss", 500)
+	boss.Hit(1)
+	fmt.Println(boss)
+	fmt.Println(snapshot)
+
+	nobody: ^Player
+	ghost := new Player{Name = "Ghost"}
+	ghost.Attack(5)
+	fmt.Println(nobody == nil, nobody, ghost.target == nil, int(ghost.hp) + 1)
+
+	// An alias is the same type under another name; a distinct type isn't.
+	s: Score = 7
+	total: int = s * 2
+	fmt.Println(total, HP(total) + tausy.hp)
+;

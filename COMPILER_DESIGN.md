@@ -55,7 +55,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 3 | Control flow: `if`/`else if`/`else`, every `for` form, `break`, `again`, labels | FizzBuzz (done) |
 | 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes (done) |
 | 5a | Structs as plain values: declarations, literals (`Point{1, 2}`, `Point{}`), fields, methods with `self` | A bank account (done) |
-| 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct` of built-in types and Nido structs) | A small game with shared players and a distinct type (agreed) |
+| 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct` of built-in types and Nido structs) | A small game with shared players and a distinct type (done) |
 | 6a | **`dotnet:` imports**: the metadata helper, metadata and the .NET view (parts 5 and 6): .NET classes, constructors with `new`, methods, properties and overloads | Reading and writing a file |
 | 6b | .NET generic types and methods (`List(string)`); warnings, with the first two (a `^` Nido type as a .NET type argument, shadowing a built-in type name); deciding about unused variables | A program using `List` and `Dictionary` |
 | 7 | Multiple files and packages: the loader (part 4); privacy across packages (capitalized types, fields and methods are visible to other packages, lowercase ones aren't); and global variables, set up by each package's `__init()` in dependency order | A multi-package project |
@@ -425,9 +425,9 @@ year 2 110250
 year 3 115762
 ```
 
-### Milestone 5b: references and type names (agreed)
+### Milestone 5b: references and type names (done)
 
-Agreed 2026-12-23. The language decisions are in NIDO_DESIGN.md, "Types and memory" ("`^T` rules", "`&` rules", "Type names: `as`", "Aliases" and "Distinct types"), "Declarations" (`const` of a distinct type), "Procedures and methods" ("Methods") and "Printing".
+Agreed and finished 2026-12-23; the program is [examples/game](examples/game/main.nido). The language decisions are in NIDO_DESIGN.md, "Types and memory" ("`^T` rules", "`&` rules", "Type names: `as`", "Aliases" and "Distinct types"), "Declarations" (`const` of a distinct type), "Procedures and methods" ("Methods") and "Printing".
 
 **In scope:** `^T` types for structs, `new T{}` and `new(T)`, `nil`, and `==` and `!=` comparing identity; a struct holding a `^` to its own type; reading and assigning fields and calling methods through a `^T`, and `p^`; printing `^T`; `&` parameters of any type and `&x` at the call site, with what can be lent; assigning `self` as a whole in a `proc` method; aliases (`Score as int`) and distinct types (`HP as distinct int`) of built-in types and Nido structs, with their conversions, arithmetic, printing and methods, and `const`s of distinct number types; and the `func` rules for all of these (reading through `^T` and `&` is allowed, writing isn't, and `new T{}` is).
 
@@ -444,7 +444,7 @@ Agreed 2026-12-23. The language decisions are in NIDO_DESIGN.md, "Types and memo
 7. Distinct types: numbers, strings and structs, with conversions and methods
 8. The example and the docs
 
-**Target program,** to become `examples/game`:
+**Target program,** now `examples/game`:
 
 ```odin
 import "core:fmt"
@@ -596,7 +596,7 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 - The checker (`src/checker`) makes every check about meaning: a `Main` proc exists, proc names are unique, a statement is a call, called procs exist and get the right arguments, results are returned and used as the rules say, only `core:fmt` is imported, and values have valid types. The emitter only runs on a program the checker accepted, and reports no errors of its own.
 - Its results are side tables (`checker.Info`): each expression's type, each constant's value, and what each call refers to (a proc in the file, or the built-in `fmt.Println`). See "Decisions".
 - **Strings:** `+` joins them, and `==`, `!=`, `<`, `<=`, `>` and `>=` compare them by UTF-16 code unit, which is what .NET's `CompareOrdinal` does while running; constant comparisons are worked out the same way. **`? :`** needs a `bool` condition and branches of the same type, an untyped constant or `zero` in one branch taking the other's type. **`zero`** has no type until its surroundings give it one (a declared type, the other side of an operator, the other branch); it then becomes that type's zero value as a constant.
-- So far the types are every number type (`i8`–`i64`, `u8`–`u64`, `f32`, `f64`; `int` is `i32` and `uint` is `u32`, the same type objects), `bool`, `string` and structs. Different number types never mix without a conversion such as `f64(x)`, which has the syntax of a call; a decimal converted to an integer drops its fraction.
+- So far the types are every number type (`i8`–`i64`, `u8`–`u64`, `f32`, `f64`; `int` is `i32` and `uint` is `u32`, the same type objects), `bool`, `string`, structs, `^T` for structs, `&T` for parameters, aliases and distinct types. Different number types never mix without a conversion such as `f64(x)`, which has the syntax of a call; a decimal converted to an integer drops its fraction.
 - Integer and decimal constants start **untyped**, as in Go: `2147483648 - 1` is worked out with 64-bit precision, and only the final value must fit its type where it is used (by default `int` for an integer and `f64` for a decimal). A decimal constant never becomes an integer except through a conversion, not even a whole one like `2.0`; an integer constant can become a decimal.
 - **Names and scopes.** Each name refers to an entity: a variable, a constant, a proc or a type. Scopes are nested: the built-in names (`int`, `bool`, `string`), the file's top level (procs and constants, usable before their declaration, in any order), each proc's body, and each block inside it, such as an `if` branch (locals, usable only after their declaration and ending at their block's `;`). A local may shadow a top-level name. A constant defined in terms of itself is reported with its chain, `A` -> `B` -> `A`.
 - **Constants are worked out at compile time** (constant folding), with Nido's rules: division rounds toward zero, `>>` keeps the sign, and dividing by a constant zero is an error. A `const` is written in place wherever it is used and gets no local. An untyped constant next to a variable takes the variable's type, so `x + 3000000000` is an error when `x` is an `int`.
