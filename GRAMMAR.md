@@ -384,7 +384,8 @@ Binary operators bind according to the precedence table in Part 1, and operators
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
 - **Milestone 6a, .NET:** `dotnet:` imports.
-- **Milestone 6b, .NET generics:** generic type arguments (`coll.List(string)`).
+- **Milestone 6b, .NET classes:** constructor calls (`new text.StringBuilder()`).
+- **Milestone 6c, .NET generics:** generic type arguments (`coll.List(string)`).
 - **Milestone 7, packages:** several files and packages, and global variables.
 - **Milestone 8a, sequences:** slice and fixed-array types and literals, and `for v, i in x` over strings and slices.
 - **Milestone 8b, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
