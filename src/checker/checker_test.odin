@@ -377,7 +377,7 @@ several_results_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("f()", "f :: proc() -> (int, int)\n\treturn 1, 2, 3\n;"), 6, 2, "expected 2 values after `return`, got 3")
 	expect_message(t, with_procs("f()", "f :: proc() -> (int, int)\n\treturn\n;"), 6, 2, "expected 2 values after `return`, got none")
 	expect_message(t, with_procs("f()", "f :: proc() -> (int, string)\n\treturn 1, 2\n;"), 6, 12, "expected a `string`, got an `int`")
-	expect_message(t, with_procs("f()", DIVMOD + "\nf :: proc() -> (int, string)\n\treturn divmod(1, 2)\n;"), 9, 9, "expected `(int, string)`, got the `(int, int)` of `divmod`")
+	expect_message(t, with_procs("f()", DIVMOD + "\nf :: proc() -> (int, string)\n\treturn divmod(1, 2)\n;"), 9, 9, "expected the results `(int, string)`, got the results `(int, int)` of `divmod`")
 	expect_message(t, with_procs("f()", "f :: proc() -> int\n\treturn 1, 2\n;"), 6, 2, "expected 1 value after `return`, got 2")
 	// A func's results must be used.
 	expect_message(t, with_procs("pair()", "pair :: func() -> (int, int)\n\treturn 1, 2\n;"), 3, 2, "`pair` is a `func`, so its result must be used")
@@ -1073,8 +1073,8 @@ methods_check :: proc(t: ^testing.T) {
 @(test)
 method_declaration_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("", "Nope.Run :: proc()\n;"), 5, 1, "`Nope` is not declared")
-	expect_message(t, with_procs("", "int.Run :: proc()\n;"), 5, 1, "expected a struct before `.Run`, got the type `int`")
-	expect_message(t, with_procs("", "Main.Run :: proc()\n;"), 5, 1, "expected a struct before `.Run`, got the proc `Main`")
+	expect_message(t, with_procs("", "int.Run :: proc()\n;"), 5, 1, "expected a struct type before `.Run`, got the type `int`")
+	expect_message(t, with_procs("", "Main.Run :: proc()\n;"), 5, 1, "expected a struct type before `.Run`, got the proc `Main`")
 	expect_message(t, with_procs("", COUNTER + "Counter.Get :: proc()\n;"), 12, 9, "`Counter.Get` is already declared")
 	expect_message(t, with_procs("", COUNTER + "Counter.n :: proc()\n;"), 12, 9, "`Counter` already has a field `n`")
 	// The usual rules, with the method's full name.
@@ -1151,8 +1151,17 @@ reference_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("a: Player = new {}", PLAYER), 3, 14, "expected a `Player`, got a `^Player`")
 	expect_message(t, with_procs("a: Player = new Player{}", PLAYER), 3, 14, "expected a `Player`, got a `^Player`")
 	expect_message(t, with_procs("x: int = new {}", ""), 3, 11, "expected an `int`, got `new {…}`")
-	expect_message(t, with_procs("p: ^Player = {}", PLAYER), 3, 15, "expected a `^Player`, got a struct literal")
+	expect_message(t, with_procs("p: ^Player = {}", PLAYER), 3, 15, "expected a `^Player`, got a `Player`")
+	expect_message(t, with_procs("p: ^Player = Player{}", PLAYER), 3, 15, "expected a `^Player`, got a `Player`")
 	expect_message(t, with_procs("p: ^Player = new {hp = \"x\"}", PLAYER), 3, 25, "expected an `int`, got a `string`")
+	// Beside an operator, the message says which side.
+	expect_message(t, with_procs("x := 1\n\tfmt.Println(x == nil)", ""), 4, 19, "expected an `int` on the right of `==`, got `nil`")
+	expect_message(t, with_procs("x := 1\n\tfmt.Println(nil != x)", ""), 4, 14, "expected an `int` on the left of `!=`, got `nil`")
+	expect_message(t, with_procs("x := 1\n\tfmt.Println(x == {})", ""), 4, 19, "expected an `int` on the right of `==`, got a struct literal")
+	expect_message(t, with_procs("p: ^Player\n\tfmt.Println(p == {})", PLAYER), 4, 19, "expected a `^Player` on the right of `==`, got a `Player`")
+	expect_message(t, with_procs("a: Player\n\tfmt.Println(a == new {})", PLAYER), 4, 19, "expected a `Player` on the right of `==`, got a `^Player`")
+	expect_message(t, with_procs("x := 1\n\tfmt.Println(true ? x : nil)", ""), 4, 25, "expected an `int` after `:`, got `nil`")
+	expect_message(t, with_procs("x := 1\n\tfmt.Println(true ? nil : x)", ""), 4, 21, "expected an `int` after `?`, got `nil`")
 	// References compare only for being the same.
 	expect_message(t, with_procs("p, q: ^Player\n\tfmt.Println(p < q)", PLAYER), 4, 14, "expected a number on the left of `<`, got a `^Player`")
 	expect_message(t, with_procs("p: ^Player\n\ta: Player\n\tfmt.Println(p == a)", PLAYER), 5, 19, "expected a `^Player` on the right of `==`, got a `Player`")

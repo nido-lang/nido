@@ -533,6 +533,7 @@ Every error message states what the compiler expected and what it found, by Nido
 
 - **Messages don't guess what the user meant, don't suggest a fix, and don't mention other languages or older forms.**
 - **A mistake gets no special-case message just because it is common;** it gets the same error as anything else in that position. A missing `Main` is reported the same way whether or not there is a `main`.
+- **Type errors name both types,** with an article: "expected a `Player`, got a `^Player`". When the error is about an operand, the message says where it is: "expected an `int` on the right of `==`, got a `string`", "expected an `int` after `:`, got a `string`". A value whose type comes from its surroundings is named by the only type it could be there: `new {}` where a `Player` is expected is "a `^Player`", and `{}` where a `^Player` is expected is "a `Player`". When there is no such type, the value itself is named: "got `nil`", "got a struct literal", "got `new {…}`". (Settled 2026-12-23.)
 - **Setup errors follow the same rule.** When a tool can't be found, the message lists each place the compiler looked and what it found there, rather than telling the user what to install: "can't find Microsoft's ilasm: `NIDO_ILASM` is not set, the `ilasm` on PATH is not Microsoft's, and `~/.nuget/packages` has no `Microsoft.NETCore.ILAsm`." Each part reflects what was actually found.
 - Messages are printed as `file:line:column: error: message`. How to fix a problem belongs in the documentation, not the message.
 

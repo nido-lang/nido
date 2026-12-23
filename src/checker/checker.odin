@@ -579,7 +579,7 @@ collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	}
 	c.info.uses[d.receiver] = entity
 	if entity.kind != .Type || entity.type.kind != .Struct {
-		errorf(c, d.receiver.pos, "expected a struct before `.%s`, got %s", d.name.name, describe_entity(c, entity))
+		errorf(c, d.receiver.pos, "expected a struct type before `.%s`, got %s", d.name.name, describe_entity(c, entity))
 		return
 	}
 	t := entity.type
@@ -970,7 +970,7 @@ check_return :: proc(c: ^Checker, s: ^ast.Return_Stmt) {
 		}
 		if vt.kind == .Tuple {
 			if !identical(vt, result) {
-				errorf(c, ast.expr_pos(s.values[0]), "expected `%s`, got the `%s` of `%s`", result.name, vt.name, call_name(c, s.values[0]))
+				errorf(c, ast.expr_pos(s.values[0]), "expected the results `%s`, got the results `%s` of `%s`", result.name, vt.name, call_name(c, s.values[0]))
 			}
 			return
 		}
@@ -1817,16 +1817,21 @@ is_nil :: proc(e: ast.Expr) -> bool {
 
 // convert_zero gives a value with no type of its own the type `to`: `zero`
 // becomes that type's zero value, and a literal without a type is checked
-// as a literal of that type.
-convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
+// as a literal of that type. `place` says where the value is, for messages
+// about an operand: " on the right of `==`".
+convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type {
 	key := expr_key(e)
 	if lit, is_lit := e.(^ast.Composite_Lit); is_lit {
 		switch {
 		case to.kind == .Zero || is_untyped(to):
 			error_at(c, lit.pos, LIT_HAS_NO_TYPE)
 			return t_invalid
+		case to.kind == .Pointer:
+			// It could only be a literal of the struct; `new` makes the `^`.
+			errorf(c, lit.pos, "expected %s%s, got %s", a_type(c, to), place, a_type(c, to.elem))
+			return t_invalid
 		case to.kind != .Struct:
-			errorf(c, lit.pos, "expected %s, got a struct literal", a_type(c, to))
+			errorf(c, lit.pos, "expected %s%s, got a struct literal", a_type(c, to), place)
 			return t_invalid
 		}
 		t := check_lit_elems(c, lit, to)
@@ -1841,10 +1846,10 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
 			return t_invalid
 		case to.kind == .Struct:
 			// It could only be a `new` of that struct.
-			errorf(c, n.pos, "expected %s, got %s", a_type(c, to), a_type(c, pointer_to(c, to)))
+			errorf(c, n.pos, "expected %s%s, got %s", a_type(c, to), place, a_type(c, pointer_to(c, to)))
 			return t_invalid
 		case to.kind != .Pointer:
-			errorf(c, n.pos, "expected %s, got `new {{…}}`", a_type(c, to))
+			errorf(c, n.pos, "expected %s%s, got `new {{…}}`", a_type(c, to), place)
 			return t_invalid
 		}
 		t := check_lit_elems(c, n.lit, to.elem)
@@ -1861,7 +1866,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
 			error_at(c, ast.expr_pos(e), NIL_HAS_NO_TYPE)
 			return t_invalid
 		case to.kind != .Pointer:
-			errorf(c, ast.expr_pos(e), "expected %s, got `nil`", a_type(c, to))
+			errorf(c, ast.expr_pos(e), "expected %s%s, got `nil`", a_type(c, to), place)
 			return t_invalid
 		}
 	}
@@ -2396,7 +2401,10 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 			report_no_type(c, zero_side)
 			return t_invalid
 		}
-		convert_zero(c, zero_side, other)
+		side := "right" if zero_side == right else "left"
+		if convert_zero(c, zero_side, other, fmt.aprintf(" on the %s of `%s`", side, op_text, allocator = c.allocator)) == t_invalid {
+			return t_invalid
+		}
 		lt, rt = other, other
 	}
 
@@ -2708,10 +2716,10 @@ check_ternary :: proc(c: ^Checker, n: ^ast.Ternary_Expr) -> ^Type {
 		return t_invalid
 	}
 	if tt == t_zero {
-		tt = convert_zero(c, n.then_value, et)
+		tt = convert_zero(c, n.then_value, et, " after `?`")
 	}
 	if et == t_zero {
-		et = convert_zero(c, n.else_value, tt)
+		et = convert_zero(c, n.else_value, tt, " after `:`")
 	}
 
 	result: ^Type
