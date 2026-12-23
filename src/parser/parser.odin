@@ -383,8 +383,19 @@ at_declaration :: proc(p: ^Parser) -> bool {
 	return false
 }
 
-// Type = identifier | "^" Type .  (More type forms arrive with later milestones.)
+// Type = identifier | "^" Type | "&" Type .  (More type forms arrive with later milestones.)
 parse_type :: proc(p: ^Parser) -> ast.Expr {
+	if p.tok.kind == .And {
+		// `&T`: the checker allows it only as a parameter's type.
+		ref := new_node(p, ast.Ref_Type)
+		ref.pos = p.tok.pos
+		next(p) // &
+		ref.elem = parse_type(p)
+		if ref.elem == nil {
+			return nil
+		}
+		return ref
+	}
 	if p.tok.kind == .Caret {
 		ptr := new_node(p, ast.Pointer_Type)
 		ptr.pos = p.tok.pos
@@ -1189,7 +1200,7 @@ parse_binary_expr :: proc(p: ^Parser, min_precedence: int) -> ast.Expr {
 // unary_op  = "-" | "+" | "!" | "~" .
 parse_unary_expr :: proc(p: ^Parser) -> ast.Expr {
 	#partial switch p.tok.kind {
-	case .Sub, .Add, .Not, .Xor:
+	case .Sub, .Add, .Not, .Xor, .And:
 		u := new_node(p, ast.Unary_Expr)
 		u.pos = p.tok.pos
 		u.op = p.tok

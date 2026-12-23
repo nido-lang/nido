@@ -1521,3 +1521,93 @@ without_carriage_returns :: proc(s: string) -> string {
 	out, _ := strings.remove_all(s, "\r", context.temp_allocator)
 	return out
 }
+
+@(test)
+build_and_run_lending :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Pos :: struct
+	X, Y: int
+;
+
+Box :: struct
+	pos: Pos
+	n:   int
+;
+
+move :: proc(p: &Pos, dx, dy: int)
+	p.X += dx
+	p.Y += dy
+;
+
+reset :: proc(p: &Pos)
+	p = zero
+;
+
+heal :: proc(hp: &int, n: int)
+	hp += n
+	if hp > 100 do hp = 100
+;
+
+swap :: proc(a, b: &int)
+	a, b = b, a
+;
+
+twice :: proc(p: &Pos)
+	move(&p, 1, 1)
+	move(&p, 1, 1)
+;
+
+sum :: func(p: &Pos) -> int => p.X + p.Y
+
+Pos.Shift :: proc(by: &int)
+	self.X += by
+	by = 0
+	move(&self, 0, 1)
+;
+
+Pos.Flip :: proc()
+	self = {X = self.Y, Y = self.X}
+;
+
+Pos.Total :: func -> int => sum(&self)
+
+Main :: proc()
+	p := Pos{X = 1, Y = 2}
+	move(&p, 10, 20)
+	fmt.Println(p, sum(&p))
+
+	b := Box{pos = {X = 5, Y = 5}, n = 95}
+	twice(&b.pos)
+	heal(&b.n, 10)
+	fmt.Println(b)
+
+	r := new Box{n = 1}
+	move(&r.pos, 3, 4)
+	move(&r^.pos, 1, 1)
+	heal(&r^.n, 2)
+	fmt.Println(r)
+
+	x, y := 1, 2
+	swap(&x, &y)
+	fmt.Println(x, y)
+
+	by := 7
+	p.Shift(&by)
+	fmt.Println(p, by, p.Total())
+
+	p.Flip()
+	fmt.Println(p)
+	reset(&p)
+	fmt.Println(p)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "Pos{X = 11, Y = 22} 33\nBox{pos = Pos{X = 7, Y = 7}, n = 100}\nnew Box{pos = Pos{X = 4, Y = 5}, n = 3}\n2 1\nPos{X = 18, Y = 23} 0 41\nPos{X = 23, Y = 18}\nPos{X = 0, Y = 0}\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}

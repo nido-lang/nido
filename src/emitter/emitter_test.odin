@@ -897,6 +897,27 @@ through_references_emit :: proc(t: ^testing.T) {
 }
 
 @(test)
+lending_emit :: proc(t: ^testing.T) {
+	// A `&` parameter is a managed reference (`int32&`): reading it is
+	// `ldobj`, storing to it is `stobj` with the address beneath the value,
+	// and `&x` passes the address of `x`. `self` is stored the same way.
+	P :: "valuetype 'Hello'.'Point'"
+	src := "Main :: proc()\n\tn := 1\n\tbump(&n)\n\tp := Point{}\n\tp.Reset()\n;\n" +
+		"bump :: proc(n: &int)\n\tn += 1\n\tn = n\n;\n" +
+		"Point :: struct\n\tX: int\n;\nPoint.Reset :: proc()\n\tself = zero\n;\n"
+	il := emit_src(t, src)
+	for want in ([]string{
+		"    ldloca 0\n    call void 'Hello'::'bump'(int32&)\n",
+		"  .method assembly static void 'bump'(int32& 'n') cil managed\n",
+		"    ldarg 0\n    dup\n    ldobj int32\n    ldc.i4 1\n    add\n    stobj int32\n",
+		"    ldarg 0\n    ldarg 0\n    ldobj int32\n    stobj int32\n",
+		"    ldarg 0\n    ldloca 0\n    initobj " + P + "\n    ldloc 0\n    stobj " + P + "\n",
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+}
+
+@(test)
 printing_references_emit :: proc(t: ^testing.T) {
 	// A `^T` prints through a generated method: `nil`, or `new ` and the
 	// struct it points at. Inside another value it prints as `new T{...}`

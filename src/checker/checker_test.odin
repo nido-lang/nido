@@ -1086,7 +1086,7 @@ method_declaration_errors_check :: proc(t: ^testing.T) {
 self_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("x := self", ""), 3, 7, "`self` can only be used inside a method")
 	expect_message(t, with_procs("", "f :: proc()\n\tself.n = 1\n;"), 6, 2, "`self` can only be used inside a method")
-	expect_message(t, with_procs("", COUNTER + "Counter.Clear :: proc()\n\tself = zero\n;"), 13, 2, "`self` can't be assigned; only its fields can be changed")
+	expect_message(t, with_procs("", COUNTER + "Counter.Clear :: func() -> int\n\tself = zero\n\treturn 0\n;"), 13, 2, "`self` can't be changed in a `func`")
 	// A `func` can't change `self`.
 	expect_message(t, with_procs("", COUNTER + "Counter.Bump :: func()\n\tself.n += 1\n;"), 13, 2, "`self.n` can't be changed in a `func`")
 	expect_message(t, with_procs("", COUNTER + "Counter.Bump :: func()\n\tself.Add(1)\n;"), 13, 2, "`Counter.Add` is a `proc`, and a `func` can only call `func`s")
@@ -1200,4 +1200,51 @@ through_reference_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("p: ^Player\n\tp.Nope()", PLAYER), 4, 4, "`Player` has no field or method `Nope`")
 	// The reference itself follows the usual rules.
 	expect_message(t, with_procs("p :: new Player{}\n\tp = new {}", PLAYER), 4, 2, "`p` can't be changed: it is declared with `::`")
+}
+
+// --- Lending with & -----------------------------------------------------------
+
+POS :: "Pos :: struct\n\tX, Y: int\n;\nBox :: struct\n\tpos: Pos\n\tn: int\n;\n"
+MOVE :: "move :: proc(p: &Pos, dx: int)\n\tp.X += dx\n\tp = {p.X, p.Y + 1}\n;\nheal :: proc(hp: &int, n: int)\n\thp += n\n;\npeek :: func(p: &Pos) -> int => p.X\n"
+
+@(test)
+lending_check :: proc(t: ^testing.T) {
+	// A `&` parameter works like the caller's value: reading it reads the
+	// value, and assigning it or its fields changes the caller's.
+	expect_ok(t, with_procs("p: Pos\n\tmove(&p, 1)\n\tn := 5\n\theal(&n, 2)\n\tfmt.Println(peek(&p), p.X, n)", POS + MOVE))
+	// What can be assigned can be lent: fields, and what a reference points
+	// at, even through a `::` reference.
+	expect_ok(t, with_procs("b: Box\n\tmove(&b.pos, 1)\n\theal(&b.n, 1)\n\tr := new Box{}\n\tmove(&r.pos, 1)\n\tk :: new Box{}\n\tmove(&k.pos, 1)\n\theal(&k.n, 1)\n\tq := new Pos{}\n\tmove(&q^, 1)", POS + MOVE))
+	// A `&` parameter is passed on with `&`, and read like a value.
+	expect_ok(t, with_procs("p: Pos\n\ttwice(&p)", POS + MOVE + "twice :: proc(p: &Pos)\n\tmove(&p, 1)\n\tmove(&p, 1)\n\tfmt.Println(p, p.X, peek(&p))\n\tcopy := p\n\tcopy.X = 0\n;\n"))
+	// `self` in a `proc` method can be lent and assigned as a whole.
+	expect_ok(t, with_procs("p: Pos\n\tp.Reset()", POS + MOVE + "Pos.Reset :: proc()\n\tself = {}\n\tmove(&self, 2)\n\tself = zero\n;\n"))
+	// A reference variable can be lent too: the proc may point it elsewhere.
+	expect_ok(t, with_procs("x := new Box{}\n\tretarget(&x, new {})", POS + "retarget :: proc(a: &^Box, b: ^Box)\n\ta = b\n;\n"))
+}
+
+@(test)
+lending_errors_check :: proc(t: ^testing.T) {
+	// A `&` parameter takes `&` and a variable of its type, and only it does.
+	expect_message(t, with_procs("p: Pos\n\tmove(p, 1)", POS + MOVE), 4, 7, "expected a `&Pos`, got a `Pos`")
+	expect_message(t, with_procs("p: Pos\n\theal(&p, 1)", POS + MOVE), 4, 7, "expected a `&int`, got a `&Pos`")
+	expect_message(t, with_procs("p: Pos\n\tshow(&p)", POS + "show :: proc(p: Pos)\n;\n"), 4, 7, "expected a `Pos`, got a `&Pos`")
+	expect_message(t, with_procs("p: Pos\n\tfmt.Println(&p)", POS), 4, 14, "a `&Pos` can only be passed to a `&` parameter")
+	expect_message(t, with_procs("p: Pos\n\tx := &p", POS), 4, 7, "a `&Pos` can only be passed to a `&` parameter")
+	// What can't be assigned can't be lent.
+	expect_message(t, with_procs("c :: Pos{}\n\tmove(&c, 1)", POS + MOVE), 4, 8, "`c` can't be lent: it is declared with `::`")
+	expect_message(t, with_procs("c :: Box{}\n\tmove(&c.pos, 1)", POS + MOVE), 4, 8, "`c.pos` can't be lent: `c` is declared with `::`")
+	expect_message(t, with_procs("for i in 0..<3 do heal(&i, 1)", POS + MOVE), 3, 26, "`i` can't be lent: it is a loop variable")
+	expect_message(t, with_procs("heal(&K, 1)", "const K := 1\n" + POS + MOVE), 3, 8, "`K` can't be lent: it is a `const`")
+	expect_message(t, with_procs("move(&Pos{}, 1)", POS + MOVE), 3, 8, "expected a variable after `&`")
+	expect_message(t, with_procs("move(&mk().pos, 1)", POS + MOVE + "mk :: func() -> Box => {}\n"), 3, 8, "a field of a call's result can't be lent")
+	expect_message(t, with_procs("", POS + MOVE + "f :: proc(q: Pos)\n\tmove(&q, 1)\n;\n"), 21, 8, "`q` can't be lent: it is a parameter")
+	// In a `func`, a `&` parameter and `self` can only be read.
+	expect_message(t, with_procs("", POS + MOVE + "bad :: func(p: &Pos) -> int\n\tp.X = 1\n\treturn 0\n;\n"), 21, 2, "`p.X` can't be changed in a `func`")
+	expect_message(t, with_procs("", POS + MOVE + "bad :: func(p: &Pos) -> int\n\tp = {}\n\treturn 0\n;\n"), 21, 2, "`p` can't be changed in a `func`")
+	expect_message(t, with_procs("", POS + MOVE + "Pos.Bad :: func() -> int\n\tself = {}\n\treturn 0\n;\n"), 21, 2, "`self` can't be changed in a `func`")
+	// `&` types are only for parameters.
+	expect_message(t, with_procs("x: &int", ""), 3, 5, "`&int` can only be the type of a parameter")
+	expect_message(t, with_procs("", "f :: proc() -> &int\n\treturn 0\n;\n"), 5, 16, "`&int` can only be the type of a parameter")
+	expect_message(t, with_procs("", "B :: struct\n\tp: &int\n;\n"), 6, 5, "`&int` can only be the type of a parameter")
 }

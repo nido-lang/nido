@@ -36,13 +36,14 @@ Type_Kind :: enum u8 {
 	Tuple, // the results of a proc with several, such as `(int, string)`
 	Struct,
 	Pointer, // `^T`, a reference to a `T` in a box on the heap
+	Ref,     // `&T`, a variable lent to a `&` parameter; named only in messages
 }
 
 Type :: struct {
 	kind:  Type_Kind,
 	name:  string,  // as written in Nido, for error messages
 	elems: []^Type, // a tuple's types
-	elem:  ^Type,   // the type a `^T` points at
+	elem:  ^Type,   // the type a `^T` points at, or a `&T` lends
 
 	// A struct's fields, in order, and its declaration. `cyclic` marks a
 	// struct that contains itself, which has been reported.
@@ -250,7 +251,8 @@ Entity :: struct {
 	value:     Constant,       // constants
 	immutable: bool,           // a variable declared with `::`
 	loop_var:  bool,           // a range loop's variable, which can't be assigned
-	param:     bool,           // a proc's parameter, which can't be assigned
+	param:     bool,           // a proc's parameter, which can't be assigned unless it is `by_ref`
+	by_ref:    bool,           // a `&` parameter: the address of the caller's variable
 	is_self:   bool,           // a method's `self`: the address of its value, in argument 0
 	local:     int,            // a variable: its index among its proc's locals, or a parameter's among the parameters
 	decl:      ^ast.Var_Decl,  // variables and constants declared in the source
@@ -345,6 +347,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.New_Expr:      return n
 	case ^ast.Pointer_Type:  return n
 	case ^ast.Deref_Expr:    return n
+	case ^ast.Ref_Type:      return n
 	}
 	return nil
 }
@@ -357,6 +360,7 @@ Checker :: struct {
 	allocator: mem.Allocator,
 	fmt_names: map[string]bool, // names core:fmt is imported as ("fmt" or an alias)
 	pointers:  map[^Type]^Type, // `^T` for each `T`, made once so types compare by pointer
+	refs:      map[^Type]^Type, // `&T` for each `T`, for messages
 
 	universe:   ^Scope,          // the built-in names
 	file_scope: ^Scope,          // the file's top level
@@ -405,6 +409,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		allocator = allocator,
 		fmt_names = make(map[string]bool, allocator),
 		pointers  = make(map[^Type]^Type, allocator),
+		refs      = make(map[^Type]^Type, allocator),
 		resolving = make([dynamic]^Entity, allocator),
 		loops     = make([dynamic]^ast.For_Stmt, allocator),
 		broken    = make(map[^ast.For_Stmt]bool, allocator),
@@ -724,12 +729,17 @@ resolve_constant :: proc(c: ^Checker, e: ^Entity) {
 check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	params := make([dynamic]^Entity, c.allocator)
 	t: ^Type
+	by_ref: bool
 	for param, i in d.params {
 		if i == 0 || param.type != d.params[i - 1].type {
-			t = resolve_type(c, param.type)
+			// `&T` is a parameter that is lent the caller's variable.
+			ref, is_ref := param.type.(^ast.Ref_Type)
+			by_ref = is_ref
+			t = resolve_type(c, ref.elem if is_ref else param.type)
 		}
 		e := new_entity(c, .Variable, param.name.name, param.name.pos, t)
 		e.param = true
+		e.by_ref = by_ref
 		e.local = i + 1 if d.receiver != nil else i // a method's `self` is argument 0
 		append(&params, e)
 	}
@@ -1348,6 +1358,15 @@ check_declaration_value :: proc(c: ^Checker, d: ^ast.Var_Decl) -> (t: ^Type, val
 // resolve_type works out the type a type expression names. So far a type is
 // always a name, such as `int`.
 resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
+	if ref, is_ref := e.(^ast.Ref_Type); is_ref {
+		// Parameters are resolved by resolve_param_type; anywhere else `&`
+		// is an error.
+		elem := resolve_type(c, ref.elem)
+		if elem != t_invalid {
+			errorf(c, ref.pos, "`&%s` can only be the type of a parameter", elem.name)
+		}
+		return t_invalid
+	}
 	if ptr, is_ptr := e.(^ast.Pointer_Type); is_ptr {
 		elem := resolve_type(c, ptr.elem)
 		if elem == t_invalid {
@@ -1386,6 +1405,18 @@ pointer_to :: proc(c: ^Checker, t: ^Type) -> ^Type {
 	p^ = Type{kind = .Pointer, name = fmt.aprintf("^%s", t.name, allocator = c.allocator), elem = t}
 	c.pointers[t] = p
 	return p
+}
+
+// ref_to returns the type `&t`, which only messages use: "expected a
+// `&Pos`, got a `Pos`".
+ref_to :: proc(c: ^Checker, t: ^Type) -> ^Type {
+	if r, ok := c.refs[t]; ok {
+		return r
+	}
+	r := new(Type, c.allocator)
+	r^ = Type{kind = .Ref, name = fmt.aprintf("&%s", t.name, allocator = c.allocator), elem = t}
+	c.refs[t] = r
+	return r
 }
 
 // assign_to checks that a value of type `vt` can be stored where a `target`
@@ -1547,7 +1578,7 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 			return .Reported, n.name
 		}
 		switch {
-		case entity.is_self:   return .In_Func if in_func(c) else .Changeable, n.name
+		case entity.is_self || entity.by_ref: return .In_Func if in_func(c) else .Changeable, n.name
 		case entity.loop_var:  return .Loop_Var, n.name
 		case entity.param:     return .Param, n.name
 		case entity.immutable: return .Immutable, n.name
@@ -1581,8 +1612,12 @@ check_changeable :: proc(c: ^Checker, id: ^ast.Ident, e: ^Entity, op_text: strin
 		errorf(c, id.pos, "`%s` can't be changed: it is a `const`", id.name)
 	case e.kind != .Variable:
 		errorf(c, id.pos, "expected a variable on the left of `%s`, got %s", op_text, describe_entity(c, e))
-	case e.is_self:
-		error_at(c, id.pos, "`self` can't be assigned; only its fields can be changed")
+	case e.is_self || e.by_ref:
+		// Like the caller's variable: it can be assigned, except in a `func`.
+		if !in_func(c) {
+			return true
+		}
+		errorf(c, id.pos, "`%s` can't be changed in a `func`", id.name)
 	case e.loop_var:
 		errorf(c, id.pos, "`%s` can't be changed: it is a loop variable", id.name)
 	case e.param:
@@ -1736,11 +1771,101 @@ check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) ->
 	}
 	ok := true
 	for arg, i in call.args {
-		if assign_to(c, arg, check_value(c, arg), params[i].type) == t_invalid {
+		param := params[i]
+		lend, is_lend := arg.(^ast.Unary_Expr)
+		is_lend = is_lend && lend.op.kind == .And
+		switch {
+		case param.by_ref && is_lend:
+			// `&x`: a variable that can change, of exactly the parameter's
+			// type.
+			vt := check_value(c, lend.operand)
+			if vt == t_invalid || !check_lendable(c, lend.operand) {
+				ok = false
+			} else if !identical(vt, param.type) {
+				errorf(c, lend.pos, "expected %s, got %s", a_type(c, ref_to(c, param.type)), a_type(c, ref_to(c, vt)))
+				ok = false
+			}
+		case param.by_ref:
+			vt := check_value(c, arg)
+			if vt != t_invalid {
+				errorf(c, ast.expr_pos(arg), "expected %s, got %s", a_type(c, ref_to(c, param.type)), describe_value(c, arg, vt))
+			}
 			ok = false
+		case is_lend:
+			vt := check_value(c, lend.operand)
+			if vt != t_invalid {
+				errorf(c, lend.pos, "expected %s, got %s", a_type(c, param.type), a_type(c, ref_to(c, vt)))
+			}
+			ok = false
+		case:
+			if assign_to(c, arg, check_value(c, arg), param.type) == t_invalid {
+				ok = false
+			}
 		}
 	}
 	return ok
+}
+
+// describe_value names a value's type for a message, or for a value with no
+// type of its own, the value itself: "a `Pos`", "`nil`", "a struct literal".
+describe_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> string {
+	if t != t_zero {
+		return a_type(c, t)
+	}
+	if lit, is_lit := e.(^ast.Composite_Lit); is_lit && lit.type == nil {
+		return "a struct literal"
+	}
+	if _, is_new := e.(^ast.New_Expr); is_new {
+		return "`new {…}`"
+	}
+	return "`nil`" if is_nil(e) else "`zero`"
+}
+
+// check_lendable reports whether `x` in `&x` can be lent: what can be
+// assigned can be lent. In a `func`, which can only lend to other `func`s
+// that can't change it, `self`, `&` parameters and what references point at
+// can be lent too.
+check_lendable :: proc(c: ^Checker, x: ast.Expr) -> bool {
+	#partial switch n in x {
+	case ^ast.Ident:
+		e := c.info.uses[n]
+		switch {
+		case e == nil:
+			return false // already reported
+		case e.kind == .Constant:
+			errorf(c, n.pos, "`%s` can't be lent: it is a `const`", n.name)
+		case e.kind != .Variable:
+			error_at(c, n.pos, "expected a variable after `&`")
+		case e.is_self || e.by_ref:
+			return true
+		case e.loop_var:
+			errorf(c, n.pos, "`%s` can't be lent: it is a loop variable", n.name)
+		case e.param:
+			errorf(c, n.pos, "`%s` can't be lent: it is a parameter", n.name)
+		case e.immutable:
+			errorf(c, n.pos, "`%s` can't be lent: it is declared with `::`", n.name)
+		case:
+			return true
+		}
+		return false
+	case ^ast.Selector_Expr:
+		switch why, root := why_unchangeable(c, n.expr); why {
+		case .Changeable, .In_Func:
+			return true
+		case .Reported:
+		case .Loop_Var, .Param, .Immutable:
+			errorf(c, n.pos, "`%s` can't be lent: `%s` %s", selector_text(c, n), root, unchangeable_text[why])
+		case .Call_Result:
+			error_at(c, n.pos, "a field of a call's result can't be lent")
+		case .Not_Variable:
+			error_at(c, n.pos, "expected a variable after `&`")
+		}
+		return false
+	case ^ast.Deref_Expr:
+		return true
+	}
+	error_at(c, ast.expr_pos(x), "expected a variable after `&`")
+	return false
 }
 
 // count_of says how many of something there are: "no arguments",
@@ -2080,8 +2205,8 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		return pointer_to(c, t)
 
-	case ^ast.Pointer_Type:
-		error_at(c, n.pos, "expected a value, got a type")
+	case ^ast.Pointer_Type, ^ast.Ref_Type:
+		error_at(c, ast.expr_pos(n), "expected a value, got a type")
 		return t_invalid
 
 	case ^ast.Deref_Expr:
@@ -2331,6 +2456,12 @@ check_unary :: proc(c: ^Checker, u: ^ast.Unary_Expr) -> ^Type {
 	operand_pos := ast.expr_pos(u.operand)
 	if t == t_zero {
 		report_no_type(c, u.operand)
+		return t_invalid
+	}
+	if u.op.kind == .And {
+		// `&x` is checked with the call's arguments; anywhere else it is
+		// an error.
+		errorf(c, u.pos, "%s can only be passed to a `&` parameter", a_type(c, ref_to(c, t)))
 		return t_invalid
 	}
 

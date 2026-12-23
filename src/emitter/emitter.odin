@@ -275,7 +275,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 		if i > 0 {
 			strings.write_string(&e.b, ", ")
 		}
-		strings.write_string(&e.b, il_type(e, param.type))
+		strings.write_string(&e.b, param_type(e, param))
 		strings.write_byte(&e.b, ' ')
 		write_name(e, param.name)
 	}
@@ -556,9 +556,11 @@ write_assign :: proc(e: ^Emitter, s: ^ast.Assign_Stmt, d: ^ast.Proc_Decl) {
 	has_field := false
 	for target, i in s.targets {
 		targets[i] = target_of(e, target)
-		#partial switch _ in targets[i] {
+		#partial switch t in targets[i] {
 		case ^ast.Selector_Expr, ^ast.Deref_Expr:
 			has_field = true // stored through an address
+		case ^checker.Entity:
+			has_field = has_field || through_address(t)
 		}
 	}
 	if len(s.values) == 1 && len(s.targets) > 1 {
@@ -608,6 +610,17 @@ write_compound :: proc(e: ^Emitter, s: ^ast.Assign_Stmt) {
 	#partial switch n in s.targets[0] {
 	case ^ast.Ident:
 		entity := e.info.uses[n]
+		if through_address(entity) {
+			// The address is used twice: to read the value, then to store
+			// the result.
+			write_variable_address(e, entity)
+			op(e, "dup", +1)
+			opf(e, 0, "ldobj %s", il_type(e, entity.type))
+			write_expr(e, value)
+			write_binary_op(e, kind, entity.type, value)
+			opf(e, -2, "stobj %s", il_type(e, entity.type))
+			return
+		}
 		opf(e, +1, "ldloc %d", entity.local)
 		write_expr(e, value)
 		write_binary_op(e, kind, entity.type, value)
@@ -643,6 +656,10 @@ target_of :: proc(e: ^Emitter, target: ast.Expr) -> Target {
 // address of its struct, and for `p^` the address inside the box.
 store_begin :: proc(e: ^Emitter, target: Target) {
 	#partial switch t in target {
+	case ^checker.Entity:
+		if through_address(t) {
+			write_variable_address(e, t)
+		}
 	case ^ast.Selector_Expr:
 		write_struct_address(e, t.expr)
 	case ^ast.Deref_Expr:
@@ -655,7 +672,11 @@ store_begin :: proc(e: ^Emitter, target: Target) {
 store_end :: proc(e: ^Emitter, target: Target) {
 	switch t in target {
 	case ^checker.Entity:
-		opf(e, -1, "stloc %d", t.local)
+		if through_address(t) {
+			opf(e, -2, "stobj %s", il_type(e, t.type))
+		} else {
+			opf(e, -1, "stloc %d", t.local)
+		}
 	case ^ast.Selector_Expr:
 		opf(e, -2, "stfld %s", field_ref(e, t))
 	case ^ast.Deref_Expr:
@@ -875,9 +896,7 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 			write_method_call(e, call, target)
 			return
 		}
-		for arg in call.args {
-			write_expr(e, arg)
-		}
+		write_args(e, call)
 		params := e.info.params[target]
 		result := e.info.results[target]
 		b := strings.builder_make(e.allocator)
@@ -893,7 +912,7 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 			if i > 0 {
 				strings.write_string(&b, ", ")
 			}
-			strings.write_string(&b, il_type(e, param.type))
+			strings.write_string(&b, param_type(e, param))
 		}
 		strings.write_byte(&b, ')')
 		op(e, strings.to_string(b), (1 if result != nil else 0) - len(params))
@@ -923,9 +942,7 @@ write_method_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, m: ^ast.Proc_Decl) 
 		opf(e, -1, "stloc %d", temp)
 		opf(e, +1, "ldloca %d", temp)
 	}
-	for arg in call.args {
-		write_expr(e, arg)
-	}
+	write_args(e, call)
 	params := e.info.params[m]
 	result := e.info.results[m]
 	b := strings.builder_make(e.allocator)
@@ -936,10 +953,46 @@ write_method_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, m: ^ast.Proc_Decl) 
 		if i > 0 {
 			strings.write_string(&b, ", ")
 		}
-		strings.write_string(&b, il_type(e, param.type))
+		strings.write_string(&b, param_type(e, param))
 	}
 	strings.write_byte(&b, ')')
 	op(e, strings.to_string(b), (1 if result != nil else 0) - len(params) - 1)
+}
+
+// param_type is a parameter's IL type: a `&` parameter is a managed
+// reference, `valuetype 'Game'.'Pos'&`.
+param_type :: proc(e: ^Emitter, param: ^checker.Entity) -> string {
+	if param.by_ref {
+		return fmt.aprintf("%s&", il_type(e, param.type), allocator = e.allocator)
+	}
+	return il_type(e, param.type)
+}
+
+// write_args pushes a call's arguments, left to right: for `&x`, the
+// address of `x`.
+write_args :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
+	for arg in call.args {
+		if lend, is_lend := arg.(^ast.Unary_Expr); is_lend && lend.op.kind == .And {
+			write_address(e, lend.operand)
+		} else {
+			write_expr(e, arg)
+		}
+	}
+}
+
+// through_address reports whether a variable is stored through an address:
+// `self` and `&` parameters, which are the caller's variable.
+through_address :: proc(entity: ^checker.Entity) -> bool {
+	return entity.is_self || entity.by_ref
+}
+
+// write_variable_address pushes the address `self` or a `&` parameter holds.
+write_variable_address :: proc(e: ^Emitter, entity: ^checker.Entity) {
+	if entity.is_self {
+		op(e, "ldarg 0", +1)
+	} else {
+		opf(e, +1, "ldarg %d", entity.local)
+	}
 }
 
 // write_quoted writes a name in single quotes into a builder.
@@ -1152,9 +1205,10 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 	#partial switch n in expr {
 	case ^ast.Ident:
 		entity := e.info.uses[n]
-		if entity.is_self {
-			// `self` is an address; its value is copied out.
-			op(e, "ldarg 0", +1)
+		if through_address(entity) {
+			// `self` and `&` parameters are addresses; the value is copied
+			// out.
+			write_variable_address(e, entity)
 			opf(e, 0, "ldobj %s", il_type(e, entity.type))
 			return
 		}
@@ -1325,7 +1379,7 @@ write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 	case ^ast.Ident:
 		entity := e.info.uses[n]
 		switch {
-		case entity.is_self: op(e, "ldarg 0", +1) // already an address
+		case through_address(entity): write_variable_address(e, entity) // already an address
 		case entity.param:   opf(e, +1, "ldarga %d", entity.local)
 		case:                opf(e, +1, "ldloca %d", entity.local)
 		}

@@ -173,6 +173,13 @@ Expr :: union {
 	^New_Expr,
 	^Pointer_Type,
 	^Deref_Expr,
+	^Ref_Type,
+}
+
+// &Type, the type of a parameter that is lent the caller's variable.
+Ref_Type :: struct {
+	pos:  Pos, // `&`
+	elem: Expr,
 }
 
 // expr^: the whole value a reference points at.
@@ -242,7 +249,7 @@ Call_Expr :: struct {
 // op operand, such as `-x` or `!done`
 Unary_Expr :: struct {
 	pos:     Pos,         // the operator
-	op:      lexer.Token, // `-`, `+`, `!` or `~`
+	op:      lexer.Token, // `-`, `+`, `!`, `~`, or `&` (lending a variable)
 	operand: Expr,
 }
 
@@ -277,6 +284,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^New_Expr:      return n.pos
 	case ^Pointer_Type:  return n.pos
 	case ^Deref_Expr:    return n.pos
+	case ^Ref_Type:      return n.pos
 	}
 	return {}
 }

@@ -292,6 +292,10 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		strings.write_string(b, "(new ")
 		write_expr(b, e.lit)
 		strings.write_byte(b, ')')
+	case ^Ref_Type:
+		strings.write_string(b, "(& ")
+		write_expr(b, e.elem)
+		strings.write_byte(b, ')')
 	case ^Deref_Expr:
 		strings.write_string(b, "(deref ")
 		write_expr(b, e.expr)

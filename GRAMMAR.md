@@ -284,7 +284,7 @@ ProcDecl     = [ identifier "." ] identifier "::" ( "proc" | "func" ) [ Signatur
 Results      = Type | "(" Type { "," Type } [ "," ] ")"
              | "(" ParamGroup { "," ParamGroup } [ "," ] ")" .
 Signature    = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
-ParamGroup   = identifier { "," identifier } ":" Type .
+ParamGroup   = identifier { "," identifier } ":" [ "&" ] Type .
 VarDecl      = "const" identifier ( ":=" Expr | ":" [ Type ] "=" Expr )
              | NameList ( ":=" ExprList | "::" ExprList
              | ":" [ Type ] ( "=" ExprList | ":" ExprList | ) ) .
@@ -294,6 +294,8 @@ StructDecl   = identifier "::" "struct" NL { FieldGroup NL } ";" .
 FieldGroup   = identifier { "," identifier } ":" Type .
 Type         = identifier | "^" Type .
 ```
+
+- `p: &Pos` is a `&` parameter, which is lent the caller's variable. The parser reads `&T` wherever it reads a type; the checker allows it only as a parameter's type.
 
 - A proc with no parameters and an `=>` body may leave out the `()`: `Account.Owner :: func -> string => self.owner` is the same as `func() -> string => self.owner`. A block body always has them (`Main :: proc()`). After `proc` or `func`, the parser expects `(`, `->` or `=>`; without `()`, the body must start with `=>`. Proc and func literals (milestone 10) follow the same rule.
 - Parameters that share a type are grouped: `proc(a, b: int, label: string)`. Inside the parentheses newlines are skipped, as in a call, and a trailing comma is allowed. `-> Type` gives the proc a result, and `-> (int, string)` several; one type in parentheses is the same as without them. Results can be named, all or none, grouped like parameters: `-> (q, r: int)`, `-> (n: int)`. The parser tells names from types by the `:` after the first names. `=> Expr` is an expression body, written on the declaration's line (or after a line break following `=>`); it returns the expression's value, or just runs it if it is a call that returns nothing.
@@ -347,7 +349,7 @@ BinaryExpr   = UnaryExpr | BinaryExpr binary_op BinaryExpr .
 UnaryExpr    = PrimaryExpr | unary_op UnaryExpr .
 binary_op    = "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">="
              | "+" | "-" | "|" | "~" | "*" | "/" | "%" | "<<" | ">>" | "&" | "&~" .
-unary_op     = "-" | "+" | "!" | "~" .
+unary_op     = "-" | "+" | "!" | "~" | "&" .
 PrimaryExpr  = Operand { Selector | Arguments | LiteralValue | "^" } .
 Operand      = identifier | "self" | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "(" Expr ")" .
 NewExpr      = "new" [ identifier ] LiteralValue .
@@ -357,6 +359,8 @@ LiteralValue = "{" [ Element { "," Element } [ "," ] ] "}" .
 Element      = [ Expr "=" ] Expr .
 ExprList     = Expr { "," Expr } .
 ```
+
+- `&x` lends `x` to a `&` parameter: `move(&p, 1, 2)`. It is a unary operator, so `a & &b` is `a` and the lent `b`; the checker allows it only as an argument to a `&` parameter.
 
 A trailing comma is allowed in argument lists and literals, which matters once they span several lines.
 

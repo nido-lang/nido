@@ -854,6 +854,17 @@ dereferences :: proc(t: ^testing.T) {
 }
 
 @(test)
+lending :: proc(t: ^testing.T) {
+	// Trees: (& T) for a `&` parameter's type, and (& x) for lending `x`.
+	expect_ast(t, "move :: proc(p: &Pos, dx, dy: int)\n\tp.X += dx\n;", "(file (proc move (params (p (& Pos)) (dx int) (dy int)) (+= (. p X) dx)))")
+	expect_ast(t, in_main("move(&p, &a.b, &q^, &self)"), main_tree("(call move (& p) (& (. a b)) (& (deref q)) (& self))"))
+	// Between two values, `&` is still bitwise and.
+	expect_ast(t, in_main("x := a & b"), main_tree("(var x = (& a b))"))
+	expect_ast(t, in_main("x := a & &b"), main_tree("(var x = (& a (& b)))"))
+	expect_message(t, "f :: proc(p: &)\n;", 1, 15, "expected a type, got `)`")
+}
+
+@(test)
 reference_errors :: proc(t: ^testing.T) {
 	expect_message(t, in_main("p: ^"), 2, 6, "expected a type, got a new line")
 	expect_message(t, in_main("p := new 5"), 2, 11, "expected a type or `{` after `new`, got `5`")
