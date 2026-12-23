@@ -29,6 +29,14 @@ Decl :: union {
 	^Proc_Decl,
 	^Var_Decl, // only `const` is supported at the top level so far
 	^Struct_Decl,
+	^Alias_Decl,
+}
+
+// Name as Type: a second name for an existing type.
+Alias_Decl :: struct {
+	pos:  Pos, // the name
+	name: ^Ident,
+	type: Expr,
 }
 
 // Name :: struct, then one field group per line, then `;`

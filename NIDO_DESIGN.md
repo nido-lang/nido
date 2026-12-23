@@ -343,6 +343,8 @@ Callback as proc(cmd: string) -> int
 - **Plain `as` is an alias:** the same type under a second name, so `MyPlayer` and `Player` can be used interchangeably. The CLR has no aliases, so an alias exists only in the compiler.
 - **Aliases of interfaces and of proc types are allowed** (`MyShape as Shape`, `Callback as proc(cmd: string) -> int`).
 - **Methods can't be declared through an alias.** With `MyPlayer as Player`, `MyPlayer.Heal :: proc()` is an error; every method is declared under its type's own name.
+- **Like other top-level names, aliases can be used before they are declared,** and an alias can name another alias or a reference type: `Ref as ^Spot`, `Spot as Pos`. An alias defined in terms of itself (`A as B`, `B as A`, or `A as ^A`) is an error.
+- **Messages and printing use the type's own name,** since an alias is the same type: with `Score as int`, `s: Score = "x"` is "expected an `int`, got a `string`", and a `Spot` prints as `Pos{X = 1, Y = 2}`. (Settled 2026-12-23.)
 
 **Distinct types**
 

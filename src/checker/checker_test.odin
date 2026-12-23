@@ -1260,3 +1260,34 @@ lending_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("", "f :: proc() -> &int\n\treturn 0\n;\n"), 5, 16, "`&int` can only be the type of a parameter")
 	expect_message(t, with_procs("", "B :: struct\n\tp: &int\n;\n"), 6, 5, "`&int` can only be the type of a parameter")
 }
+
+@(test)
+aliases_check :: proc(t: ^testing.T) {
+	// An alias is the same type under a second name, usable anywhere the
+	// type is: in variables, parameters, results, fields, literals,
+	// conversions, `^`, `new` and `const`s.
+	expect_ok(t, with_procs("s: Score = 7\n\tn: int = s\n\tf := 2.5\n\tfmt.Println(s + n, Score(f), s == 7, double(n), K + s)", "Score as int\nconst K: Score = 3\ndouble :: func(s: Score) -> Score => s * 2\n"))
+	// Declared in any order, an alias of an alias, and of a `^T`.
+	expect_ok(t, with_procs("b := Box{p = {X = 1}}\n\tq: Pos = b.p\n\tfmt.Println(q == b.p)", "Box :: struct\n\tp: Spot\n;\nSpot as Place\nPlace as Pos\nPos :: struct\n\tX: int\n;\n"))
+	expect_ok(t, with_procs("m := MyPlayer{Name = \"x\"}\n\tp: Player = m\n\tr: Ref = new(MyPlayer)\n\tq: ^MyPlayer = new Player{}\n\tr.hp = m.hp\n\tm.Hit()\n\tfmt.Println(r == q, p == m, r.Alive())", PLAYER +
+		"MyPlayer as Player\nRef as ^MyPlayer\nPlayer.Hit :: proc()\n\tself.hp -= 1\n;\nPlayer.Alive :: func -> bool => self.hp > 0\n"))
+}
+
+@(test)
+alias_errors_check :: proc(t: ^testing.T) {
+	// Messages name the type itself, since an alias is the same type.
+	expect_message(t, with_procs("s: Score = \"x\"", "Score as int\n"), 3, 13, "expected an `int`, got a `string`")
+	expect_message(t, with_procs("", "A as B\nB as A\n"), 5, 1, "`A` is defined in terms of itself: `A` -> `B` -> `A`")
+	expect_message(t, with_procs("", "A as ^A\n"), 5, 1, "`A` is defined in terms of itself: `A` -> `A`")
+	expect_message(t, with_procs("", "X as Main\n"), 5, 6, "expected a type, got the proc `Main`")
+	expect_message(t, with_procs("", "X as K\nconst K := 1\n"), 5, 6, "expected a type, got the constant `K`")
+	expect_message(t, with_procs("", "X as Nope\n"), 5, 6, "`Nope` is not declared")
+	expect_message(t, with_procs("x: X", "X as Nope\n"), 5, 6, "`Nope` is not declared")
+	expect_message(t, with_procs("", "X as &int\n"), 5, 6, "`&int` can only be the type of a parameter")
+	expect_message(t, with_procs("", "X as ^int\n"), 5, 7, "expected a struct type after `^`, got the type `int`")
+	expect_message(t, with_procs("", "Score as int\nconst Score := 5\n"), 6, 7, "`Score` is already declared")
+	expect_message(t, with_procs("x := X", "X as int\n"), 3, 7, "expected a value, got the type `X`")
+	// Methods are declared under the type's own name.
+	expect_message(t, with_procs("", PLAYER + "MyPlayer as Player\nMyPlayer.Heal :: proc()\n;\n"), 11, 1, "`MyPlayer` is an alias, and methods can't be declared through an alias")
+	expect_message(t, with_procs("", "Score as int\nScore.Double :: func -> int => 2\n"), 6, 1, "`Score` is an alias, and methods can't be declared through an alias")
+}

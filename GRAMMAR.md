@@ -279,7 +279,7 @@ The optional identifier is an alias (`import netutils "net/utils"`). The string 
 ### Declarations
 
 ```
-TopLevelDecl = ProcDecl | StructDecl | VarDecl .
+TopLevelDecl = ProcDecl | StructDecl | AliasDecl | VarDecl .
 ProcDecl     = [ identifier "." ] identifier "::" ( "proc" | "func" ) [ Signature ] [ "->" Results ] ( Block | "=>" Expr ) .
 Results      = Type | "(" Type { "," Type } [ "," ] ")"
              | "(" ParamGroup { "," ParamGroup } [ "," ] ")" .
@@ -291,10 +291,12 @@ VarDecl      = "const" identifier ( ":=" Expr | ":" [ Type ] "=" Expr )
 NameList     = identifier { "," identifier } .
 ExprList     = Expr { "," Expr } .
 StructDecl   = identifier "::" "struct" NL { FieldGroup NL } ";" .
+AliasDecl    = identifier "as" Type .
 FieldGroup   = identifier { "," identifier } ":" Type .
 Type         = identifier | "^" Type .
 ```
 
+- `Score as int` names an existing type (milestone 5b). The parser tells it from the other declarations by the `as` after the name. It is a top-level declaration only, like `struct`: inside a block, `Score as int` is an error at the `as`, like any other unexpected token. `distinct` comes with distinct types.
 - `p: &Pos` is a `&` parameter, which is lent the caller's variable. The parser reads `&T` wherever it reads a type; the checker allows it only as a parameter's type.
 
 - A proc with no parameters and an `=>` body may leave out the `()`: `Account.Owner :: func -> string => self.owner` is the same as `func() -> string => self.owner`. A block body always has them (`Main :: proc()`). After `proc` or `func`, the parser expects `(`, `->` or `=>`; without `()`, the body must start with `=>`. Proc and func literals (milestone 10) follow the same rule.
@@ -381,7 +383,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 5b, references and type names:** `&`, and `as` declarations (aliases and `distinct`). (`^T`, `new`, `nil` and `p^` are in "Declarations" and "Expressions".)
+- **Milestone 5b, references and type names:** `distinct`. (`^T`, `new`, `nil`, `p^`, `&` and aliases are in "Declarations" and "Expressions".)
 - **Milestone 6a, .NET:** `dotnet:` imports.
 - **Milestone 6b, .NET generics:** generic type arguments (`coll.List(string)`).
 - **Milestone 7, packages:** several files and packages, and global variables.

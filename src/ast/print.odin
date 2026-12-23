@@ -38,6 +38,12 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 	switch d in decl {
 	case ^Var_Decl:
 		write_var_decl(b, d)
+	case ^Alias_Decl:
+		strings.write_string(b, "(as ")
+		strings.write_string(b, d.name.name)
+		strings.write_byte(b, ' ')
+		write_expr(b, d.type)
+		strings.write_byte(b, ')')
 	case ^Proc_Decl:
 		strings.write_string(b, "(func " if d.is_func else "(proc ")
 		if d.receiver != nil {

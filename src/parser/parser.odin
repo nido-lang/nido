@@ -210,7 +210,7 @@ parse_source_file :: proc(p: ^Parser) -> ^ast.File {
 
 // --- Declarations -----------------------------------------------------------
 
-// TopLevelDecl = ProcDecl | StructDecl | VarDecl .
+// TopLevelDecl = ProcDecl | StructDecl | AliasDecl | VarDecl .
 // Returns nil after reporting an error.
 parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 	#partial switch p.tok.kind {
@@ -221,6 +221,17 @@ parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 		return nil
 	case .Ident:
 		#partial switch peek_kind(p, 1) {
+		case .As:
+			// AliasDecl = identifier "as" Type .
+			d := new_node(p, ast.Alias_Decl)
+			d.pos = p.tok.pos
+			d.name = parse_ident(p)
+			next(p) // as
+			d.type = parse_type(p)
+			if d.type == nil {
+				return nil
+			}
+			return d
 		case .Period:
 			if d := parse_method_decl(p); d != nil {
 				return d
@@ -248,7 +259,7 @@ parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 		}
 		name := p.tok.text
 		next(p)
-		error_here(p, fmt.aprintf("expected `::`, `:=` or `:` after `%s`, got %s", name, describe(p, p.tok), allocator = p.allocator))
+		error_here(p, fmt.aprintf("expected `::`, `:=`, `:` or `as` after `%s`, got %s", name, describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
 	error_here(p, fmt.aprintf("expected a declaration, got %s", describe(p, p.tok), allocator = p.allocator))

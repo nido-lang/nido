@@ -1642,3 +1642,43 @@ Main :: proc()
 	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
 	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
 }
+
+@(test)
+build_and_run_aliases :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Score as int
+Ref as ^Spot
+Spot as Pos
+
+Pos :: struct
+	X, Y: int
+;
+
+Pos.Sum :: func -> int => self.X + self.Y
+
+const Bonus: Score = 5
+
+double :: func(s: Score) -> Score => s * 2
+
+Main :: proc()
+	s: Score = 7
+	n: int = s + Bonus
+	fmt.Println(s, n, double(n), Score(2.9))
+
+	p := Spot{X = 1, Y = 2}
+	q: Pos = p
+	r: Ref = new(Spot)
+	r.X = p.Sum()
+	fmt.Println(p, q == p, r, r.Sum())
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "7 12 24 2\nPos{X = 1, Y = 2} true new Pos{X = 3, Y = 0} 3\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}

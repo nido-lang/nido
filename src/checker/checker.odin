@@ -257,6 +257,7 @@ Entity :: struct {
 	local:     int,            // a variable: its index among its proc's locals, or a parameter's among the parameters
 	decl:      ^ast.Var_Decl,  // variables and constants declared in the source
 	proc_decl: ^ast.Proc_Decl, // procs
+	alias:     ^ast.Alias_Decl, // a type declared with `as`
 
 	// Top-level constants are resolved when first needed, so they can be
 	// declared in any order; `resolving` catches a constant defined in terms
@@ -434,6 +435,14 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 
 	check_imports(&c, file)
 	collect_top_level(&c, file)
+	// Aliases first, so every use of a type name finds its type.
+	for decl in file.decls {
+		if d, is_alias := decl.(^ast.Alias_Decl); is_alias {
+			if e := info.defs[d.name]; e != nil {
+				resolve_alias(&c, e)
+			}
+		}
+	}
 	for t in info.structs {
 		resolve_fields(&c, t)
 	}
@@ -558,6 +567,13 @@ collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
 			if declare(c, c.file_scope, new_entity(c, .Type, d.name.name, d.pos, t)) {
 				append(&c.info.structs, t)
 			}
+		case ^ast.Alias_Decl:
+			// Its type is resolved once every top-level name is declared.
+			e := new_entity(c, .Type, d.name.name, d.pos, nil)
+			e.alias = d
+			if declare(c, c.file_scope, e) {
+				c.info.defs[d.name] = e
+			}
 		case ^ast.Var_Decl:
 			if d.kind != .Constant {
 				error_at(c, d.names[0].pos, "global variables are not supported in this version of Nido")
@@ -584,6 +600,10 @@ collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		return
 	}
 	c.info.uses[d.receiver] = entity
+	if entity.alias != nil {
+		errorf(c, d.receiver.pos, "`%s` is an alias, and methods can't be declared through an alias", d.receiver.name)
+		return
+	}
 	if entity.kind != .Type || entity.type.kind != .Struct {
 		errorf(c, d.receiver.pos, "expected a struct type before `.%s`, got %s", d.name.name, describe_entity(c, entity))
 		return
@@ -683,23 +703,7 @@ resolve_constant :: proc(c: ^Checker, e: ^Entity) {
 		return
 	}
 	if e.resolving {
-		// A cycle: report it once, at the constant where it starts.
-		start := 0
-		for r, i in c.resolving {
-			if r == e {
-				start = i
-			}
-		}
-		b := strings.builder_make(c.allocator)
-		for r in c.resolving[start:] {
-			fmt.sbprintf(&b, "`%s` -> ", r.name)
-		}
-		fmt.sbprintf(&b, "`%s`", e.name)
-		errorf(c, e.pos, "`%s` is defined in terms of itself: %s", e.name, strings.to_string(b))
-		for r in c.resolving[start:] {
-			r.type = t_invalid
-			r.resolved = true
-		}
+		report_cycle(c, e)
 		return
 	}
 
@@ -719,6 +723,54 @@ resolve_constant :: proc(c: ^Checker, e: ^Entity) {
 	e.resolved = true
 	e.type = t if ok else t_invalid
 	e.value = value
+}
+
+// report_cycle reports a constant or alias defined in terms of itself, once,
+// at the name where the cycle starts, and marks every name in it invalid.
+report_cycle :: proc(c: ^Checker, e: ^Entity) {
+	start := 0
+	for r, i in c.resolving {
+		if r == e {
+			start = i
+		}
+	}
+	b := strings.builder_make(c.allocator)
+	for r in c.resolving[start:] {
+		fmt.sbprintf(&b, "`%s` -> ", r.name)
+	}
+	fmt.sbprintf(&b, "`%s`", e.name)
+	errorf(c, e.pos, "`%s` is defined in terms of itself: %s", e.name, strings.to_string(b))
+	for r in c.resolving[start:] {
+		r.type = t_invalid
+		r.resolved = true
+	}
+}
+
+// resolve_alias works out the type an alias names, which is that type
+// itself: `Score as int` makes `Score` another name for `int`.
+resolve_alias :: proc(c: ^Checker, e: ^Entity) {
+	if e.resolved {
+		return
+	}
+	if e.resolving {
+		report_cycle(c, e)
+		return
+	}
+	e.resolving = true
+	append(&c.resolving, e)
+	saved_scope := c.scope
+	c.scope = c.file_scope
+
+	t := resolve_type(c, e.alias.type)
+
+	c.scope = saved_scope
+	pop(&c.resolving)
+	e.resolving = false
+	if e.resolved {
+		return // marked invalid by a cycle found inside
+	}
+	e.resolved = true
+	e.type = t
 }
 
 // --- Procs and statements ---------------------------------------------------
@@ -1392,6 +1444,9 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	if entity.kind != .Type {
 		errorf(c, id.pos, "expected a type, got %s", describe_entity(c, entity))
 		return t_invalid
+	}
+	if entity.alias != nil {
+		resolve_alias(c, entity)
 	}
 	return entity.type
 }

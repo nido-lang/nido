@@ -670,7 +670,7 @@ keywords_are_not_names :: proc(t: ^testing.T) {
 
 @(test)
 error_messages :: proc(t: ^testing.T) {
-	expect_message(t, "Main proc()\n;", 1, 6, "expected `::`, `:=` or `:` after `Main`, got `proc`")
+	expect_message(t, "Main proc()\n;", 1, 6, "expected `::`, `:=`, `:` or `as` after `Main`, got `proc`")
 	expect_message(t, in_main(`f("a" "b")`), 2, 8, "expected `,` or `)` in the argument list, got `\"b\"`")
 	expect_message(t, "Main :: proc()", 1, 15, "expected `;` to close the body of `Main` from line 1, got the end of the file")
 	expect_message(t, `import "a" "b"`, 1, 12, "expected a new line after the import, got `\"b\"`")
@@ -904,4 +904,19 @@ method_declaration_errors :: proc(t: ^testing.T) {
 	// `static` is reserved: there are no static methods.
 	expect_message(t, "Account.Open :: static func()\n;", 1, 17, "expected `proc` or `func` after `Account.Open ::`, got `static`")
 	expect_message(t, "Open :: static func()\n;", 1, 9, "expected an expression, got `static`")
+}
+
+@(test)
+aliases :: proc(t: ^testing.T) {
+	// Trees: (as Name Type) for `Name as Type`.
+	expect_ast(t, "Score as int", "(file (as Score int))")
+	expect_ast(t, "Ref as ^Player\nPos2 as Pos", "(file (as Ref (^ Player)) (as Pos2 Pos))")
+	expect_message(t, "Score as\nMain :: proc()\n;", 1, 9, "expected a type, got a new line")
+	expect_message(t, "Score as 5", 1, 10, "expected a type, got `5`")
+	expect_message(t, "Score as zero", 1, 10, "expected a type, got `zero`")
+	expect_message(t, "Score as int x", 1, 14, "expected a new line after the declaration, got `x`")
+	expect_message(t, "Score, Points as int", 1, 6, "expected `::`, `:=`, `:` or `as` after `Score`, got `,`")
+	// `as` is a top-level declaration; in a block it is an error like any
+	// other unexpected token.
+	expect_message(t, in_main("Score as int"), 2, 8, "expected a new line after the statement, got `as`")
 }
