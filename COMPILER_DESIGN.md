@@ -375,11 +375,11 @@ Account.AddInterest :: proc(percent: i64)
 	self.Deposit(self.balance * percent / 100)
 ;
 
-Account.Owner :: func -> string => self.owner
-Account.Opened :: func -> Date => self.opened
-Account.Balance :: func -> i64 => self.balance
-Account.Count :: func -> int => self.count
-Account.IsEmpty :: func -> bool => self.balance == 0
+Account.Owner   :: func -> string => self.owner
+Account.Opened  :: func -> Date   => self.opened
+Account.Balance :: func -> i64    => self.balance
+Account.Count   :: func -> int    => self.count
+Account.IsEmpty :: func -> bool   => self.balance == 0
 
 show :: proc(a: Account) => fmt.Println(a)
 
