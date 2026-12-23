@@ -252,15 +252,15 @@ Every type is a struct (a CLR value type); `^T` is for references you keep, and 
 
 **`^T` rules**
 
-- Comes only from `new T{}`. `&` never produces a `^`, so no escape analysis is needed.
-- **For now `^T` is for structs only** (and .NET classes, milestone 6a): `^int` and `new int{}` are errors. `&` works with any type. Allowing `^` on other types later breaks nothing.
+- Comes only from `new`: `new T{…}`, or `new(T)` for a zeroed one. `&` never produces a `^`, so no escape analysis is needed.
+- **For now `^T` is for structs only** (and .NET classes, milestone 6a): `^int`, `new int{}` and `new(int)` are errors. `&` works with any type. Allowing `^` on other types later breaks nothing.
 - **A nil `^T`:** a `^T` starts as `nil` (`p: ^Player`), and `p == nil` or `p == zero` checks for it. Reading a field or calling a method through a nil reference is a panic, reported by the crash catch-all like division by zero.
 - `==` on `^T` compares identity; on a plain `T` it compares values.
 - Uses the CLR's own boxing: `new Player{}` boxes a `Player`, and calls through `^Player` use `unbox` to get a mutable reference to the value inside the box.
 - **`.` dereferences automatically**, as in Odin and Go: with `player: ^Player`, `player.hp` reads and `player.hp = 50` or `player.Heal(5)` changes the real player, with no copy. `player^` copies out the whole value: `snapshot := player^` is a plain `Player`.
 - .NET classes (such as `HttpClient`) are always used as `^T`.
 - The CLR types a box as `object`, which doesn't matter: every Nido build is a single assembly, so the compiler always knows the real type.
-- **`new` is the only way to create heap objects.** Braces mean a Nido value and parentheses mean a .NET constructor call. `new Player{Name = "Tausy", hp = 100}` boxes a filled-in Nido struct in one step, and `new Player{}` a zeroed one; there is no `new Player()`. Where a `^Player` is expected, the type can be left out, by the same rule as `{…}`: `NewPlayer :: func(name: string) -> ^Player => new {Name = name}` (added 2026-12-23). Where nothing gives it a type, `new {…}` is an error. `new system.Uri("https://nido-lang.org")` calls a .NET constructor, chosen by matching argument types, the same way overloaded .NET methods are chosen. Because the object is built in one step, a `func` can create filled-in objects.
+- **`new` is the only way to create heap objects.** Braces mean a Nido value and parentheses mean a .NET constructor call. `new Player{Name = "Tausy", hp = 100}` boxes a filled-in Nido struct in one step, and `new Player{}` a zeroed one. `new(Player)` is the same as `new Player{}`, as in Odin: the parentheses come straight after `new` and hold a type, which is always written, so `new()` is an error even where a `^Player` is expected (`new {}` covers that). There is no `new Player()`. `new(T)` is for Nido structs only: `new(system.Uri)` is an error, because a .NET object is made only by calling one of its constructors (agreed 2026-12-23). Where a `^Player` is expected, the type can be left out, by the same rule as `{…}`: `NewPlayer :: func(name: string) -> ^Player => new {Name = name}` (added 2026-12-23). Where nothing gives it a type, `new {…}` is an error. `new system.Uri("https://nido-lang.org")` calls a .NET constructor, chosen by matching argument types, the same way overloaded .NET methods are chosen. Because the object is built in one step, a `func` can create filled-in objects.
 - **Nido structs have no constructors.** By convention a package-level `NewT` proc or func builds a value, as in Go: `NewPlayer :: proc(name: string) -> Player`, called as `combat.NewPlayer("Tausy")`. Values that are fine as all zeros (`Point{}`) need no builder. Field defaults were rejected: the CLR always creates structs zeroed, so `Player{}`, new array slots and new `List` slots would ignore them, and "zero value" and "default value" would mean different things.
 
 **`&` rules** (the CLR only allows `ref` on the stack)
@@ -368,7 +368,7 @@ Callback as proc(cmd: string) -> int
 **`func` vs `proc`** (the same model as Nim)
 
 - `proc`: anything goes, with or without a return value.
-- `func`: no side effects. It can call only other `func`s, cannot write through `self`, `&T` or `^T`, and can read only constant globals and immutable globals of plain value types (see Declarations). `new T{}` is allowed for Nido types only: a .NET constructor is arbitrary code, so `new system.Uri(...)` in a `func` is a compile error, like any other .NET call.
+- `func`: no side effects. It can call only other `func`s, cannot write through `self`, `&T` or `^T`, and can read only constant globals and immutable globals of plain value types (see Declarations). `new T{}` and `new(T)` are allowed for Nido types only: a .NET constructor is arbitrary code, so `new system.Uri(...)` in a `func` is a compile error, like any other .NET call.
 - Built-ins such as `len` are part of the language, not .NET calls, so they are allowed in `func`s however they compile (`len(s)` reads `String.Length`).
 - .NET methods count as `proc` with no exceptions, and so do .NET properties. Pure versions of common operations (math, text) are provided as real funcs by Nido's standard library, which ships with the compiler and is the only code allowed to wrap .NET calls in a func.
 - Benefit: a `func` is guaranteed by the compiler never to change anything, so it is safe to call anywhere and easy to test and reason about. The first version does not cache, reorder or parallelize `func` calls; see "Possible future features."

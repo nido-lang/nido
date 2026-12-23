@@ -191,8 +191,9 @@ Deref_Expr :: struct {
 
 // new Type{values}: a struct literal put in a box on the heap, giving a `^T`.
 New_Expr :: struct {
-	pos: Pos, // `new`
-	lit: ^Composite_Lit,
+	pos:    Pos, // `new`
+	lit:    ^Composite_Lit,
+	zeroed: bool, // `new(T)`: `lit` is an empty literal of `T`, made by the parser
 }
 
 // ^Type, a reference type. Types are expressions in the tree; the checker

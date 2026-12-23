@@ -429,7 +429,7 @@ year 3 115762
 
 Agreed 2026-12-23. The language decisions are in NIDO_DESIGN.md, "Types and memory" ("`^T` rules", "`&` rules", "Type names: `as`", "Aliases" and "Distinct types"), "Declarations" (`const` of a distinct type), "Procedures and methods" ("Methods") and "Printing".
 
-**In scope:** `^T` types for structs, `new T{}`, `nil`, and `==` and `!=` comparing identity; a struct holding a `^` to its own type; reading and assigning fields and calling methods through a `^T`, and `p^`; printing `^T`; `&` parameters of any type and `&x` at the call site, with what can be lent; assigning `self` as a whole in a `proc` method; aliases (`Score as int`) and distinct types (`HP as distinct int`) of built-in types and Nido structs, with their conversions, arithmetic, printing and methods, and `const`s of distinct number types; and the `func` rules for all of these (reading through `^T` and `&` is allowed, writing isn't, and `new T{}` is).
+**In scope:** `^T` types for structs, `new T{}` and `new(T)`, `nil`, and `==` and `!=` comparing identity; a struct holding a `^` to its own type; reading and assigning fields and calling methods through a `^T`, and `p^`; printing `^T`; `&` parameters of any type and `&x` at the call site, with what can be lent; assigning `self` as a whole in a `proc` method; aliases (`Score as int`) and distinct types (`HP as distinct int`) of built-in types and Nido structs, with their conversions, arithmetic, printing and methods, and `const`s of distinct number types; and the `func` rules for all of these (reading through `^T` and `&` is allowed, writing isn't, and `new T{}` is).
 
 **Not in scope:** `^` on .NET classes (milestone 6a) and `^T` as a .NET type argument (6b); global variables (7); `&a[3]` and arrays of references (8a); interfaces (9a); `as` for proc types (10); lending `&mp` as a `&Player` (a possible future feature).
 
@@ -439,9 +439,10 @@ Agreed 2026-12-23. The language decisions are in NIDO_DESIGN.md, "Types and memo
 2. Fields and methods through `^T`, and `p^`
 3. Printing `^T`
 4. `&` parameters and `&x`, and assigning `self`
-5. Aliases (`as`)
-6. Distinct types: numbers, strings and structs, with conversions and methods
-7. The example and the docs
+5. `new(T)`, a zeroed struct in a box (added 2026-12-23)
+6. Aliases (`as`)
+7. Distinct types: numbers, strings and structs, with conversions and methods
+8. The example and the docs
 
 **Target program,** to become `examples/game`:
 

@@ -290,7 +290,13 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		strings.write_byte(b, ')')
 	case ^New_Expr:
 		strings.write_string(b, "(new ")
-		write_expr(b, e.lit)
+		if e.zeroed {
+			strings.write_byte(b, '(')
+			write_expr(b, e.lit.type)
+			strings.write_byte(b, ')')
+		} else {
+			write_expr(b, e.lit)
+		}
 		strings.write_byte(b, ')')
 	case ^Ref_Type:
 		strings.write_string(b, "(& ")

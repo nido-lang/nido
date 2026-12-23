@@ -844,6 +844,15 @@ references :: proc(t: ^testing.T) {
 }
 
 @(test)
+zeroed_new :: proc(t: ^testing.T) {
+	// Trees: (new (T)) for `new(T)`, a zeroed `T` in a box.
+	expect_ast(t, in_main("p := new(Player)"), main_tree("(var p = (new (Player)))"))
+	expect_ast(t, in_main("p := new(\n\tPlayer\n)"), main_tree("(var p = (new (Player)))"))
+	expect_ast(t, in_main("p := new(^Player)"), main_tree("(var p = (new ((^ Player))))"))
+	expect_ast(t, in_main("f(new(P).x, new(P)^)"), main_tree("(call f (. (new (P)) x) (deref (new (P))))"))
+}
+
+@(test)
 dereferences :: proc(t: ^testing.T) {
 	// Trees: (deref x) for `x^`, which applies left to right with selectors
 	// and calls.
@@ -867,7 +876,10 @@ lending :: proc(t: ^testing.T) {
 @(test)
 reference_errors :: proc(t: ^testing.T) {
 	expect_message(t, in_main("p: ^"), 2, 6, "expected a type, got a new line")
-	expect_message(t, in_main("p := new 5"), 2, 11, "expected a type or `{` after `new`, got `5`")
+	expect_message(t, in_main("p := new 5"), 2, 11, "expected a type, `(` or `{` after `new`, got `5`")
+	expect_message(t, in_main("p := new()"), 2, 11, "expected a type, got `)`")
+	expect_message(t, in_main("p := new(Player"), 3, 1, "expected `)` after `new(Player`, got `;`")
+	expect_message(t, in_main("p := new(Player, 1)"), 2, 17, "expected `)` after `new(Player`, got `,`")
 	expect_message(t, in_main("p := new Player"), 2, 17, "expected `{` after `new Player`, got a new line")
 	expect_message(t, in_main("p := new Player(1)"), 2, 17, "expected `{` after `new Player`, got `(`")
 }

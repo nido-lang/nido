@@ -1135,6 +1135,18 @@ references_check :: proc(t: ^testing.T) {
 }
 
 @(test)
+zeroed_new_check :: proc(t: ^testing.T) {
+	// `new(T)` is `new T{}`: a `^T` to a zeroed struct, allowed in a `func`.
+	expect_ok(t, with_procs("p := new(Player)\n\tq: ^Player = new(Player)\n\tp.target = new(Player)\n\tfmt.Println(p == q, new(Player).hp, new(Player)^, make() != nil)", PLAYER +
+		"make :: func -> ^Player => new(Player)\n"))
+	expect_message(t, with_procs("p := new(int)", ""), 3, 11, "expected a struct type in `new(…)`, got the type `int`")
+	expect_message(t, with_procs("p := new(^Player)", PLAYER), 3, 11, "expected a struct type in `new(…)`, got the type `^Player`")
+	expect_message(t, with_procs("p := new(Foo)", ""), 3, 11, "`Foo` is not declared")
+	expect_message(t, with_procs("p := new(Main)", ""), 3, 11, "expected a type, got the proc `Main`")
+	expect_message(t, with_procs("a: Player = new(Player)", PLAYER), 3, 14, "expected a `Player`, got a `^Player`")
+}
+
+@(test)
 reference_errors_check :: proc(t: ^testing.T) {
 	NIL :: "`nil` has no type of its own, and nothing here gives it one"
 	expect_message(t, with_procs("p: ^int", ""), 3, 6, "expected a struct type after `^`, got the type `int`")

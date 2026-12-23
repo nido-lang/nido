@@ -1296,6 +1296,33 @@ parse_new_expr :: proc(p: ^Parser) -> ^ast.New_Expr {
 	n := new_node(p, ast.New_Expr)
 	n.pos = p.tok.pos
 	next(p) // new
+	if p.tok.kind == .Open_Paren {
+		// `new(T)` is `new T{}`, so it becomes an empty literal of `T`.
+		// Newlines inside the parentheses are skipped, as in a call.
+		p.bracket_depth += 1
+		defer p.bracket_depth -= 1
+		next(p) // (
+		skip_newlines(p)
+		type := parse_type(p)
+		if type == nil {
+			return nil
+		}
+		skip_newlines(p)
+		if p.tok.kind != .Close_Paren {
+			error_here(p, fmt.aprintf("expected `)` after `new(%s`, got %s", type_text(p, type), describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+		lit := new_node(p, ast.Composite_Lit)
+		lit.pos = ast.expr_pos(type)
+		lit.type = type
+		lit.elems = make([dynamic]ast.Lit_Elem, p.allocator)
+		lit.open = p.tok.pos
+		lit.close = p.tok.pos
+		next(p) // )
+		n.lit = lit
+		n.zeroed = true
+		return n
+	}
 	if p.tok.kind == .Open_Brace {
 		n.lit = parse_literal_value(p, nil)
 		if n.lit == nil {
@@ -1304,7 +1331,7 @@ parse_new_expr :: proc(p: ^Parser) -> ^ast.New_Expr {
 		return n
 	}
 	if p.tok.kind != .Ident {
-		error_here(p, fmt.aprintf("expected a type or `{{` after `new`, got %s", describe(p, p.tok), allocator = p.allocator))
+		error_here(p, fmt.aprintf("expected a type, `(` or `{{` after `new`, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
 	type := parse_ident(p)
@@ -1317,6 +1344,16 @@ parse_new_expr :: proc(p: ^Parser) -> ^ast.New_Expr {
 		return nil
 	}
 	return n
+}
+
+// type_text writes a type as it is spelled, for messages: `^Player`.
+type_text :: proc(p: ^Parser, e: ast.Expr) -> string {
+	#partial switch n in e {
+	case ^ast.Ident:        return n.name
+	case ^ast.Pointer_Type: return fmt.aprintf("^%s", type_text(p, n.elem), allocator = p.allocator)
+	case ^ast.Ref_Type:     return fmt.aprintf("&%s", type_text(p, n.elem), allocator = p.allocator)
+	}
+	return "…"
 }
 
 // LiteralValue = "{" [ Element { "," Element } [ "," ] ] "}" .

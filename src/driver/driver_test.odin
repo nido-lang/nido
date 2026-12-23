@@ -1611,3 +1611,34 @@ Main :: proc()
 	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
 	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
 }
+
+@(test)
+build_and_run_zeroed_new :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Player :: struct
+	Name:   string
+	hp:     int
+	target: ^Player
+;
+
+blank :: func -> ^Player => new(Player)
+
+Main :: proc()
+	p := new(Player)
+	p.Name = "A"
+	p.target = blank()
+	p.target.hp = 5
+	q := new(Player)
+	fmt.Println(p, p.target, q == new(Player), p.target.hp, new(Player)^)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "new Player{Name = \"A\", hp = 0, target = new Player{...}} new Player{Name = \"\", hp = 5, target = nil} false 5 Player{Name = \"\", hp = 0, target = nil}\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}

@@ -2199,6 +2199,17 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		if n.lit.type == nil {
 			return t_zero // like `{…}`, its type comes from its surroundings
 		}
+		if n.zeroed {
+			// `new(T)`: the literal is empty, so only its type can be wrong.
+			lt := resolve_type(c, n.lit.type)
+			if lt == t_invalid {
+				return t_invalid
+			}
+			if lt.kind != .Struct {
+				errorf(c, n.lit.pos, "expected a struct type in `new(…)`, got the type `%s`", lt.name)
+				return t_invalid
+			}
+		}
 		t := check_value(c, n.lit)
 		if t == t_invalid {
 			return t_invalid
