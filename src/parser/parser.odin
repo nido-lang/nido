@@ -1199,6 +1199,13 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 		if expr == nil {
 			return nil
 		}
+	case .Open_Brace:
+		// A literal with no type before it: the checker gives it one.
+		lit := parse_literal_value(p, nil)
+		if lit == nil {
+			return nil
+		}
+		expr = lit
 	case:
 		error_here(p, fmt.aprintf("expected an expression, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
@@ -1240,10 +1247,11 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 // LiteralValue = "{" [ Element { "," Element } [ "," ] ] "}" .
 // Element      = [ Expr "=" ] Expr .
 //
-// Newlines inside the braces are skipped, as in a call.
+// Newlines inside the braces are skipped, as in a call. `type` is nil for a
+// literal with no type before its `{`.
 parse_literal_value :: proc(p: ^Parser, type: ast.Expr) -> ^ast.Composite_Lit {
 	lit := new_node(p, ast.Composite_Lit)
-	lit.pos = ast.expr_pos(type)
+	lit.pos = ast.expr_pos(type) if type != nil else p.tok.pos
 	lit.type = type
 	lit.elems = make([dynamic]ast.Lit_Elem, p.allocator)
 	lit.open = p.tok.pos

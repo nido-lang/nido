@@ -149,6 +149,7 @@ t_string        := &t_string_value
 t_zero          := &t_zero_value
 
 ZERO_HAS_NO_TYPE :: "`zero` has no type of its own, and nothing here gives it one"
+LIT_HAS_NO_TYPE :: "a `{…}` literal has no type of its own, and nothing here gives it one"
 t_int           := &t_i32_value
 t_uint          := &t_u32_value
 
@@ -1319,7 +1320,7 @@ check_declaration_value :: proc(c: ^Checker, d: ^ast.Var_Decl) -> (t: ^Type, val
 		return t_invalid, nil, false
 	}
 	if vt == t_zero && declared == nil {
-		error_at(c, ast.expr_pos(v), ZERO_HAS_NO_TYPE)
+		report_no_type(c, v)
 		return t_invalid, nil, false
 	}
 	t = assign_to(c, v, vt, declared) if declared != nil else vt
@@ -1620,7 +1621,7 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		return false
 	}
 	if t == t_zero {
-		error_at(c, ast.expr_pos(callee.expr), ZERO_HAS_NO_TYPE)
+		report_no_type(c, callee.expr)
 		return false
 	}
 	name := callee.field.name
@@ -1715,7 +1716,7 @@ number_or_none :: proc(c: ^Checker, n: int) -> string {
 use_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> ^Type {
 	#partial switch t.kind {
 	case .Zero:
-		error_at(c, ast.expr_pos(e), ZERO_HAS_NO_TYPE)
+		report_no_type(c, e)
 		return t_invalid
 	case .Untyped_Int:   return convert_constant(c, e, t_int)
 	case .Untyped_Float: return convert_constant(c, e, t_f64)
@@ -1736,17 +1737,41 @@ convert_constant :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
 	return to
 }
 
-// convert_zero gives `zero` the type `to`: its value becomes that type's zero
-// value.
+// report_no_type reports a value that has no type of its own, `zero` or a
+// literal without a type, where nothing gives it one.
+report_no_type :: proc(c: ^Checker, e: ast.Expr) {
+	if lit, is_lit := e.(^ast.Composite_Lit); is_lit && lit.type == nil {
+		error_at(c, lit.pos, LIT_HAS_NO_TYPE)
+	} else {
+		error_at(c, ast.expr_pos(e), ZERO_HAS_NO_TYPE)
+	}
+}
+
+// convert_zero gives a value with no type of its own the type `to`: `zero`
+// becomes that type's zero value, and a literal without a type is checked
+// as a literal of that type.
 convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
 	key := expr_key(e)
+	if lit, is_lit := e.(^ast.Composite_Lit); is_lit {
+		switch {
+		case to.kind == .Zero || is_untyped(to):
+			error_at(c, lit.pos, LIT_HAS_NO_TYPE)
+			return t_invalid
+		case to.kind != .Struct:
+			errorf(c, lit.pos, "expected %s, got a struct literal", a_type(c, to))
+			return t_invalid
+		}
+		t := check_lit_elems(c, lit, to)
+		c.info.types[key] = t
+		return t
+	}
 	value: Constant
 	#partial switch to.kind {
 	case .Untyped_Float, .F32, .F64: value = f64(0)
 	case .Bool:                      value = false
 	case .String:                    value = ""
 	case .Zero:
-		error_at(c, ast.expr_pos(e), ZERO_HAS_NO_TYPE)
+		report_no_type(c, e)
 		return t_invalid
 	case .Struct:
 		// Not a constant: the emitter makes a zeroed value.
@@ -1955,10 +1980,14 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	return t_invalid
 }
 
-// check_composite_lit checks a struct literal (NIDO_DESIGN.md, "Structs"):
-// either every field by position, in order, or some fields by name, the
-// rest being zero. It returns the struct's type.
+// check_composite_lit checks a struct literal (NIDO_DESIGN.md, "Structs")
+// and returns the struct's type. A literal without a type has none of its
+// own, like `zero`: its values are checked once its surroundings give it
+// one (convert_zero).
 check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
+	if lit.type == nil {
+		return t_zero
+	}
 	t := t_invalid
 	type_ok := false
 	if id, is_ident := lit.type.(^ast.Ident); is_ident {
@@ -1983,7 +2012,13 @@ check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
 		}
 		return t_invalid
 	}
+	return check_lit_elems(c, lit, t)
+}
 
+// check_lit_elems checks a literal's values against the struct `t`: either
+// every field by position, in order, or some fields by name, the rest being
+// zero.
+check_lit_elems :: proc(c: ^Checker, lit: ^ast.Composite_Lit, t: ^Type) -> ^Type {
 	ok := true
 	if len(lit.elems) > 0 && lit.elems[0].key == nil {
 		// By position: every field, in order.
@@ -2050,7 +2085,7 @@ check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 		return t_invalid
 	}
 	if t == t_zero {
-		error_at(c, ast.expr_pos(n.expr), ZERO_HAS_NO_TYPE)
+		report_no_type(c, n.expr)
 		return t_invalid
 	}
 	if t.kind != .Struct {
@@ -2129,7 +2164,7 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 		return t_invalid
 	}
 	if from == t_zero {
-		error_at(c, ast.expr_pos(arg), ZERO_HAS_NO_TYPE)
+		report_no_type(c, arg)
 		return t_invalid
 	}
 	if !is_number(from) || !is_number(to) {
@@ -2160,7 +2195,7 @@ check_unary :: proc(c: ^Checker, u: ^ast.Unary_Expr) -> ^Type {
 	}
 	operand_pos := ast.expr_pos(u.operand)
 	if t == t_zero {
-		error_at(c, operand_pos, ZERO_HAS_NO_TYPE)
+		report_no_type(c, u.operand)
 		return t_invalid
 	}
 
@@ -2240,7 +2275,7 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 			zero_side = left
 		}
 		if other == t_zero || is_untyped(other) {
-			error_at(c, ast.expr_pos(zero_side), ZERO_HAS_NO_TYPE)
+			report_no_type(c, zero_side)
 			return t_invalid
 		}
 		convert_zero(c, zero_side, other)
@@ -2551,7 +2586,7 @@ check_ternary :: proc(c: ^Checker, n: ^ast.Ternary_Expr) -> ^Type {
 
 	// `zero` takes the other branch's type.
 	if tt == t_zero && et == t_zero {
-		error_at(c, ast.expr_pos(n.then_value), ZERO_HAS_NO_TYPE)
+		report_no_type(c, n.then_value)
 		return t_invalid
 	}
 	if tt == t_zero {

@@ -802,6 +802,16 @@ struct_literal_errors :: proc(t: ^testing.T) {
 }
 
 @(test)
+literals_without_a_type :: proc(t: ^testing.T) {
+	// Trees: (lit {} values…); the checker gives the literal its type.
+	expect_ast(t, in_main("d = {2026, 12, 22}"), main_tree("(= d (lit {} 2026 12 22))"))
+	expect_ast(t, in_main("a := Account{Opened = {Year = 1}}"), main_tree("(var a = (lit Account (= Opened (lit {} (= Year 1)))))"))
+	expect_ast(t, "F :: func() -> Date\n\t=> {}", "(file (func F (result Date) (=> (lit {}))))")
+	expect_ast(t, in_main_lines("show({", "\t1,", "\t2,", "})"), main_tree("(call show (lit {} 1 2))"))
+	expect_message(t, in_main("d = {1 2}"), 2, 9, "expected `,` or `}` in the literal, got `2`")
+}
+
+@(test)
 method_declarations :: proc(t: ^testing.T) {
 	// Trees: (proc Type.Name …), like any other proc; `self` is a name.
 	expect_ast(t, "Account.Deposit :: proc(cents: i64)\n\tself.balance += cents\n\tself.Log()\n;",

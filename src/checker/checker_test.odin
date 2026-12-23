@@ -1003,6 +1003,35 @@ struct_literal_errors_check :: proc(t: ^testing.T) {
 }
 
 @(test)
+literals_without_a_type_check :: proc(t: ^testing.T) {
+	// A literal with no type before its `{` takes the type its surroundings
+	// expect, like `zero`: a declared type, a variable or field it is
+	// stored in, a parameter, a result, a field of another literal, or the
+	// other side of `==`, `!=` or `? :`.
+	procs :: DATE + ACCOUNT + "show :: proc(d: Date)\n;\nmake :: func(day: int) -> Date => {Day = day}\nlater :: func() -> Date\n\treturn {1, 2, 3}\n;\n"
+	expect_ok(t, with_procs("d: Date = {2026, 12, 22}\n\td = {Year = 1}\n\ta := Account{Owner = \"x\", Opened = {1, 2, 3}}\n\ta.Opened = {}\n\tshow({1, 2, 3})\n\tfmt.Println(d == {1, 2, 3}, {} != d, true ? d : {}, make(1), later())", procs))
+}
+
+@(test)
+literal_without_a_type_errors_check :: proc(t: ^testing.T) {
+	MESSAGE :: "a `{…}` literal has no type of its own, and nothing here gives it one"
+	expect_message(t, with_procs("x := {1, 2}", DATE), 3, 7, MESSAGE)
+	expect_message(t, with_procs("x :: {}", DATE), 3, 7, MESSAGE)
+	expect_message(t, in_println("{1}"), 3, 14, MESSAGE)
+	expect_message(t, in_println("{1} == {1}"), 3, 14, MESSAGE)
+	expect_message(t, in_println("{1}.Year"), 3, 14, MESSAGE)
+	expect_message(t, in_println("-{1}"), 3, 15, MESSAGE)
+	expect_message(t, in_println("int({1})"), 3, 18, MESSAGE)
+	expect_message(t, in_println("true ? {1} : 5"), 3, 21, MESSAGE)
+	expect_message(t, with_procs("{1}.Get()", DATE), 3, 2, MESSAGE)
+	// The type it is given must be a struct, and the literal must fit it.
+	expect_message(t, with_procs("x: int = {1}", DATE), 3, 11, "expected an `int`, got a struct literal")
+	expect_message(t, with_procs("d: Date = {1, 2}", DATE), 3, 17, "expected 3 values for `Date`, got 2")
+	expect_message(t, with_procs("d: Date = {Hour = 1}", DATE), 3, 13, "`Date` has no field `Hour`")
+	expect_message(t, with_procs("a := Account{Opened = {Year = \"x\"}}", ACCOUNT + DATE), 3, 32, "expected an `int`, got a `string`")
+}
+
+@(test)
 printing_structs_check :: proc(t: ^testing.T) {
 	expect_ok(t, with_procs("d: Date\n\ta: Account\n\tfmt.Println(d, \"and\", a, Date{1, 2, 3})", ACCOUNT + DATE))
 }

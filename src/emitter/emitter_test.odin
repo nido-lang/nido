@@ -751,6 +751,14 @@ struct_literals_emit :: proc(t: ^testing.T) {
 }
 
 @(test)
+literals_without_a_type_emit :: proc(t: ^testing.T) {
+	// A literal without a type compiles exactly like one with it.
+	with_type :: "Main :: proc()\n\tp: Point\n\tp = Point{1, 2}\n;\nPoint :: struct\n\tX, y: int\n;"
+	without :: "Main :: proc()\n\tp: Point\n\tp = {1, 2}\n;\nPoint :: struct\n\tX, y: int\n;"
+	testing.expect_value(t, emit_src(t, without), emit_src(t, with_type))
+}
+
+@(test)
 struct_equality_emit :: proc(t: ^testing.T) {
 	// `==` calls a generated method per struct that compares the fields in
 	// order and stops at the first that differs: strings as Nido compares

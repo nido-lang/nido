@@ -348,7 +348,7 @@ binary_op    = "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">="
              | "+" | "-" | "|" | "~" | "*" | "/" | "%" | "<<" | ">>" | "&" | "&~" .
 unary_op     = "-" | "+" | "!" | "~" .
 PrimaryExpr  = Operand { Selector | Arguments | LiteralValue } .
-Operand      = identifier | "self" | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "(" Expr ")" .
+Operand      = identifier | "self" | int_lit | float_lit | string_lit | "true" | "false" | "zero" | LiteralValue | "(" Expr ")" .
 Selector     = "." identifier .
 Arguments    = "(" [ ExprList [ "," ] ] ")" .
 LiteralValue = "{" [ Element { "," Element } [ "," ] ] "}" .
@@ -358,7 +358,7 @@ ExprList     = Expr { "," Expr } .
 
 A trailing comma is allowed in argument lists and literals, which matters once they span several lines.
 
-A **composite literal** is a type followed by braces: `Date{2026, 12, 22}`, `Date{Year = 2026}`, `Date{}` (milestone 5a). The grammar accepts braces after any operand, and the checker makes sure it names a struct type; the same form will carry map and slice literals later, whose keys can be any expression (`{"sam" = 25}`). A block always starts on a new line, never with `{`, so `if p == Point{}` needs no special rule.
+A **composite literal** is a type followed by braces: `Date{2026, 12, 22}`, `Date{Year = 2026}`, `Date{}` (milestone 5a). The grammar accepts braces after any operand, and the checker makes sure it names a struct type; the same form will carry map and slice literals later, whose keys can be any expression (`{"sam" = 25}`). A block always starts on a new line, never with `{`, so `if p == Point{}` needs no special rule. Braces can also start an operand, with no type before them (`{2026, 12, 22}`); the checker gives such a literal the type its surroundings expect, as it does for `zero`.
 
 Binary operators bind according to the precedence table in Part 1, and operators of equal precedence group left: `1 - 2 - 3` is `(1 - 2) - 3`. The conditional expression binds loosest and groups right: `a ? 1 : b ? 2 : 3` is `a ? 1 : (b ? 2 : 3)`, and its branches may hold further conditional expressions. Parentheses only group; they leave no node in the tree. A conversion such as `f64(x)` has the same syntax as a call; the checker tells them apart by what the name refers to. Integer and decimal literals, `true`, `false`, `zero`, operators, the conditional expression and parentheses were added in milestone 2.
 

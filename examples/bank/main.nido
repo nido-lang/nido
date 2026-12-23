@@ -12,7 +12,7 @@ Account :: struct
 ;
 
 NewAccount :: func(owner: string, opened: Date) -> Account
-	=> Account{Owner = owner, Opened = opened}
+	=> {Owner = owner, Opened = opened}
 
 Account.Deposit :: proc(cents: i64)
 	self.balance += cents

@@ -338,6 +338,8 @@ Agreed and finished 2026-12-22; the program is [examples/bank](examples/bank/mai
 
 **Static methods were removed** after the milestone (2026-12-22). Go has none: a proc that builds a value is a package-level `NewT`, and packages already keep names apart, so `Account.Open(…)` was a second way to write `NewAccount(…)`. Adding them back later breaks no code, while removing them later would; `static` stays a reserved keyword. The target program now uses `NewAccount`.
 
+**Literals without a type were added** after the milestone too (2026-12-22): `{Owner = owner, Opened = opened}` takes its type from where it is used, by the same rule as `zero`, so the target program's `NewAccount` uses one.
+
 **Target program,** now `examples/bank`:
 
 ```odin
@@ -355,7 +357,7 @@ Account :: struct
 ;
 
 NewAccount :: func(owner: string, opened: Date) -> Account
-	=> Account{Owner = owner, Opened = opened}
+	=> {Owner = owner, Opened = opened}
 
 Account.Deposit :: proc(cents: i64)
 	self.balance += cents
@@ -480,7 +482,7 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 - **Names and scopes.** Each name refers to an entity: a variable, a constant, a proc or a type. Scopes are nested: the built-in names (`int`, `bool`, `string`), the file's top level (procs and constants, usable before their declaration, in any order), each proc's body, and each block inside it, such as an `if` branch (locals, usable only after their declaration and ending at their block's `;`). A local may shadow a top-level name. A constant defined in terms of itself is reported with its chain, `A` -> `B` -> `A`.
 - **Constants are worked out at compile time** (constant folding), with Nido's rules: division rounds toward zero, `>>` keeps the sign, and dividing by a constant zero is an error. A `const` is written in place wherever it is used and gets no local. An untyped constant next to a variable takes the variable's type, so `x + 3000000000` is an error when `x` is an `int`.
 - The side tables also record what each name refers to (`uses`), what each declaration declares (`defs`), each proc's local variables in order (`locals`), and each proc's parameters, result type (a tuple for several) and named results (`params`, `results`, `named_results`). Parameters and named results share the body's scope, as in Go.
-- **Structs.** Struct types are declared with the procs and constants, so they can be used anywhere in the file; their fields are worked out once every type is declared, and then a search through the fields reports any struct that contains itself, with its chain. A field is checked like any other value (`a.Opened.Day`); assigning one needs the variable it belongs to to be one that can change. A literal gives every field by position or some by name, never both. `==` and `!=` need both sides to be the same struct. Methods are added to their struct once every struct has its fields, so a method can come before its struct; one whose type isn't a struct, or whose name repeats a field or method, is reported and skipped. A method's body has `self` in its scope, a variable that can't be assigned and, in a `func`, whose fields can't change either. A `proc` method may change its value, so it can only be called on a variable that can change, or a field of one; the same check, `why_unchangeable`, decides whether a field can be assigned. Messages name a method in full, as `Account.Deposit`.
+- **Structs.** Struct types are declared with the procs and constants, so they can be used anywhere in the file; their fields are worked out once every type is declared, and then a search through the fields reports any struct that contains itself, with its chain. A field is checked like any other value (`a.Opened.Day`); assigning one needs the variable it belongs to to be one that can change. A literal gives every field by position or some by name, never both. A literal without a type is checked like `zero`: it has no type until its surroundings give it one (`convert_zero`), and only then are its values checked against that struct. `==` and `!=` need both sides to be the same struct. Methods are added to their struct once every struct has its fields, so a method can come before its struct; one whose type isn't a struct, or whose name repeats a field or method, is reported and skipped. A method's body has `self` in its scope, a variable that can't be assigned and, in a `func`, whose fields can't change either. A `proc` method may change its value, so it can only be called on a variable that can change, or a field of one; the same check, `why_unchangeable`, decides whether a field can be assigned. Messages name a method in full, as `Account.Deposit`.
 - **`fmt.Println` is built into the checker and emitter.** `import "core:fmt"` only allows the name `fmt` (or its alias); no `core:fmt` package exists. While every argument is a constant, the emitter joins them with spaces at compile time and prints them with one `Console.WriteLine`. Once packages, `dotnet:` imports, `any` and variadic parameters exist (milestone 9a), `core:fmt` becomes an ordinary Nido package and the special case is removed; programs don't change.
 
 **IL conventions**

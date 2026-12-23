@@ -289,9 +289,14 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		write_expr(b, e.else_value)
 		strings.write_byte(b, ')')
 	case ^Composite_Lit:
-		// (lit Date 1 2 3), or (lit Date (= Year 1)) with keys
+		// (lit Date 1 2 3), or (lit Date (= Year 1)) with keys, and
+		// (lit {} 1 2 3) without a type
 		strings.write_string(b, "(lit ")
-		write_expr(b, e.type)
+		if e.type != nil {
+			write_expr(b, e.type)
+		} else {
+			strings.write_string(b, "{}")
+		}
 		for elem in e.elems {
 			strings.write_byte(b, ' ')
 			if elem.key != nil {

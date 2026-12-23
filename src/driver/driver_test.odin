@@ -1015,6 +1015,53 @@ make :: func(day: int) -> Date => Date{Day = day}
 }
 
 @(test)
+build_and_run_literals_without_a_type :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Date :: struct
+	Year, Month, Day: int
+;
+
+Account :: struct
+	Owner:  string
+	Opened: Date
+;
+
+NewAccount :: func(owner: string, opened: Date) -> Account
+	=> {Owner = owner, Opened = opened}
+
+christmas :: func(year: int) -> Date
+	return {year, 12, 25}
+;
+
+show :: proc(d: Date) => fmt.Println(d)
+
+Main :: proc()
+	a := NewAccount("Tausy", {2026, 12, 22})
+	fmt.Println(a)
+	a.Opened = {Year = 2027}
+	show(a.Opened)
+	d: Date = {}
+	d = {d.Year + 1, d.Year + 2, d.Year + 3}
+	fmt.Println(d, d == {1, 2, 3}, christmas(2026) != {2026, 12, 25})
+	b, c: Date = christmas(1), {Day = 9}
+	fmt.Println(b.Year, c.Day, true ? b : {})
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "Account{Owner = \"Tausy\", Opened = Date{Year = 2026, Month = 12, Day = 22}}\n" +
+		"Date{Year = 2027, Month = 0, Day = 0}\n" +
+		"Date{Year = 1, Month = 2, Day = 3} true false\n" +
+		"1 9 Date{Year = 1, Month = 12, Day = 25}\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 build_and_run_struct_equality :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	src := `import "core:fmt"

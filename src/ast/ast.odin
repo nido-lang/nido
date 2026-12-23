@@ -174,8 +174,8 @@ Expr :: union {
 
 // Type{values}: `Date{2026, 12, 22}`, `Date{Year = 2026}` or `Date{}`.
 Composite_Lit :: struct {
-	pos:   Pos,  // start of the type
-	type:  Expr,
+	pos:   Pos,  // start of the type, or the `{` without one
+	type:  Expr, // nil when no type is written: `{1, 2}`
 	elems: [dynamic]Lit_Elem,
 	open:  Pos,  // `{`
 	close: Pos,  // `}`
