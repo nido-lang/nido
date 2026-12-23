@@ -856,3 +856,22 @@ methods_emit :: proc(t: ^testing.T) {
 			"    .locals init (" + C + " '__zero')\n    ldloca 0\n    initobj " + C + "\n    ldloc 0\n    ret\n"),
 	))
 }
+
+@(test)
+references_emit :: proc(t: ^testing.T) {
+	// A `^T` is an `object` holding a boxed `T`: `new` builds the literal and
+	// boxes it, `nil` is `ldnull`, and `==` compares the references.
+	POINT :: "valuetype 'Hello'.'Point'"
+	src := "Main :: proc\n\tp := new Point{1, 2, nil}\n\tq: ^Point\n\tb := p == q\n\tq = nil\n\tc := p != zero\n;\n" +
+		"Point :: struct\n\tX, Y: int\n\tnext: ^Point\n;\nF :: func(p: ^Point) -> ^Point => p\n"
+	il := emit_src(t, src)
+	for want in ([]string{
+		"  .field public int32 'Y'\n  .field assembly object 'next'\n",
+		"    ldloc 4\n    box " + POINT + "\n    stloc 0\n",
+		"    ldnull\n    stloc 1\n    ldloc 0\n    ldloc 1\n    ceq\n    stloc 2\n    ldnull\n    stloc 1\n",
+		"    ldloc 0\n    ldnull\n    ceq\n    ldc.i4 0\n    ceq\n    stloc 3\n",
+		".method public static object 'F'(object 'p') cil managed",
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+}

@@ -1112,3 +1112,51 @@ method_call_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("c: Counter\n\tc.Get()", COUNTER), 4, 2, "`Counter.Get` is a `func`, so its result must be used")
 	expect_message(t, with_procs("c: Counter\n\tx := c.Add(1)", COUNTER), 4, 7, "expected a value, got a call that returns nothing")
 }
+
+// --- References --------------------------------------------------------------
+
+PLAYER :: "Player :: struct\n\tName: string\n\thp: int\n\ttarget: ^Player\n;\n"
+
+@(test)
+references_check :: proc(t: ^testing.T) {
+	// `new T{…}` gives a `^T`; `nil` and `zero` are a `^T` that points at
+	// nothing; `==` and `!=` compare which value two references point at.
+	expect_ok(t, with_procs("p := new Player{Name = \"x\", target = new Player{}}\n\tq: ^Player\n\tq = p\n\tn: ^Player = nil\n\tn = zero\n\tfmt.Println(p == q, q != nil, nil == q, p == zero, same(p, q), make() == nil)", PLAYER +
+		"same :: func(a, b: ^Player) -> bool => a == b\nmake :: func -> ^Player => new Player{}\n"))
+	// A `::` reference, and a struct holding references, compared by value.
+	expect_ok(t, with_procs("p :: new Player{}\n\ta, b: Player\n\tb.target = p\n\tfmt.Println(a == b, p != nil)", PLAYER))
+	// `new {…}` takes its type from its surroundings, like `{…}`.
+	expect_ok(t, with_procs("p: ^Player = new {Name = \"x\"}\n\tp = new {}\n\tq := new Player{target = new {}}\n\tfmt.Println(p == make(\"y\"), q != new {})", PLAYER +
+		"make :: func(name: string) -> ^Player => new {Name = name}\n"))
+	// A struct can hold a reference to its own type.
+	expect_ok(t, with_procs("", "Node :: struct\n\tnext: ^Node\n;\n"))
+}
+
+@(test)
+reference_errors_check :: proc(t: ^testing.T) {
+	NIL :: "`nil` has no type of its own, and nothing here gives it one"
+	expect_message(t, with_procs("p: ^int", ""), 3, 6, "expected a struct type after `^`, got the type `int`")
+	expect_message(t, with_procs("p: ^^Player", PLAYER), 3, 6, "expected a struct type after `^`, got the type `^Player`")
+	expect_message(t, with_procs("p: ^Main", ""), 3, 6, "expected a type, got the proc `Main`")
+	expect_message(t, with_procs("p: ^Foo", ""), 3, 6, "`Foo` is not declared")
+	expect_message(t, with_procs("p := new int{}", ""), 3, 11, "expected a struct type before `{`, got the type `int`")
+	expect_message(t, with_procs("p := new Player{hp = \"x\"}", PLAYER), 3, 23, "expected an `int`, got a `string`")
+	// `nil` needs a reference type from its surroundings.
+	expect_message(t, with_procs("x := nil", ""), 3, 7, NIL)
+	expect_message(t, in_println("nil == nil"), 3, 14, NIL)
+	expect_message(t, with_procs("x: int = nil", ""), 3, 11, "expected an `int`, got `nil`")
+	expect_message(t, with_procs("p: Player = nil", PLAYER), 3, 14, "expected a `Player`, got `nil`")
+	expect_message(t, with_procs("p := new {}", ""), 3, 7, "`new {…}` has no type of its own, and nothing here gives it one")
+	expect_message(t, in_println("new {}"), 3, 14, "`new {…}` has no type of its own, and nothing here gives it one")
+	expect_message(t, with_procs("a: Player = new {}", PLAYER), 3, 14, "expected a `Player`, got a `^Player`")
+	expect_message(t, with_procs("a: Player = new Player{}", PLAYER), 3, 14, "expected a `Player`, got a `^Player`")
+	expect_message(t, with_procs("x: int = new {}", ""), 3, 11, "expected an `int`, got `new {…}`")
+	expect_message(t, with_procs("p: ^Player = {}", PLAYER), 3, 15, "expected a `^Player`, got a struct literal")
+	expect_message(t, with_procs("p: ^Player = new {hp = \"x\"}", PLAYER), 3, 25, "expected an `int`, got a `string`")
+	// References compare only for being the same.
+	expect_message(t, with_procs("p, q: ^Player\n\tfmt.Println(p < q)", PLAYER), 4, 14, "expected a number on the left of `<`, got a `^Player`")
+	expect_message(t, with_procs("p: ^Player\n\ta: Player\n\tfmt.Println(p == a)", PLAYER), 5, 19, "expected a `^Player` on the right of `==`, got a `Player`")
+	// Printing references comes later in milestone 5b.
+	expect_message(t, with_procs("p: ^Player\n\tfmt.Println(p)", PLAYER), 4, 14, "printing a `^Player` isn't supported in this version of Nido")
+	expect_message(t, with_procs("a: Player\n\tfmt.Println(a)", PLAYER), 4, 14, "printing a `Player`, which holds a `^Player`, isn't supported in this version of Nido")
+}

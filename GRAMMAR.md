@@ -292,7 +292,7 @@ NameList     = identifier { "," identifier } .
 ExprList     = Expr { "," Expr } .
 StructDecl   = identifier "::" "struct" NL { FieldGroup NL } ";" .
 FieldGroup   = identifier { "," identifier } ":" Type .
-Type         = identifier .
+Type         = identifier | "^" Type .
 ```
 
 - A proc with no parameters may leave out the `()`: `Main :: proc` is the same as `Main :: proc()`, and `Account.Owner :: func -> string => self.owner` as `func() -> string`. After `proc` or `func`, the parser expects `(`, `->`, `=>` or a new line. A proc or func literal (milestone 10) may leave out the `()` only before `=>` (`proc => count += 1`); one with a block body always writes them.
@@ -303,7 +303,7 @@ Type         = identifier .
 - After `Name ::`, the token `proc` or `func` makes a proc declaration, and `struct` a struct; anything else is the start of a value. A `func` is written exactly like a `proc`; the checker enforces its rules.
 - `Type.Name :: proc(…)` declares a method of the struct `Type` (milestone 5a). Inside it, `self` is the value the method was called on; `self` is a keyword, used like a name. There are no static methods; `static` is a reserved keyword.
 - A struct lists one group of fields per line, with no commas between lines, and ends with `;`: `Date :: struct`, then `Year, Month, Day: int`, then `;`. Structs are declared only at the top level (milestone 5a).
-- `Type` is only a name so far: a built-in type (`int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` or `string`) or a struct.
+- `Type` is a name, a built-in type (`int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` or `string`) or a struct, or `^` and a type: a reference, `^Player` (milestone 5b). The grammar allows `^` before any type; the checker allows only a struct after it for now.
 
 ### Blocks
 
@@ -349,7 +349,8 @@ binary_op    = "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">="
              | "+" | "-" | "|" | "~" | "*" | "/" | "%" | "<<" | ">>" | "&" | "&~" .
 unary_op     = "-" | "+" | "!" | "~" .
 PrimaryExpr  = Operand { Selector | Arguments | LiteralValue } .
-Operand      = identifier | "self" | int_lit | float_lit | string_lit | "true" | "false" | "zero" | LiteralValue | "(" Expr ")" .
+Operand      = identifier | "self" | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "(" Expr ")" .
+NewExpr      = "new" [ identifier ] LiteralValue .
 Selector     = "." identifier .
 Arguments    = "(" [ ExprList [ "," ] ] ")" .
 LiteralValue = "{" [ Element { "," Element } [ "," ] ] "}" .
@@ -360,6 +361,8 @@ ExprList     = Expr { "," Expr } .
 A trailing comma is allowed in argument lists and literals, which matters once they span several lines.
 
 A **composite literal** is a type followed by braces: `Date{2026, 12, 22}`, `Date{Year = 2026}`, `Date{}` (milestone 5a). The grammar accepts braces after any operand, and the checker makes sure it names a struct type; the same form will carry map and slice literals later, whose keys can be any expression (`{"sam" = 25}`). A block always starts on a new line, never with `{`, so `if p == Point{}` needs no special rule. Braces can also start an operand, with no type before them (`{2026, 12, 22}`); the checker gives such a literal the type its surroundings expect, as it does for `zero`.
+
+`new` takes a struct type and a literal and puts the value in a box on the heap: `new Player{Name = "Tausy"}`, or `new Player{}` for a zeroed one (milestone 5b). It always has the braces (`new Player` is an error). The type can be left out where the surroundings give one, as with `{…}`: `NewPlayer :: func(name: string) -> ^Player => new {Name = name}`. Selectors after it apply to the new reference: `new P{}.x`. `nil` is the reference to nothing; like `zero`, it gets its type from its surroundings.
 
 Binary operators bind according to the precedence table in Part 1, and operators of equal precedence group left: `1 - 2 - 3` is `(1 - 2) - 3`. The conditional expression binds loosest and groups right: `a ? 1 : b ? 2 : 3` is `a ? 1 : (b ? 2 : 3)`, and its branches may hold further conditional expressions. Parentheses only group; they leave no node in the tree. A conversion such as `f64(x)` has the same syntax as a call; the checker tells them apart by what the name refers to. Integer and decimal literals, `true`, `false`, `zero`, operators, the conditional expression and parentheses were added in milestone 2.
 
@@ -374,7 +377,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 5b, references and type names:** `^T`, `new`, `&`, and `as` declarations (aliases and `distinct`).
+- **Milestone 5b, references and type names:** `p^`, `&`, and `as` declarations (aliases and `distinct`). (`^T`, `new` and `nil` are in "Declarations" and "Expressions".)
 - **Milestone 6a, .NET:** `dotnet:` imports.
 - **Milestone 6b, .NET generics:** generic type arguments (`coll.List(string)`).
 - **Milestone 7, packages:** several files and packages, and global variables.

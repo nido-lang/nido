@@ -288,6 +288,14 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		strings.write_byte(b, ' ')
 		write_expr(b, e.else_value)
 		strings.write_byte(b, ')')
+	case ^New_Expr:
+		strings.write_string(b, "(new ")
+		write_expr(b, e.lit)
+		strings.write_byte(b, ')')
+	case ^Pointer_Type:
+		strings.write_string(b, "(^ ")
+		write_expr(b, e.elem)
+		strings.write_byte(b, ')')
 	case ^Composite_Lit:
 		// (lit Date 1 2 3), or (lit Date (= Year 1)) with keys, and
 		// (lit {} 1 2 3) without a type

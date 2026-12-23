@@ -359,6 +359,7 @@ il_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	case .Bool:   return "bool"
 	case .String: return "string"
 	case .Struct: return fmt.aprintf("valuetype '%s'.'%s'", e.name, t.name, allocator = e.allocator)
+	case .Pointer: return "object" // a boxed struct (NIDO_DESIGN.md, ".NET interop")
 	}
 	panic("emitter: a type with no IL name")
 }
@@ -1115,6 +1116,11 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		opf(e, +1, "%s %d", "ldarg" if entity.param else "ldloc", entity.local)
 
 	case ^ast.Basic_Lit:
+		// `zero` or `nil` for a `^T` is a null reference.
+		if t.kind == .Pointer {
+			op(e, "ldnull", +1)
+			return
+		}
 		// Only `zero` for a struct isn't a constant: a zeroed hidden local.
 		temp := new_temp(e, e.proc_decl, "__zero", t)
 		opf(e, +1, "ldloca %d", temp)
@@ -1137,6 +1143,11 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			opf(e, -2, "stfld %s %s::'%s'", il_type(e, f.type), il_type(e, t), f.name)
 		}
 		opf(e, +1, "ldloc %d", temp)
+
+	case ^ast.New_Expr:
+		// The literal, then put in a box on the heap.
+		write_expr(e, n.lit)
+		opf(e, 0, "box %s", il_type(e, checker.type_of(e.info, n.lit)))
 
 	case ^ast.Selector_Expr:
 		// A field is read through its struct's address when it has one, so
@@ -1478,7 +1489,7 @@ write_zero :: proc(e: ^Emitter, t: ^checker.Type) {
 	case .I64, .U64:           op(e, "ldc.i8 0", +1)
 	case .F32:                 op(e, "ldc.r4 0.0", +1)
 	case .F64:                 op(e, "ldc.r8 0.0", +1)
-	case .String:              op(e, "ldnull", +1)
+	case .String, .Pointer:    op(e, "ldnull", +1)
 	case:                      op(e, "ldc.i4 0", +1)
 	}
 }

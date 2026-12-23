@@ -170,6 +170,21 @@ Expr :: union {
 	^Binary_Expr,
 	^Ternary_Expr,
 	^Composite_Lit,
+	^New_Expr,
+	^Pointer_Type,
+}
+
+// new Type{values}: a struct literal put in a box on the heap, giving a `^T`.
+New_Expr :: struct {
+	pos: Pos, // `new`
+	lit: ^Composite_Lit,
+}
+
+// ^Type, a reference type. Types are expressions in the tree; the checker
+// tells them apart.
+Pointer_Type :: struct {
+	pos:  Pos, // `^`
+	elem: Expr,
 }
 
 // Type{values}: `Date{2026, 12, 22}`, `Date{Year = 2026}` or `Date{}`.
@@ -196,7 +211,7 @@ Ident :: struct {
 // A literal, kept as written (quotes and escapes included).
 Basic_Lit :: struct {
 	pos:  Pos,
-	kind: lexer.Token_Kind, // .Int, .Float, .Rune, .String, .Raw_String, .UTF8_String, .True, .False or .Zero
+	kind: lexer.Token_Kind, // .Int, .Float, .Rune, .String, .Raw_String, .UTF8_String, .True, .False, .Zero or .Nil
 	text: string,
 }
 
@@ -251,6 +266,8 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Binary_Expr:   return n.pos
 	case ^Ternary_Expr:  return n.pos
 	case ^Composite_Lit: return n.pos
+	case ^New_Expr:      return n.pos
+	case ^Pointer_Type:  return n.pos
 	}
 	return {}
 }

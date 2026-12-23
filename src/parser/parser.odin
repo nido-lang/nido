@@ -383,8 +383,18 @@ at_declaration :: proc(p: ^Parser) -> bool {
 	return false
 }
 
-// Type = identifier .  (More type forms arrive with later milestones.)
+// Type = identifier | "^" Type .  (More type forms arrive with later milestones.)
 parse_type :: proc(p: ^Parser) -> ast.Expr {
+	if p.tok.kind == .Caret {
+		ptr := new_node(p, ast.Pointer_Type)
+		ptr.pos = p.tok.pos
+		next(p) // ^
+		ptr.elem = parse_type(p)
+		if ptr.elem == nil {
+			return nil
+		}
+		return ptr
+	}
 	if p.tok.kind != .Ident {
 		error_here(p, fmt.aprintf("expected a type, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
@@ -1197,8 +1207,14 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 	case .Self:
 		// `self` is a name the checker declares in each method.
 		expr = parse_ident(p)
-	case .Int, .Float, .String, .Raw_String, .UTF8_String, .True, .False, .Zero:
+	case .Int, .Float, .String, .Raw_String, .UTF8_String, .True, .False, .Zero, .Nil:
 		expr = parse_basic_lit(p)
+	case .New:
+		n := parse_new_expr(p)
+		if n == nil {
+			return nil
+		}
+		expr = n
 	case .Open_Paren:
 		expr = parse_paren_expr(p)
 		if expr == nil {
@@ -1247,6 +1263,35 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 			return expr
 		}
 	}
+}
+
+// NewExpr = "new" [ identifier ] LiteralValue .
+// Without a type (`new {…}`), the checker gives the literal one.
+parse_new_expr :: proc(p: ^Parser) -> ^ast.New_Expr {
+	n := new_node(p, ast.New_Expr)
+	n.pos = p.tok.pos
+	next(p) // new
+	if p.tok.kind == .Open_Brace {
+		n.lit = parse_literal_value(p, nil)
+		if n.lit == nil {
+			return nil
+		}
+		return n
+	}
+	if p.tok.kind != .Ident {
+		error_here(p, fmt.aprintf("expected a type or `{{` after `new`, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	type := parse_ident(p)
+	if p.tok.kind != .Open_Brace {
+		error_here(p, fmt.aprintf("expected `{{` after `new %s`, got %s", type.name, describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	n.lit = parse_literal_value(p, type)
+	if n.lit == nil {
+		return nil
+	}
+	return n
 }
 
 // LiteralValue = "{" [ Element { "," Element } [ "," ] ] "}" .

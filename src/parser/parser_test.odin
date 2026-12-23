@@ -825,6 +825,29 @@ procs_without_parameters_drop_the_parens :: proc(t: ^testing.T) {
 }
 
 @(test)
+references :: proc(t: ^testing.T) {
+	// Trees: (^ T) for a reference type, (new (lit T …)) for `new T{…}`.
+	expect_ast(t, in_main("p: ^Player"), main_tree("(var p : (^ Player))"))
+	expect_ast(t, in_main("p := new Player{Name = \"x\"}"), main_tree("(var p = (new (lit Player (= Name \"x\"))))"))
+	expect_ast(t, in_main("p = new Player{}"), main_tree("(= p (new (lit Player)))"))
+	expect_ast(t, in_main("f(p == nil, nil)"), main_tree("(call f (== p nil) nil)"))
+	expect_ast(t, "Node :: struct\n\tnext: ^Node\n\tup: ^^Node\n;", "(file (struct Node (next (^ Node)) (up (^ (^ Node)))))")
+	expect_ast(t, "F :: proc(p: ^Player) -> ^Player => p", "(file (proc F (params (p (^ Player))) (result (^ Player)) (=> p)))")
+	// `new` applies to the literal, and selectors come after it.
+	expect_ast(t, in_main("f(new P{}.x)"), main_tree("(call f (. (new (lit P)) x))"))
+	// Without a type, as with `{…}`: the checker gives it one.
+	expect_ast(t, in_main("p = new {Name = \"x\"}"), main_tree("(= p (new (lit {} (= Name \"x\"))))"))
+}
+
+@(test)
+reference_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main("p: ^"), 2, 6, "expected a type, got a new line")
+	expect_message(t, in_main("p := new 5"), 2, 11, "expected a type or `{` after `new`, got `5`")
+	expect_message(t, in_main("p := new Player"), 2, 17, "expected `{` after `new Player`, got a new line")
+	expect_message(t, in_main("p := new Player(1)"), 2, 17, "expected `{` after `new Player`, got `(`")
+}
+
+@(test)
 method_declarations :: proc(t: ^testing.T) {
 	// Trees: (proc Type.Name …), like any other proc; `self` is a name.
 	expect_ast(t, "Account.Deposit :: proc(cents: i64)\n\tself.balance += cents\n\tself.Log()\n;",

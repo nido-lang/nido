@@ -1241,6 +1241,53 @@ Main :: proc()
 }
 
 @(test)
+build_and_run_references :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Player :: struct
+	Name:   string
+	target: ^Player
+;
+
+NewPlayer :: func(name: string) -> ^Player => new {Name = name}
+
+same :: func(a, b: ^Player) -> bool => a == b
+
+Main :: proc
+	a := NewPlayer("Tausy")
+	b := NewPlayer("Tausy")
+	c := a
+	fmt.Println(a == b, a == c, same(a, c), a != nil)
+
+	n: ^Player
+	fmt.Println(n == nil, n == zero, n == a)
+	n = b
+	fmt.Println(n == b, n != nil)
+
+	// A struct holding references compares them by which value they
+	// point at.
+	x := Player{"x", a}
+	y := Player{"x", c}
+	z := Player{"x", b}
+	fmt.Println(x == y, x == z)
+	x = {target = nil}
+	fmt.Println(x == zero)
+
+	boss :: new Player{Name = "Boss"}
+	fmt.Println(boss == boss, new Player{} == new Player{}, NewPlayer("x") != nil)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "false true true true\ntrue true false\ntrue true\ntrue false\ntrue\ntrue false true\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

@@ -35,12 +35,14 @@ Type_Kind :: enum u8 {
 	Zero, // `zero` before its surroundings give it a type; it has none of its own
 	Tuple, // the results of a proc with several, such as `(int, string)`
 	Struct,
+	Pointer, // `^T`, a reference to a `T` in a box on the heap
 }
 
 Type :: struct {
 	kind:  Type_Kind,
 	name:  string,  // as written in Nido, for error messages
 	elems: []^Type, // a tuple's types
+	elem:  ^Type,   // the type a `^T` points at
 
 	// A struct's fields, in order, and its declaration. `cyclic` marks a
 	// struct that contains itself, which has been reported.
@@ -150,6 +152,8 @@ t_zero          := &t_zero_value
 
 ZERO_HAS_NO_TYPE :: "`zero` has no type of its own, and nothing here gives it one"
 LIT_HAS_NO_TYPE :: "a `{…}` literal has no type of its own, and nothing here gives it one"
+NIL_HAS_NO_TYPE :: "`nil` has no type of its own, and nothing here gives it one"
+NEW_HAS_NO_TYPE :: "`new {…}` has no type of its own, and nothing here gives it one"
 t_int           := &t_i32_value
 t_uint          := &t_u32_value
 
@@ -338,6 +342,8 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Binary_Expr:   return n
 	case ^ast.Ternary_Expr:  return n
 	case ^ast.Composite_Lit: return n
+	case ^ast.New_Expr:      return n
+	case ^ast.Pointer_Type:  return n
 	}
 	return nil
 }
@@ -349,6 +355,7 @@ Checker :: struct {
 	errors:    ^[dynamic]Error,
 	allocator: mem.Allocator,
 	fmt_names: map[string]bool, // names core:fmt is imported as ("fmt" or an alias)
+	pointers:  map[^Type]^Type, // `^T` for each `T`, made once so types compare by pointer
 
 	universe:   ^Scope,          // the built-in names
 	file_scope: ^Scope,          // the file's top level
@@ -396,6 +403,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		errors    = &errors,
 		allocator = allocator,
 		fmt_names = make(map[string]bool, allocator),
+		pointers  = make(map[^Type]^Type, allocator),
 		resolving = make([dynamic]^Entity, allocator),
 		loops     = make([dynamic]^ast.For_Stmt, allocator),
 		broken    = make(map[^ast.For_Stmt]bool, allocator),
@@ -1339,6 +1347,17 @@ check_declaration_value :: proc(c: ^Checker, d: ^ast.Var_Decl) -> (t: ^Type, val
 // resolve_type works out the type a type expression names. So far a type is
 // always a name, such as `int`.
 resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
+	if ptr, is_ptr := e.(^ast.Pointer_Type); is_ptr {
+		elem := resolve_type(c, ptr.elem)
+		if elem == t_invalid {
+			return t_invalid
+		}
+		if elem.kind != .Struct {
+			errorf(c, ast.expr_pos(ptr.elem), "expected a struct type after `^`, got the type `%s`", elem.name)
+			return t_invalid
+		}
+		return pointer_to(c, elem)
+	}
 	id, is_ident := e.(^ast.Ident)
 	if !is_ident {
 		error_at(c, ast.expr_pos(e), "expected a type")
@@ -1355,6 +1374,17 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		return t_invalid
 	}
 	return entity.type
+}
+
+// pointer_to returns the type `^t`, the same one every time.
+pointer_to :: proc(c: ^Checker, t: ^Type) -> ^Type {
+	if p, ok := c.pointers[t]; ok {
+		return p
+	}
+	p := new(Type, c.allocator)
+	p^ = Type{kind = .Pointer, name = fmt.aprintf("^%s", t.name, allocator = c.allocator), elem = t}
+	c.pointers[t] = p
+	return p
 }
 
 // assign_to checks that a value of type `vt` can be stored where a `target`
@@ -1601,7 +1631,16 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		}
 		ok := true
 		for arg in call.args {
-			if use_value(c, arg, check_value(c, arg)) == t_invalid {
+			t := use_value(c, arg, check_value(c, arg))
+			if t == t_invalid {
+				ok = false
+			} else if r := reference_inside(t); r != nil {
+				// Printing references comes later in milestone 5b.
+				if r == t {
+					errorf(c, ast.expr_pos(arg), "printing %s isn't supported in this version of Nido", a_type(c, t))
+				} else {
+					errorf(c, ast.expr_pos(arg), "printing %s, which holds %s, isn't supported in this version of Nido", a_type(c, t), a_type(c, r))
+				}
 				ok = false
 			}
 		}
@@ -1610,6 +1649,25 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 	}
 	error_at(c, call.pos, "only calls to procs and to fmt.Println are supported in this version of Nido")
 	return false
+}
+
+// reference_inside returns `t` if it is a `^T`, or the first `^T` among a
+// struct's fields at any depth, or nil.
+reference_inside :: proc(t: ^Type) -> ^Type {
+	#partial switch t.kind {
+	case .Pointer:
+		return t
+	case .Struct:
+		if t.cyclic {
+			return nil
+		}
+		for f in t.fields {
+			if r := reference_inside(f.type); r != nil {
+				return r
+			}
+		}
+	}
+	return nil
 }
 
 // check_method_call checks `value.Method(args)`. A `proc` method may change
@@ -1742,9 +1800,19 @@ convert_constant :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
 report_no_type :: proc(c: ^Checker, e: ast.Expr) {
 	if lit, is_lit := e.(^ast.Composite_Lit); is_lit && lit.type == nil {
 		error_at(c, lit.pos, LIT_HAS_NO_TYPE)
+	} else if is_nil(e) {
+		error_at(c, ast.expr_pos(e), NIL_HAS_NO_TYPE)
+	} else if _, is_new := e.(^ast.New_Expr); is_new {
+		error_at(c, ast.expr_pos(e), NEW_HAS_NO_TYPE)
 	} else {
 		error_at(c, ast.expr_pos(e), ZERO_HAS_NO_TYPE)
 	}
+}
+
+// is_nil reports whether an expression is the literal `nil`.
+is_nil :: proc(e: ast.Expr) -> bool {
+	lit, is_lit := e.(^ast.Basic_Lit)
+	return is_lit && lit.kind == .Nil
 }
 
 // convert_zero gives a value with no type of its own the type `to`: `zero`
@@ -1765,6 +1833,38 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
 		c.info.types[key] = t
 		return t
 	}
+	if n, is_new := e.(^ast.New_Expr); is_new {
+		// `new {…}`: a literal of the struct the expected `^T` points at.
+		switch {
+		case to.kind == .Zero || is_untyped(to):
+			error_at(c, n.pos, NEW_HAS_NO_TYPE)
+			return t_invalid
+		case to.kind == .Struct:
+			// It could only be a `new` of that struct.
+			errorf(c, n.pos, "expected %s, got %s", a_type(c, to), a_type(c, pointer_to(c, to)))
+			return t_invalid
+		case to.kind != .Pointer:
+			errorf(c, n.pos, "expected %s, got `new {{…}}`", a_type(c, to))
+			return t_invalid
+		}
+		t := check_lit_elems(c, n.lit, to.elem)
+		if t == t_invalid {
+			return t_invalid
+		}
+		c.info.types[n.lit] = to.elem
+		c.info.types[key] = to
+		return to
+	}
+	if is_nil(e) {
+		switch {
+		case to.kind == .Zero || is_untyped(to):
+			error_at(c, ast.expr_pos(e), NIL_HAS_NO_TYPE)
+			return t_invalid
+		case to.kind != .Pointer:
+			errorf(c, ast.expr_pos(e), "expected %s, got `nil`", a_type(c, to))
+			return t_invalid
+		}
+	}
 	value: Constant
 	#partial switch to.kind {
 	case .Untyped_Float, .F32, .F64: value = f64(0)
@@ -1773,8 +1873,9 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
 	case .Zero:
 		report_no_type(c, e)
 		return t_invalid
-	case .Struct:
-		// Not a constant: the emitter makes a zeroed value.
+	case .Struct, .Pointer:
+		// Not a constant: the emitter makes a zeroed value, or a null
+		// reference.
 		c.info.types[key] = to
 		return to
 	case:                            value = i128(0)
@@ -1970,6 +2071,20 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	case ^ast.Composite_Lit:
 		return check_composite_lit(c, n)
 
+	case ^ast.New_Expr:
+		if n.lit.type == nil {
+			return t_zero // like `{…}`, its type comes from its surroundings
+		}
+		t := check_value(c, n.lit)
+		if t == t_invalid {
+			return t_invalid
+		}
+		return pointer_to(c, t)
+
+	case ^ast.Pointer_Type:
+		error_at(c, n.pos, "expected a value, got a type")
+		return t_invalid
+
 	case ^ast.Selector_Expr:
 		if pkg, is_ident := n.expr.(^ast.Ident); is_ident && pkg.name in c.fmt_names {
 			errorf(c, n.pos, "expected a value, got `%s.%s`", pkg.name, n.field.name)
@@ -2108,6 +2223,9 @@ check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 // is an untyped constant; it only has to fit in 64 bits until it is used.
 check_literal :: proc(c: ^Checker, lit: ^ast.Basic_Lit) -> ^Type {
 	#partial switch lit.kind {
+	case .Nil:
+		return t_zero // like `zero`, its type comes from its surroundings
+
 	case .Int:
 		value, ok := lexer.parse_int_literal(lit.text)
 		if !ok {
