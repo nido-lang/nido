@@ -1169,3 +1169,36 @@ reference_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("p: ^Player\n\tfmt.Println(p)", PLAYER), 4, 14, "printing a `^Player` isn't supported in this version of Nido")
 	expect_message(t, with_procs("a: Player\n\tfmt.Println(a)", PLAYER), 4, 14, "printing a `Player`, which holds a `^Player`, isn't supported in this version of Nido")
 }
+
+PLAYER_METHODS :: "Player.Hit :: proc(n: int)\n\tself.hp -= n\n;\nPlayer.Alive :: func -> bool => self.hp > 0\nmake :: func -> ^Player => new {}\n"
+
+@(test)
+through_references_check :: proc(t: ^testing.T) {
+	// `.` reads and changes the value a reference points at, and calls its
+	// methods; `p^` is the whole value.
+	expect_ok(t, with_procs("p := new Player{hp = 10}\n\tp.hp = 5\n\tp.hp += 1\n\tp.Hit(2)\n\tp.target = new {}\n\tp.target.hp = 3\n\tp.target.Hit(1)\n\tfmt.Println(p.hp, p.Alive(), p.target.Name)", PLAYER + PLAYER_METHODS))
+	expect_ok(t, with_procs("p := new Player{}\n\ts := p^\n\tp^ = s\n\tp^.hp = 1\n\tp^ = {}\n\tp^.Hit(1)\n\tfmt.Println(s.hp, p^.Alive(), p^ == s)", PLAYER + PLAYER_METHODS))
+	// Immutability is shallow: what a `::` reference, a parameter or a call's
+	// result points at can still change.
+	expect_ok(t, with_procs("boss :: new Player{}\n\tboss.hp = 1\n\tboss.Hit(1)\n\tboss^ = {}\n\tmake().Hit(1)\n\tmake().hp = 2\n\thurt(boss)", PLAYER + PLAYER_METHODS +
+		"hurt :: proc(p: ^Player)\n\tp.hp = 0\n\tp.Hit(1)\n\tp.target.hp = 1\n;\n"))
+	// A `func` can read through a reference.
+	expect_ok(t, with_procs("fmt.Println(f(make()))", PLAYER + PLAYER_METHODS + "f :: func(p: ^Player) -> int => p.hp + p^.hp + (p.Alive() ? 1 : 0)\n"))
+}
+
+@(test)
+through_reference_errors_check :: proc(t: ^testing.T) {
+	// A `func` can't change anything through a reference.
+	expect_message(t, with_procs("", PLAYER + PLAYER_METHODS + "g :: func(p: ^Player) -> int\n\tp.hp = 1\n\treturn 0\n;"), 16, 2, "`p.hp` can't be changed in a `func`")
+	expect_message(t, with_procs("", PLAYER + PLAYER_METHODS + "g :: func(p: ^Player) -> int\n\tp^ = {}\n\treturn 0\n;"), 16, 2, "`p^` can't be changed in a `func`")
+	expect_message(t, with_procs("", PLAYER + PLAYER_METHODS + "g :: func(p: ^Player) -> int\n\tp.target.hp += 1\n\treturn 0\n;"), 16, 2, "`p.target.hp` can't be changed in a `func`")
+	expect_message(t, with_procs("", PLAYER + PLAYER_METHODS + "g :: func(p: ^Player) -> int\n\tp.Hit(1)\n\treturn 0\n;"), 16, 2, "`Player.Hit` is a `proc`, and a `func` can only call `func`s")
+	// `^` needs a reference.
+	expect_message(t, with_procs("x := 1\n\ty := x^", ""), 4, 7, "expected a reference before `^`, got an `int`")
+	expect_message(t, with_procs("a: Player\n\tb := a^", PLAYER), 4, 7, "expected a reference before `^`, got a `Player`")
+	expect_message(t, with_procs("y := nil^", ""), 3, 7, "`nil` has no type of its own, and nothing here gives it one")
+	expect_message(t, with_procs("p: ^Player\n\tp.nope = 1", PLAYER), 4, 4, "`Player` has no field `nope`")
+	expect_message(t, with_procs("p: ^Player\n\tp.Nope()", PLAYER), 4, 4, "`Player` has no field or method `Nope`")
+	// The reference itself follows the usual rules.
+	expect_message(t, with_procs("p :: new Player{}\n\tp = new {}", PLAYER), 4, 2, "`p` can't be changed: it is declared with `::`")
+}

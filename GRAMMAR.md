@@ -348,7 +348,7 @@ UnaryExpr    = PrimaryExpr | unary_op UnaryExpr .
 binary_op    = "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">="
              | "+" | "-" | "|" | "~" | "*" | "/" | "%" | "<<" | ">>" | "&" | "&~" .
 unary_op     = "-" | "+" | "!" | "~" .
-PrimaryExpr  = Operand { Selector | Arguments | LiteralValue } .
+PrimaryExpr  = Operand { Selector | Arguments | LiteralValue | "^" } .
 Operand      = identifier | "self" | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "(" Expr ")" .
 NewExpr      = "new" [ identifier ] LiteralValue .
 Selector     = "." identifier .
@@ -362,7 +362,7 @@ A trailing comma is allowed in argument lists and literals, which matters once t
 
 A **composite literal** is a type followed by braces: `Date{2026, 12, 22}`, `Date{Year = 2026}`, `Date{}` (milestone 5a). The grammar accepts braces after any operand, and the checker makes sure it names a struct type; the same form will carry map and slice literals later, whose keys can be any expression (`{"sam" = 25}`). A block always starts on a new line, never with `{`, so `if p == Point{}` needs no special rule. Braces can also start an operand, with no type before them (`{2026, 12, 22}`); the checker gives such a literal the type its surroundings expect, as it does for `zero`.
 
-`new` takes a struct type and a literal and puts the value in a box on the heap: `new Player{Name = "Tausy"}`, or `new Player{}` for a zeroed one (milestone 5b). It always has the braces (`new Player` is an error). The type can be left out where the surroundings give one, as with `{…}`: `NewPlayer :: func(name: string) -> ^Player => new {Name = name}`. Selectors after it apply to the new reference: `new P{}.x`. `nil` is the reference to nothing; like `zero`, it gets its type from its surroundings.
+`new` takes a struct type and a literal and puts the value in a box on the heap: `new Player{Name = "Tausy"}`, or `new Player{}` for a zeroed one (milestone 5b). It always has the braces (`new Player` is an error). The type can be left out where the surroundings give one, as with `{…}`: `NewPlayer :: func(name: string) -> ^Player => new {Name = name}`. Selectors after it apply to the new reference: `new P{}.x`. `nil` is the reference to nothing; like `zero`, it gets its type from its surroundings. A `^` after an operand is the whole value a reference points at (`p^`), and applies left to right with selectors and calls: `a.target^.hp`. `^` is not an operator anywhere else in an expression (exclusive or is `~`), so `p^ + 1` needs no special rule.
 
 Binary operators bind according to the precedence table in Part 1, and operators of equal precedence group left: `1 - 2 - 3` is `(1 - 2) - 3`. The conditional expression binds loosest and groups right: `a ? 1 : b ? 2 : 3` is `a ? 1 : (b ? 2 : 3)`, and its branches may hold further conditional expressions. Parentheses only group; they leave no node in the tree. A conversion such as `f64(x)` has the same syntax as a call; the checker tells them apart by what the name refers to. Integer and decimal literals, `true`, `false`, `zero`, operators, the conditional expression and parentheses were added in milestone 2.
 
@@ -377,7 +377,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 5b, references and type names:** `p^`, `&`, and `as` declarations (aliases and `distinct`). (`^T`, `new` and `nil` are in "Declarations" and "Expressions".)
+- **Milestone 5b, references and type names:** `&`, and `as` declarations (aliases and `distinct`). (`^T`, `new`, `nil` and `p^` are in "Declarations" and "Expressions".)
 - **Milestone 6a, .NET:** `dotnet:` imports.
 - **Milestone 6b, .NET generics:** generic type arguments (`coll.List(string)`).
 - **Milestone 7, packages:** several files and packages, and global variables.

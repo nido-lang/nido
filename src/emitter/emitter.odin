@@ -46,11 +46,12 @@ Emitter :: struct {
 	proc_decl: ^ast.Proc_Decl, // the proc being written
 }
 
-// Where an assignment stores a value: a variable, a struct's field, or
-// nowhere (nil, for `_`).
+// Where an assignment stores a value: a variable, a struct's field, the
+// value a reference points at (`p^`), or nowhere (nil, for `_`).
 Target :: union {
 	^checker.Entity,
 	^ast.Selector_Expr,
+	^ast.Deref_Expr,
 }
 
 Temp :: struct {
@@ -545,8 +546,9 @@ write_assign :: proc(e: ^Emitter, s: ^ast.Assign_Stmt, d: ^ast.Proc_Decl) {
 	has_field := false
 	for target, i in s.targets {
 		targets[i] = target_of(e, target)
-		if _, is_field := targets[i].(^ast.Selector_Expr); is_field {
-			has_field = true
+		#partial switch _ in targets[i] {
+		case ^ast.Selector_Expr, ^ast.Deref_Expr:
+			has_field = true // stored through an address
 		}
 	}
 	if len(s.values) == 1 && len(s.targets) > 1 {
@@ -603,7 +605,7 @@ write_compound :: proc(e: ^Emitter, s: ^ast.Assign_Stmt) {
 	case ^ast.Selector_Expr:
 		// The struct's address is used twice: to read the field, then to
 		// store the result.
-		write_address(e, n.expr)
+		write_struct_address(e, n.expr)
 		op(e, "dup", +1)
 		opf(e, 0, "ldfld %s", field_ref(e, n))
 		write_expr(e, value)
@@ -621,15 +623,20 @@ target_of :: proc(e: ^Emitter, target: ast.Expr) -> Target {
 		}
 	case ^ast.Selector_Expr:
 		return n
+	case ^ast.Deref_Expr:
+		return n
 	}
 	return nil // `_`
 }
 
 // store_begin pushes what a store needs beneath the value: for a field, the
-// address of its struct.
+// address of its struct, and for `p^` the address inside the box.
 store_begin :: proc(e: ^Emitter, target: Target) {
-	if sel, is_field := target.(^ast.Selector_Expr); is_field {
-		write_address(e, sel.expr)
+	#partial switch t in target {
+	case ^ast.Selector_Expr:
+		write_struct_address(e, t.expr)
+	case ^ast.Deref_Expr:
+		write_address(e, t)
 	}
 }
 
@@ -641,6 +648,8 @@ store_end :: proc(e: ^Emitter, target: Target) {
 		opf(e, -1, "stloc %d", t.local)
 	case ^ast.Selector_Expr:
 		opf(e, -2, "stfld %s", field_ref(e, t))
+	case ^ast.Deref_Expr:
+		opf(e, -2, "stobj %s", il_type(e, checker.type_of(e.info, t)))
 	case:
 		op(e, "pop", -1)
 	}
@@ -896,8 +905,8 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 write_method_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, m: ^ast.Proc_Decl) {
 	receiver := call.callee.(^ast.Selector_Expr).expr
 	t := e.info.receivers[m]
-	if addressable(e, receiver) {
-		write_address(e, receiver)
+	if is_reference(e, receiver) || addressable(e, receiver) {
+		write_struct_address(e, receiver)
 	} else {
 		write_expr(e, receiver)
 		temp := new_temp(e, e.proc_decl, "__receiver", t)
@@ -1149,11 +1158,16 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		write_expr(e, n.lit)
 		opf(e, 0, "box %s", il_type(e, checker.type_of(e.info, n.lit)))
 
+	case ^ast.Deref_Expr:
+		// The value inside the box, copied out.
+		write_address(e, n)
+		opf(e, 0, "ldobj %s", il_type(e, t))
+
 	case ^ast.Selector_Expr:
 		// A field is read through its struct's address when it has one, so
 		// the struct isn't copied first; otherwise from the value itself.
-		if addressable(e, n.expr) {
-			write_address(e, n.expr)
+		if is_reference(e, n.expr) || addressable(e, n.expr) {
+			write_struct_address(e, n.expr)
 		} else {
 			write_expr(e, n.expr)
 		}
@@ -1233,17 +1247,39 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 	}
 }
 
-// addressable reports whether an expression is a variable or a field of
-// one, which has an address of its own.
+// addressable reports whether an expression is a variable, a field of one,
+// or the value a reference points at (`p^`, `p.hp`), which has an address of
+// its own.
 addressable :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 	#partial switch n in expr {
 	case ^ast.Ident:
 		entity := e.info.uses[n]
 		return entity != nil && entity.kind == .Variable
 	case ^ast.Selector_Expr:
-		return addressable(e, n.expr)
+		return is_reference(e, n.expr) || addressable(e, n.expr)
+	case ^ast.Deref_Expr:
+		return true
 	}
 	return false
+}
+
+// is_reference reports whether an expression is a `^T`.
+is_reference :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
+	t := checker.type_of(e.info, expr)
+	return t != nil && t.kind == .Pointer
+}
+
+// write_struct_address pushes the address of the struct a field or method is
+// reached through: inside the box for a `^T` (`unbox`), or the struct's own
+// address.
+write_struct_address :: proc(e: ^Emitter, expr: ast.Expr) {
+	t := checker.type_of(e.info, expr)
+	if t.kind == .Pointer {
+		write_expr(e, expr)
+		opf(e, 0, "unbox %s", il_type(e, t.elem))
+		return
+	}
+	write_address(e, expr)
 }
 
 // write_address pushes the address of a variable or of a field inside one,
@@ -1258,8 +1294,10 @@ write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 		case:                opf(e, +1, "ldloca %d", entity.local)
 		}
 	case ^ast.Selector_Expr:
-		write_address(e, n.expr)
+		write_struct_address(e, n.expr)
 		opf(e, 0, "ldflda %s", field_ref(e, n))
+	case ^ast.Deref_Expr:
+		write_struct_address(e, n.expr)
 	case:
 		panic("emitter: the address of something that has none")
 	}
@@ -1269,6 +1307,9 @@ write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 // struct and name, as in `int32 'Bank'.'Date'::'Day'`.
 field_ref :: proc(e: ^Emitter, sel: ^ast.Selector_Expr) -> string {
 	st := checker.type_of(e.info, sel.expr)
+	if st.kind == .Pointer {
+		st = st.elem
+	}
 	f, _ := checker.find_field(st, sel.field.name)
 	return fmt.aprintf("%s %s::'%s'", il_type(e, f.type), il_type(e, st), f.name, allocator = e.allocator)
 }

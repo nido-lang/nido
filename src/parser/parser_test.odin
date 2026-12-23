@@ -840,6 +840,16 @@ references :: proc(t: ^testing.T) {
 }
 
 @(test)
+dereferences :: proc(t: ^testing.T) {
+	// Trees: (deref x) for `x^`, which applies left to right with selectors
+	// and calls.
+	expect_ast(t, in_main("s := p^"), main_tree("(var s = (deref p))"))
+	expect_ast(t, in_main("p^ = s"), main_tree("(= (deref p) s)"))
+	expect_ast(t, in_main("f(p^.hp, a.b^.c, g()^)"), main_tree("(call f (. (deref p) hp) (. (deref (. a b)) c) (deref (call g)))"))
+	expect_ast(t, in_main("x := p^ + 1"), main_tree("(var x = (+ (deref p) 1))"))
+}
+
+@(test)
 reference_errors :: proc(t: ^testing.T) {
 	expect_message(t, in_main("p: ^"), 2, 6, "expected a type, got a new line")
 	expect_message(t, in_main("p := new 5"), 2, 11, "expected a type or `{` after `new`, got `5`")

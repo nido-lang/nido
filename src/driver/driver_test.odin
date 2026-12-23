@@ -1288,6 +1288,97 @@ Main :: proc
 }
 
 @(test)
+build_and_run_through_references :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Player :: struct
+	Name:   string
+	hp:     int
+	target: ^Player
+;
+
+Player.Hit :: proc(damage: int)
+	self.hp -= damage
+	if self.hp < 0 do self.hp = 0
+;
+
+Player.Attack :: proc(damage: int)
+	if self.target == nil do return
+	self.target.Hit(damage)
+;
+
+Player.Alive :: func -> bool => self.hp > 0
+
+total :: func(a, b: ^Player) -> int => a.hp + b^.hp
+
+rename :: proc(p: ^Player, name: string)
+	p.Name = name
+;
+
+Main :: proc
+	a := new Player{Name = "A", hp = 100}
+	b := new Player{Name = "B", hp = 80}
+	a.target = b
+	b.target = a
+	a.Attack(30)
+	b.Attack(15)
+	fmt.Println(a.hp, b.hp, total(a, b))
+
+	// Two references to the same player share it.
+	same := b
+	same.Hit(10)
+	same.hp += 1
+	fmt.Println(b.hp, a.target.hp, a.target.target.Name)
+
+	// ^ copies the player out, and can replace it.
+	snapshot := b^
+	b.Hit(100)
+	fmt.Println(snapshot.hp, b.hp, snapshot.Alive(), b.Alive())
+	b^ = snapshot
+	fmt.Println(b.hp, b^.hp, b^ == snapshot)
+
+	// A :: reference always points at the same player, who can still change.
+	boss :: new Player{Name = "Boss", hp = 500}
+	boss.Hit(1)
+	rename(boss, "Big Boss")
+	fmt.Println(boss.Name, boss.hp, new Player{hp = 7}.hp)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	want := "85 50 135\n41 41 A\n41 0 true false\n41 41 true\nBig Boss 499 7\n"
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+@(test)
+nil_reference_panics :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Player :: struct
+	hp: int
+;
+
+Main :: proc
+	p: ^Player
+	fmt.Println("before")
+	fmt.Println(p.hp)
+;
+`
+	stdout, stderr, code, ok := run_program(t, src)
+	if !ok {
+		return
+	}
+	testing.expectf(t, stdout == "before\n", "stdout: %q", stdout)
+	testing.expectf(t, code == 2, "exit code %d, stderr: %s", code, stderr)
+	testing.expectf(t, strings.has_prefix(stderr, "panic: System.NullReferenceException"), "stderr: %s", stderr)
+}
+
+@(test)
 division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").

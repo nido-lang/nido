@@ -172,6 +172,14 @@ Expr :: union {
 	^Composite_Lit,
 	^New_Expr,
 	^Pointer_Type,
+	^Deref_Expr,
+}
+
+// expr^: the whole value a reference points at.
+Deref_Expr :: struct {
+	pos:   Pos, // start of `expr`
+	expr:  Expr,
+	caret: Pos, // `^`
 }
 
 // new Type{values}: a struct literal put in a box on the heap, giving a `^T`.
@@ -268,6 +276,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Composite_Lit: return n.pos
 	case ^New_Expr:      return n.pos
 	case ^Pointer_Type:  return n.pos
+	case ^Deref_Expr:    return n.pos
 	}
 	return {}
 }

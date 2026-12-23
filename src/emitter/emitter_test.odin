@@ -875,3 +875,23 @@ references_emit :: proc(t: ^testing.T) {
 		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
 	}
 }
+
+@(test)
+through_references_emit :: proc(t: ^testing.T) {
+	// A field or method is reached through `unbox`, which gives the address
+	// of the struct inside the box; `p^` copies it out with `ldobj` and
+	// replaces it with `stobj`.
+	P :: "valuetype 'Hello'.'Point'"
+	src := "Main :: proc\n\tp := new Point{}\n\tp.X = 1\n\tx := p.X\n\tp.Move()\n\ts := p^\n\tp^ = s\n;\n" +
+		"Point :: struct\n\tX: int\n;\nPoint.Move :: proc\n\tself.X += 1\n;\n"
+	il := emit_src(t, src)
+	for want in ([]string{
+		"    ldloc 0\n    unbox " + P + "\n    ldc.i4 1\n    stfld int32 " + P + "::'X'\n",
+		"    ldloc 0\n    unbox " + P + "\n    ldfld int32 " + P + "::'X'\n    stloc 1\n",
+		"    ldloc 0\n    unbox " + P + "\n    call instance void " + P + "::'Move'()\n",
+		"    ldloc 0\n    unbox " + P + "\n    ldobj " + P + "\n    stloc 2\n",
+		"    ldloc 0\n    unbox " + P + "\n    ldloc 2\n    stobj " + P + "\n",
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+}

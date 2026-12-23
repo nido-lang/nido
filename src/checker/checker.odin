@@ -344,6 +344,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Composite_Lit: return n
 	case ^ast.New_Expr:      return n
 	case ^ast.Pointer_Type:  return n
+	case ^ast.Deref_Expr:    return n
 	}
 	return nil
 }
@@ -1446,6 +1447,16 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 			if tt == t_invalid || !check_field_changeable(c, n, a.op.text) {
 				continue
 			}
+		case ^ast.Deref_Expr:
+			// `p^ = v` changes the value `p` points at.
+			tt = check_value(c, n)
+			if tt == t_invalid {
+				continue
+			}
+			if in_func(c) {
+				errorf(c, n.pos, "`%s` can't be changed in a `func`", selector_text(c, n))
+				continue
+			}
 		case:
 			errorf(c, ast.expr_pos(target), "expected a variable on the left of `%s`", a.op.text)
 			continue
@@ -1477,7 +1488,7 @@ check_field_changeable :: proc(c: ^Checker, sel: ^ast.Selector_Expr, op_text: st
 	case .Reported:
 	case .Loop_Var, .Param, .Immutable:
 		errorf(c, sel.pos, "`%s` can't be changed: `%s` %s", selector_text(c, sel), root, unchangeable_text[why])
-	case .Self_In_Func:
+	case .In_Func:
 		errorf(c, sel.pos, "`%s` can't be changed in a `func`", selector_text(c, sel))
 	case .Call_Result:
 		error_at(c, sel.pos, "a field of a call's result can't be changed")
@@ -1494,7 +1505,7 @@ Unchangeable :: enum u8 {
 	Loop_Var,
 	Param,
 	Immutable,    // declared with `::`
-	Self_In_Func, // `self` in a `func` method
+	In_Func,      // `self` in a `func` method, or what a reference points at in a `func`
 	Call_Result,
 	Not_Variable, // a literal, a conditional expression and so on
 }
@@ -1505,7 +1516,7 @@ unchangeable_text := [Unchangeable]string {
 	.Loop_Var     = "is a loop variable",
 	.Param        = "is a parameter",
 	.Immutable    = "is declared with `::`",
-	.Self_In_Func = "",
+	.In_Func = "",
 	.Call_Result  = "",
 	.Not_Variable = "",
 }
@@ -1517,6 +1528,12 @@ unchangeable_text := [Unchangeable]string {
 why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 	root := e
 	for {
+		// What a reference points at can always change, except in a
+		// `func`: immutability is shallow.
+		_, is_deref := root.(^ast.Deref_Expr)
+		if t := c.info.types[expr_key(root)]; is_deref || (t != nil && t.kind == .Pointer) {
+			return .In_Func if in_func(c) else .Changeable, ""
+		}
 		inner, is_sel := root.(^ast.Selector_Expr)
 		if !is_sel {
 			break
@@ -1530,7 +1547,7 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 			return .Reported, n.name
 		}
 		switch {
-		case entity.is_self:   return .Self_In_Func if in_func(c) else .Changeable, n.name
+		case entity.is_self:   return .In_Func if in_func(c) else .Changeable, n.name
 		case entity.loop_var:  return .Loop_Var, n.name
 		case entity.param:     return .Param, n.name
 		case entity.immutable: return .Immutable, n.name
@@ -1550,6 +1567,8 @@ selector_text :: proc(c: ^Checker, e: ast.Expr) -> string {
 		return n.name
 	case ^ast.Selector_Expr:
 		return strings.concatenate({selector_text(c, n.expr), ".", n.field.name}, c.allocator)
+	case ^ast.Deref_Expr:
+		return strings.concatenate({selector_text(c, n.expr), "^"}, c.allocator)
 	}
 	return "…"
 }
@@ -1682,6 +1701,9 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		report_no_type(c, callee.expr)
 		return false
 	}
+	if t.kind == .Pointer {
+		t = t.elem // a method is called through a reference
+	}
 	name := callee.field.name
 	if t.kind != .Struct {
 		errorf(c, ast.expr_pos(callee.expr), "expected a struct before `.%s`, got %s", name, a_type(c, t))
@@ -1708,7 +1730,7 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		case .Loop_Var, .Param, .Immutable:
 			errorf(c, callee.pos, "the `proc` method `%s` can't be called on `%s`: `%s` %s", name, selector_text(c, callee.expr), root, unchangeable_text[why])
 			return false
-		case .Self_In_Func:
+		case .In_Func:
 			return false // reported above: a `func` can't call a `proc`
 		case .Call_Result:
 			errorf(c, callee.pos, "the `proc` method `%s` can't be called on a call's result", name)
@@ -2090,6 +2112,21 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		error_at(c, n.pos, "expected a value, got a type")
 		return t_invalid
 
+	case ^ast.Deref_Expr:
+		t := check_value(c, n.expr)
+		if t == t_invalid {
+			return t_invalid
+		}
+		if t == t_zero {
+			report_no_type(c, n.expr)
+			return t_invalid
+		}
+		if t.kind != .Pointer {
+			errorf(c, ast.expr_pos(n.expr), "expected a reference before `^`, got %s", a_type(c, t))
+			return t_invalid
+		}
+		return t.elem
+
 	case ^ast.Selector_Expr:
 		if pkg, is_ident := n.expr.(^ast.Ident); is_ident && pkg.name in c.fmt_names {
 			errorf(c, n.pos, "expected a value, got `%s.%s`", pkg.name, n.field.name)
@@ -2207,6 +2244,9 @@ check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 	if t == t_zero {
 		report_no_type(c, n.expr)
 		return t_invalid
+	}
+	if t.kind == .Pointer {
+		t = t.elem // `.` reads through a reference
 	}
 	if t.kind != .Struct {
 		errorf(c, ast.expr_pos(n.expr), "expected a struct before `.%s`, got %s", n.field.name, a_type(c, t))

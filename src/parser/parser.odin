@@ -1232,9 +1232,16 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 		return nil
 	}
 
-	// Selectors and calls apply left to right: a.b(c).d
+	// Selectors, calls and `^` apply left to right: a.b(c).d^
 	for {
 		#partial switch p.tok.kind {
+		case .Caret:
+			d := new_node(p, ast.Deref_Expr)
+			d.pos = ast.expr_pos(expr)
+			d.expr = expr
+			d.caret = p.tok.pos
+			next(p) // ^
+			expr = d
 		case .Period:
 			next(p)
 			if p.tok.kind != .Ident {
