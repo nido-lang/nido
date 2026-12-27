@@ -80,7 +80,8 @@ true         try          typeid       union        where
 zero
 ```
 
-- `typeid`, `where` and the `$` token are reserved for writing generics later. `union` is reserved for tagged unions, and `static` for static methods, if they are ever added.
+- `typeid`, `where` and the `$` token are reserved for writing generics later. `union` is reserved for tagged unions. `static` marks static members in .NET bindings; Nido code has no static methods.
+- `class`, `foreign` and `readonly` are used only in .NET bindings (NIDO_DESIGN.md, ".NET bindings"). They join the keywords in milestone 8, when bindings arrive.
 - `as` names an existing type or makes a distinct one (`Meters as distinct f64`, `Callback as proc(cmd: string) -> int`); its syntax arrives in Part 2 with proc and distinct types.
 - `true` and `false` are keywords, so they can't be shadowed (Go lets them be).
 - **Bitwise operators follow Odin** (`~` for xor and bitwise not, `&~` for and-not), since `^` already means pointer and dereference.
@@ -383,15 +384,13 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 6a, .NET:** `dotnet:` imports.
-- **Milestone 6b, .NET classes:** constructor calls (`new text.StringBuilder()`).
-- **Milestone 6c, .NET generics:** generic type arguments (`coll.List(string)`).
-- **Milestone 7, packages:** several files and packages, and global variables.
-- **Milestone 8a, sequences:** slice and fixed-array types and literals, and `for v, i in x` over strings and slices.
-- **Milestone 8b, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
+- **Milestone 6, packages:** several files and packages, and global variables.
+- **Milestone 7a, sequences:** slice and fixed-array types and literals, and `for v, i in x` over strings and slices.
+- **Milestone 7b, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
+- **Milestone 8, .NET bindings:** `foreign "Assembly"` blocks; `class`, `struct` and `enum` declarations inside them; the `static`, `readonly` and `new` modifiers before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10. The forms are in NIDO_DESIGN.md, ".NET bindings".
 - **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup), `x.(T)`, and variadic parameters (`..args`).
 - **Milestone 9b, errors:** `or_return`, `or_else`, `try` and `defer`.
-- **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`).
+- **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`) in ordinary code.
 
 ## Open questions
 

@@ -11,17 +11,17 @@ The compiler is a native Odin program. Each part is its own Odin package, listed
 | 1 | **Lexer** | Turns text into tokens and decides where statements end (the newline and line-continuation rules) | `.nido` file → tokens |
 | 2 | **Parser** | Turns tokens into a syntax tree and reports syntax errors | tokens → AST |
 | 3 | **AST** | The syntax tree's data types, shared by every later stage | — |
-| 4 | **Loader** | Finds the project root, its package folders and the `lib:` and `core:` packages; builds the import graph and reports import cycles | project folder → parsed packages in import order |
-| 5 | **Metadata** | Loads the .NET metadata cache and answers questions such as "what methods does `text.StringBuilder` have?" | cache files → .NET type information |
-| 6 | **.NET view** | Translates .NET into Nido terms, in one place: which types, procs and fields Nido code sees for each .NET member, and how each is really called | .NET type information → Nido declarations + how to call them |
+| 4 | **Loader** | Finds the project root, its package folders, the `lib:` and `core:` packages and the `dotnet:` bindings; builds the import graph and reports import cycles | project folder → parsed packages in import order |
+| 5 | **Bindings** | Not Odin code: the `.nido` files under `<nido>/dotnet/`, one folder per namespace, that declare which .NET types and members Nido code can use (NIDO_DESIGN.md, ".NET bindings"). They ship with the compiler and are loaded like packages | — |
+| 6 | **.NET view** | Turns each `foreign` declaration into what Nido code sees, in one place, and records how the emitter really calls it | `foreign` declarations → Nido entities + how to call them |
 | 7 | **Checker** | Name resolution, type checking, overload resolution, interface matching, `func` purity, `&` and `::` rules, copy-from-.NET errors, global initialization order | AST + .NET view → typed program |
 | 8 | **Emitter** | Writes IL text, including the generated pieces: entry point, `__init()`s, crash catch-all wrappers, the built-in `Error` | typed program → `.il` file |
-| 9 | **Assembler** | Finds Microsoft's `ilasm` and runs it; provides the `.runtimeconfig.json`; later copies `.dll`s from `lib/dotnet/` | `.il` → runnable program |
+| 9 | **Assembler** | Finds Microsoft's `ilasm` and runs it; provides the `.runtimeconfig.json` | `.il` → runnable program |
 | 10 | **Driver** | Runs the stages in order (`check`, `emit`, `build`); the `nido` command (`build`, `run`, `check`, `emit`) is a thin wrapper around it | command line → all of the above |
 
 - **The lexer and parser are separate** so each can be tested on its own.
 - **The AST has its own package** because every later stage reads it; it doesn't belong to the parser.
-- **The .NET view keeps every interop rule in one place** (added 2026-12-22). It turns each .NET type and member into what Nido code sees, as if a Nido package had declared it: .NET classes become `^T`, properties are used like fields (`list.Count`), `char` becomes `u16`, generic types take Odin-style parameters, and overloads stay grouped under one name for the checker to choose from. Next to each, it records how the emitter really calls it, such as "this field is `get_Count()`". So the checker checks `io.File.ReadAllText(path)` as it would a Nido proc, and reads only the few facts the .NET rules need (a struct from a .NET call is a copy; .NET members count as `proc`). Changing a rule, such as how small number types match overloads, changes only this part. It can also print a namespace in Nido syntax (a command such as `nido view dotnet:System.IO`), which helps test the translation and serves as documentation. User code can't change the translation for now; override files for single members of a library may come later if needed. Built in milestone 6a for static members, with classes and structs added in 6b and generics in 6c.
+- **The .NET view keeps every interop rule in one place** (added 2026-12-22, changed for bindings 2026-12-27). It turns each `foreign` declaration into what Nido code sees, as if a Nido package had declared it: a class becomes `^T`, a property is used like a field, a group's members stay together for the checker to choose from. Next to each, it records how the emitter really calls it: the assembly and .NET type, the member's .NET name, `get_Length` for a property, `.ctor` for a constructor. So the checker checks `System.Int32.TryParse(s, &n)` as it would a Nido proc, and reads only the few facts the .NET rules need (a struct from a .NET call is a copy; .NET members count as `proc` unless declared `func`). Built in milestone 8.
 
 ## Shared
 
@@ -29,7 +29,6 @@ The compiler is a native Odin program. Each part is its own Odin package, listed
 
 ## Outside the compiler
 
-- **Metadata helper (C#):** reads .NET assemblies with `System.Reflection.Metadata` and writes the cache that part 5 loads. The cache format is the contract between the two, so it is defined in one place. Built with NativeAOT.
 - **Standard library (`core:`):** written in Nido and compiled from source together with the user's program.
 - **Tests:** per stage (lexer, parser, checker, emitter), plus end-to-end tests that compile a `.nido` program, run it and compare its output. Every folder in `examples/` is such a test: its `expected.txt` holds exactly what it prints, and the driver's tests build, run and compare each one.
 
@@ -56,12 +55,10 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes (done) |
 | 5a | Structs as plain values: declarations, literals (`Point{1, 2}`, `Point{}`), fields, methods with `self` | A bank account (done) |
 | 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct` of built-in types and Nido structs) | A small game with shared players and a distinct type (done) |
-| 6a | **`dotnet:` imports**: the metadata helper, metadata and the .NET view (parts 5 and 6); .NET static methods and properties, overloads, and `ref`, `out` and `in` parameters | Reading and writing a file |
-| 6b | .NET classes and structs: constructors with `new`, instance methods and properties, `^` on .NET classes, copies of .NET structs, aliases and `distinct` of .NET types | Building text with `StringBuilder`, and dates with `DateTime` |
-| 6c | .NET generic types and methods (`List(string)`); warnings, with the first two (a `^` Nido type as a .NET type argument, shadowing a built-in type name); deciding about unused variables | A program using `List` and `Dictionary` |
-| 7 | Multiple files and packages: the loader (part 4); privacy across packages (capitalized types, fields and methods are visible to other packages, lowercase ones aren't); and global variables, set up by each package's `__init()` in dependency order | A multi-package project |
-| 8a | Slices and fixed arrays; `rune`, `len`, `append`, `min`, `max`; loops over strings and slices; `u8"…"` strings; .NET methods that take or return arrays; lending array elements (`&a[3]`) and arrays of references; deciding about distinct slices | A Caesar cipher |
-| 8b | Maps and loops over them, enums and `.Name`, `switch` (with setups); deciding about distinct maps and `distinct bool` | Word count |
+| 6 | Multiple files and packages: the loader (part 4); privacy across packages (capitalized types, fields and methods are visible to other packages, lowercase ones aren't); global variables, set up by each package's `__init()` in dependency order; distinct types made from another package's struct; warnings, with the first (shadowing a built-in type name); deciding about unused variables | A multi-package project |
+| 7a | Slices and fixed arrays; `rune`, `len`, `append`, `min`, `max`; loops over strings and slices; `u8"…"` strings; lending array elements (`&a[3]`) and arrays of references; deciding about distinct slices | A Caesar cipher |
+| 7b | Maps and loops over them, enums and `.Name`, `switch` (with setups); deciding about distinct maps and `distinct bool` | Word count |
+| 8 | **.NET bindings** (parts 5 and 6), complete: `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, .NET classes, structs and enums, static and instance members, procedure groups for overloads, `New` constructors, properties, constants, `&` for `ref` and `out`, .NET methods that take or return arrays, aliases of .NET types; the first binding, `System` | A number-guessing program (see "Milestone 8: .NET bindings") |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), and `core:fmt` as a real Nido package (revisit when decimals switch to exponent form; see "Decisions") | Shapes behind an interface |
 | 9b | Errors as values, `or_return`, `or_else`, `try`, `defer` (Go's rules), `Main :: proc() -> Error` | A config file parser |
 | 10 | Proc values, closures and procedure groups | Sorting with a callback |
@@ -70,8 +67,9 @@ Each milestone adds one usable slice of the language through every stage, and is
 - **Plan review after milestone 4** (2026-12-22): milestones 5 and 9 were each split in two (5a/5b, 9a/9b) to keep milestones a similar size. `core:fmt` moved from milestone 7 to 9a, since writing `Println` in Nido needs `any` and variadic parameters. `defer` settled in 9b, now with Go's rules. Global variables, `rune` and string loops, `min`/`max`/`append` and procedure groups, which were designed but not scheduled, got milestones, and warnings got a step of their own before 5a. That step was then dropped (2026-12-22), along with the planned indentation warning: Nido doesn't look at indentation, so a missing `;` is found through its error, which names the block left open and the line it starts on. Warnings arrive in milestone 6b, which needs one.
 - **Plan review after milestone 5a** (2026-12-22): milestones 6 and 8 were each split in two. 6a is .NET interop without generics; 6b adds .NET generic types and methods, which weren't scheduled before (generic methods are still an open question, below), together with warnings, since the first warning is about type arguments. 8a is sequences (slices, arrays, runes and strings) and 8b is maps, enums and `switch`. Privacy across packages, left out of 5a, is now listed under milestone 7. In 5b, `as` covers built-in types and Nido structs only: aliases of proc types wait for proc types in milestone 10, and of .NET types for milestone 6a. Whether unused variables become an error, a warning or stay allowed is decided in 6b, once warnings exist.
 - **Plan review after milestone 5b** (2026-12-23): milestone 6a was split again, since it held a new part of the toolchain (the metadata helper, its cache and the .NET view) and all of .NET's members. 6a now covers static members only, with overloads and `ref`, `out` and `in` parameters (an `out` parameter becomes an extra result, NIDO_DESIGN.md ".NET interop and CIL mapping"); its target program needs nothing more. 6b adds .NET classes and structs, and the old 6b (generics, warnings, unused variables) is now 6c. Questions left open in 5b got milestones: lending array elements and arrays of references (8a), distinct slices (8a) and maps (8b), `distinct bool` (8b, once enums show whether it is still wanted), and distinct types made from another package's struct, whose private fields are there but can't be used by name, as in Go (7). Two fixes come before 6a: the checker's `collect_method` leaked each struct's method list, which was made with the default allocator, and messages said "a `HP`", reading a name in capitals as a word.
-- **Milestone 6a works around two later features:** failures in .NET calls (a missing file, say) are panics until `try` arrives in 9b, and .NET methods that take or return arrays wait for slices and arrays in milestone 8a. The target program uses `File.ReadAllText` and `File.WriteAllText`, which need neither.
-- **A short metadata experiment came right after milestone 2** (done 2026-12-21): reading .NET's reference assemblies from Odin, through a C# helper like the planned one, to find problems in the riskiest piece while they are cheap to fix. Its code was throwaway; its findings are in "Milestone 6: findings from the metadata experiment".
+- **Plan change for .NET bindings** (2026-12-27): .NET is now reached only through bindings that ship with Nido (NIDO_DESIGN.md, ".NET bindings"), so the compiler reads no .NET metadata, and the metadata helper, its cache and milestones 6a to 6c are gone. Packages move first, as milestone 6, because a binding is a package: a folder of files, imported under a prefix. The bindings follow once everything they need exists: Tausy wanted bindings complete when they arrive, enums and arrays included, so sequences (the old 8a) and maps, enums and `switch` (the old 8b) come first, as 7a and 7b, and the bindings are milestone 8, with `System` as the first binding. They still come before 9a, since `core:fmt` as a real Nido package reaches `Console` through the `System` binding, as all of the standard library reaches .NET. Warnings and the decision about unused variables move from 6c to 6; their first warning is now shadowing a built-in type name, since the one about `^` Nido types as .NET type arguments waits for generic bindings. .NET generics, base classes, indexers and bindings of a project's own became possible future features. Procedure groups arrive in bindings in milestone 8, and in ordinary code still in 10. Milestone numbers in the reviews above are the ones in use when each was written. The decisions about namespaces kept in their case and aliases before the path (2026-12-23) still hold.
+- **Milestone 8 works around one later feature:** a .NET call that throws is a panic until `try` arrives in 9b. `try` belongs to the call, not to the binding, so bindings are complete without it.
+- **A short metadata experiment came right after milestone 2** (done 2026-12-21): reading .NET's reference assemblies from Odin, through a C# helper like the planned one, to find problems in the riskiest piece while they are cheap to fix. Its code was throwaway; its findings are in "Findings from the metadata experiment".
 
 ### Milestone 2: a first checker (done)
 
@@ -543,34 +541,74 @@ true nil true 1
 14 124
 ```
 
-### Milestone 6: findings from the metadata experiment
+### Milestone 8: .NET bindings (planned)
 
-From the throwaway experiment of 2026-12-21. A C# program using `System.Reflection.Metadata` dumped the public API of .NET 10's reference assemblies to text, and an Odin program loaded and indexed the dump. To be read when milestone 6a starts.
+Agreed 2026-12-27, ahead of milestones 6 to 7b; the language decisions are in NIDO_DESIGN.md, ".NET bindings" and ".NET interop and CIL mapping". It comes after packages (6), because a binding is a package, and after sequences and enums (7a, 7b), so bindings can use them from the start.
 
-**Where things are**
+**Target program** (`examples/guess/main.nido`): the computer finds a seeded random number by halving the range.
+
+```odin
+import "core:fmt"
+import "dotnet:System"
+
+Main :: proc()
+	r := System.Random.New(42)
+	secret := r.Next(1, 101)
+
+	low: i32 = 1
+	high: i32 = 100
+	tries := 0
+	for
+		tries += 1
+		guess := (low + high) / 2
+		if guess == secret
+			fmt.Println("found", guess, "in", tries, "tries")
+			break
+		;
+		if guess < secret do low = guess + 1
+		if guess > secret do high = guess - 1
+	;
+
+	n: i32
+	if System.Int32.TryParse("64", &n) do fmt.Println("root of", n, "is", System.Math.Sqrt(f64(n)))
+	fmt.Println(System.Math.Max(3, 7), System.Math.Abs(-2.5), System.Int32.MaxValue)
+
+	c := System.ConsoleColor.Green
+	fmt.Println(c, int(c))
+	System.Console.WriteLine(System.String.Join(", ", []string{"red", "green", "blue"}))
+;
+```
+
+A seeded `Random` gives the same numbers on every run, so its `expected.txt` stays fixed.
+
+**The first binding, `System`** (`<nido>/dotnet/System/`):
+
+- `console.nido` (assembly `System.Console`): `Console`, with the `Write` and `WriteLine` groups (`string`, `bool`, `i32`, `i64`, `f64`, and `WriteLine` with no arguments), `ReadLine`, `Clear` and `ResetColor`, and the `Title` and `ForegroundColor` properties; the enum `ConsoleColor`.
+- `math.nido` (`System.Runtime`): `Math`, with `PI` and `E`, the `func`s `Sqrt` and `Floor`, and the `Abs`, `Min` and `Max` groups over `i32`, `i64` and `f64`.
+- `int32.nido` (`System.Runtime`): `Int32.TryParse`, `MaxValue` and `MinValue`.
+- `string.nido` (`System.Runtime`): the static `String.Join`, which takes an array.
+- `random.nido` (`System.Runtime`): `Random`, with the `New` group (with and without a seed), the `Next` group (no arguments, a maximum, a range) and `NextDouble`.
+
+It covers a namespace spread over two assemblies, a static class, an instance class, an enum, constructors, groups, `func`s, properties, constants, an array parameter and an `&` for an `out` parameter. Colors and keyboard input don't fit an `expected.txt`, so `ReadLine`, `Clear`, `ResetColor`, `Title` and `ForegroundColor` are covered by the checker's and emitter's tests instead. So are .NET structs and read-only properties, which `System` doesn't use yet, through a binding folder of the tests' own, found through `NIDO_ROOT`.
+
+**In scope:** finding `<nido>/dotnet/` and loading a binding as a package; `foreign` blocks and their assemblies, with an `.assembly extern` written for each assembly a program uses (today these are fixed text); `class`, `struct` and `enum` declarations; static and instance members as `proc`s, `func`s and groups, with `= "Name"`; constructors with `new`; properties, with `readonly`; constants; `&` for `ref` and `out`; .NET array parameters and results; procedure groups in bindings, with the agreed matching rules; aliases of .NET types (`Builder as Text.StringBuilder`); `class`, `foreign` and `readonly` as keywords; and the errors for binding-only syntax used elsewhere.
+
+**Not in scope:** members of `string` and other built-in types beyond the static ones (an open question in NIDO_DESIGN.md); printing .NET values with `fmt.Println`, except enums, which print their name like Nido's; `try` (9b); procedure groups in ordinary code (10); base classes, generics, indexers and `in` parameters (possible future features).
+
+**Still to settle when the milestone starts:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array, NIDO_DESIGN.md "Slices, maps and fixed arrays").
+
+**Build order:** agreed when the milestone starts.
+
+### Findings from the metadata experiment
+
+From the throwaway experiment of 2026-12-21. A C# program using `System.Reflection.Metadata` dumped the public API of .NET 10's reference assemblies to text, and an Odin program loaded and indexed the dump. Bindings replaced reading metadata on 2026-12-27, so the speed findings no longer matter; the rest helps when writing bindings.
 
 - The reference assemblies are in the SDK's `packs/Microsoft.NETCore.App.Ref/<version>/ref/net10.0/` (on this machine, under `/usr/lib/dotnet/`): 167 assemblies with 3,960 public types, 50,238 public methods and 9,109 properties.
-- **Each type is defined in exactly one reference assembly, and it varies:** `String`, `StringBuilder`, `File`, `Convert` and `Math` in `System.Runtime`; `List<T>` and `Dictionary<K,V>` in `System.Collections`; `Console` in `System.Console`. The metadata must record each type's defining assembly, and the emitter must write an `.assembly extern` for every assembly a program uses (today they are fixed text). Another 6,845 entries are type forwarders in compatibility assemblies such as `netstandard.dll`, which only point elsewhere and can be ignored.
-- **Namespaces span assemblies:** 45 of 127 namespaces are split across several (`System.Threading` across 6, `System.Net` across 8). So `import "dotnet:System.Text"` must mean the namespace wherever it lives, with each type then resolved to its own assembly. This fits the prefixed-name design (`text.StringBuilder`) as it is.
-
-**Speed**
-
-- Dumping all 167 assemblies took 0.26 s with the helper as an ordinary JIT build (not yet NativeAOT), producing 5.4 MB of text. Loading and indexing that text in Odin took 9 ms.
-- So for .NET's own libraries the planned binary cache (NIDO_DESIGN.md, "Compiler architecture") isn't needed for speed; even plain text is fast enough. Caching by MVID is easy, since the MVID is one call to read. Whether the cache should still be binary is worth revisiting at the start of milestone 6a, for example once third-party libraries from `lib/dotnet/` are measured too.
-- The NativeAOT compiler package is installed with the SDK, so building the helper with NativeAOT, as planned, is available.
-
-**What signatures look like**
-
-- **Overloads are common:** `Console.WriteLine` has 20, `StringBuilder.Append` 26. The checker needs real overload resolution.
-- **Unusable or not-yet-supported signatures,** which overload resolution must skip so it never picks one Nido can't call: raw pointers such as `char*` (in 2,013 methods; never usable), `Span`/`ReadOnlySpan` (2,172; stack-only types Nido has no counterpart for yet), `in` and `ref readonly` (68; could map to `&` later) and function pointers (4).
-- **Details for the real helper:** explicit interface implementations appear as public-looking properties named like `System.Collections.Generic.ICollection<T>.IsReadOnly` and must be filtered out by their accessors' visibility; indexers are properties named `Item`; nested types are written `Outer+Inner`; generic parameters appear as `!0` (of the type) and `!!0` (of the method) and must be substituted.
-
-**Warnings come with milestone 6c.** The compiler can so far only report errors. Milestone 6c needs its first warning (a `^` Nido type passed as a type argument to a .NET generic method; NIDO_DESIGN.md, ".NET interop and CIL mapping"), so it adds warnings, `file:line:column: warning: message`, which don't stop a build. The warning for shadowing a built-in type name such as `int := 5` (GRAMMAR.md, "Keywords") comes with them.
-
-**Open questions for milestones 6a to 6c**
-
-- [ ] **Calling .NET with small or mismatched number types.** There is no `Console.WriteLine` for `i8`, `i16`, `u8` or `u16`, so under the rule that number types never mix, `console.WriteLine(small)` matches no overload. Either require an explicit conversion (`console.WriteLine(int(small))`), or allow only widening conversions when choosing a .NET overload.
-- [ ] **Generic methods.** 2,579 public methods are generic (`Array.Empty<T>()`, LINQ's `Select`, much of `Enumerable`). NIDO_DESIGN.md covers using .NET's generic *types* (`List(string)`), but not generic *methods*: how they are written, and whether their type arguments are inferred from the arguments.
+- **Each type is defined in exactly one reference assembly, and it varies:** `String`, `StringBuilder`, `File`, `Convert` and `Math` in `System.Runtime`; `List<T>` and `Dictionary<K,V>` in `System.Collections`; `Console` in `System.Console`. A binding's `foreign` block must name the right one. Another 6,845 entries are type forwarders in compatibility assemblies such as `netstandard.dll`, which only point elsewhere and can be ignored.
+- **Namespaces span assemblies:** 45 of 127 namespaces are split across several (`System.Threading` across 6, `System.Net` across 8), which is why one binding folder can hold `foreign` blocks for several assemblies.
+- **Overloads are common:** `Console.WriteLine` has 20, `StringBuilder.Append` 26. A binding offers the ones Nido can use as a procedure group.
+- **Signatures Nido can't express yet:** raw pointers such as `char*` (in 2,013 methods; never usable), `Span`/`ReadOnlySpan` (2,172; stack-only types Nido has no counterpart for yet), `in` and `ref readonly` (68) and function pointers (4). Bindings leave those overloads out.
+- Explicit interface implementations appear as public-looking properties named like `System.Collections.Generic.ICollection<T>.IsReadOnly`; indexers are properties named `Item`; nested types are written `Outer+Inner`.
 
 ### Before milestone 2
 
@@ -581,7 +619,7 @@ From the throwaway experiment of 2026-12-21. A C# program using `System.Reflecti
 
 ## Where the code is
 
-Each part is a package under `src/`: `lexer`, `parser`, `ast`, `checker`, `emitter`, `assembler`, `driver`, and `nido` (the command). There is no loader or metadata yet. Each package has its tests next to it. `./test.sh` runs every suite (or the packages it is given) and exits with 1 if any fails; `odin test src/<package>` runs one.
+Each part is a package under `src/`: `lexer`, `parser`, `ast`, `checker`, `emitter`, `assembler`, `driver`, and `nido` (the command). There is no loader yet. Each package has its tests next to it. `./test.sh` runs every suite (or the packages it is given) and exits with 1 if any fails; `odin test src/<package>` runs one.
 
 ## How it works today
 
