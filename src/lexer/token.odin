@@ -88,6 +88,7 @@ Token_Kind :: enum u8 {
 	As,
 	Break,
 	Case,
+	Class,
 	Const,
 	Defer,
 	Distinct,
@@ -97,6 +98,7 @@ Token_Kind :: enum u8 {
 	Fallthrough,
 	False,
 	For,
+	Foreign,
 	Func,
 	If,
 	Import,
@@ -108,6 +110,7 @@ Token_Kind :: enum u8 {
 	Or_Else,
 	Or_Return,
 	Proc,
+	Readonly,
 	Return,
 	Self,
 	Static,
@@ -124,7 +127,10 @@ Token_Kind :: enum u8 {
 
 // A position in a source file. Line and column start at 1; the column counts
 // Unicode code points, not bytes. Offset is the byte offset from the start.
+// File says which file: its number in the order the program's files are
+// loaded, from 0. The driver knows their paths.
 Pos :: struct {
+	file:   int,
 	offset: int,
 	line:   int,
 	column: int,
@@ -154,6 +160,7 @@ keyword_kind :: proc(s: string) -> (Token_Kind, bool) {
 	case "as":          return .As, true
 	case "break":       return .Break, true
 	case "case":        return .Case, true
+	case "class":       return .Class, true
 	case "const":       return .Const, true
 	case "defer":       return .Defer, true
 	case "distinct":    return .Distinct, true
@@ -163,6 +170,7 @@ keyword_kind :: proc(s: string) -> (Token_Kind, bool) {
 	case "fallthrough": return .Fallthrough, true
 	case "false":       return .False, true
 	case "for":         return .For, true
+	case "foreign":     return .Foreign, true
 	case "func":        return .Func, true
 	case "if":          return .If, true
 	case "import":      return .Import, true
@@ -174,6 +182,7 @@ keyword_kind :: proc(s: string) -> (Token_Kind, bool) {
 	case "or_else":     return .Or_Else, true
 	case "or_return":   return .Or_Return, true
 	case "proc":        return .Proc, true
+	case "readonly":    return .Readonly, true
 	case "return":      return .Return, true
 	case "self":        return .Self, true
 	case "static":      return .Static, true

@@ -730,7 +730,7 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 
 **Programs**
 
-- A program is a folder holding exactly one `.nido` file. Error positions don't carry a file name past the parser yet, so merging several files would lose which file an error is in; the loader (part 4) lifts this.
+- A program is a folder holding exactly one `.nido` file. The loader (part 4) lifts this in the next steps of milestone 6. Every position already carries its file's number, in the order the files are loaded, and the driver turns the number into a path and prints messages in order of file and position. The path is relative to the directory `nido` runs in when the program is inside it, and otherwise as it was given.
 - The program's name comes from the folder name (`hello-world` → `HelloWorld`, NIDO_DESIGN.md "Packages"), and its output goes to `folder/build/`: `Name.il`, `Name.runtimeconfig.json` and `Name.dll`.
 - Each stage runs only if the one before it found no errors: syntax errors stop before the checker, and checker errors before the emitter, so one typo doesn't cause a cascade.
 

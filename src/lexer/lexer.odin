@@ -9,6 +9,7 @@ EOF_RUNE :: -1
 
 Lexer :: struct {
 	src:    string,
+	file:   int,  // the file's number, put in every position
 	offset: int,  // byte offset of `ch`
 	ch:     rune, // current character, or EOF_RUNE at the end of the source
 	width:  int,  // byte width of `ch`
@@ -31,12 +32,13 @@ Lexer :: struct {
 // stopping the lexer, so one run reports every problem it finds. Token text
 // points into `src`, so `src` must outlive the tokens. The caller owns both
 // returned arrays.
-tokenize :: proc(src: string, allocator := context.allocator) -> (tokens: [dynamic]Token, errors: [dynamic]Error) {
+tokenize :: proc(src: string, file := 0, allocator := context.allocator) -> (tokens: [dynamic]Token, errors: [dynamic]Error) {
 	tokens = make([dynamic]Token, allocator)
 	errors = make([dynamic]Error, allocator)
 
 	l := Lexer {
 		src    = src,
+		file   = file,
 		line   = 1,
 		column = 1,
 		tokens = &tokens,
@@ -116,7 +118,7 @@ peek :: proc(l: ^Lexer, n: int) -> u8 {
 }
 
 here :: proc(l: ^Lexer) -> Pos {
-	return Pos{offset = l.offset, line = l.line, column = l.column}
+	return Pos{file = l.file, offset = l.offset, line = l.line, column = l.column}
 }
 
 is_letter :: proc(r: rune) -> bool {

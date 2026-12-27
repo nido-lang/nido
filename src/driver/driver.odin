@@ -2,6 +2,7 @@ package driver
 
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:unicode"
 import "../assembler"
@@ -87,9 +88,59 @@ find_source_file :: proc(dir: string, allocator := context.allocator) -> (path: 
 	case 0:
 		return "", "no .nido file in this folder"
 	case 1:
-		return strings.concatenate({strings.trim_right(dir, "/"), "/", found[0]}, allocator), ""
+		return join(dir, found[0], allocator), ""
 	}
 	return "", fmt.aprintf("this version of Nido builds one .nido file per program, but this folder has %d", len(found), allocator = allocator)
+}
+
+// display_dir cleans up the program folder as it was given, so the paths built
+// from it read well in messages: relative to the directory `nido` runs in
+// when the folder is inside it, and otherwise as given. `./game/` and
+// `/home/me/game` are both `game` when run from `/home/me`.
+display_dir :: proc(dir: string, allocator := context.allocator) -> string {
+	cwd, err := os.get_working_directory(allocator)
+	if err != nil {
+		cwd = ""
+	}
+	return relative_dir(dir, cwd, allocator)
+}
+
+@(private)
+relative_dir :: proc(dir, cwd: string, allocator := context.allocator) -> string {
+	cleaned, err := os.clean_path(dir, allocator)
+	if err != nil {
+		return dir
+	}
+	if cwd == "" || !os.is_absolute_path(cleaned) {
+		return cleaned
+	}
+	if cleaned == cwd {
+		return "."
+	}
+	prefix := cwd if strings.has_suffix(cwd, "/") else strings.concatenate({cwd, "/"}, allocator)
+	return strings.trim_prefix(cleaned, prefix)
+}
+
+// join puts a file's or folder's name after its folder. Names in the current
+// directory stay bare, without a `./`.
+@(private)
+join :: proc(dir, name: string, allocator := context.allocator) -> string {
+	if dir == "." {
+		return strings.clone(name, allocator)
+	}
+	return strings.concatenate({strings.trim_right(dir, "/"), "/", name}, allocator)
+}
+
+// sort_diagnostics puts problems in the order they are printed: by file, in
+// the order the files were loaded, then by position.
+@(private)
+sort_diagnostics :: proc(diagnostics: []Diagnostic) {
+	slice.stable_sort_by(diagnostics, proc(a, b: Diagnostic) -> bool {
+		if a.pos.file != b.pos.file {
+			return a.pos.file < b.pos.file
+		}
+		return a.pos.offset < b.pos.offset
+	})
 }
 
 // format_diagnostic renders a problem as `path:line:column: error: message`,
@@ -107,17 +158,18 @@ check :: proc(dir: string, allocator := context.allocator) -> (diagnostics: [dyn
 	return
 }
 
-// emit compiles the program in `dir` as far as IL, and writes `dir/build/`
+// emit compiles the program in `folder` as far as IL, and writes `folder/build/`
 // Name.il and Name.runtimeconfig.json, without running ilasm. With
 // `write = false` it writes nothing and only returns the IL (for
 // `nido emit --print`). Nothing is written if there are errors.
-emit :: proc(dir: string, write := true, allocator := context.allocator) -> (result: Emit_Result) {
+emit :: proc(folder: string, write := true, allocator := context.allocator) -> (result: Emit_Result) {
+	dir := display_dir(folder, allocator)
 	result.name, result.il, result.diagnostics = compile(dir, allocator)
 	if len(result.diagnostics) > 0 || !write {
 		return
 	}
 
-	out_dir := strings.concatenate({strings.trim_right(dir, "/"), "/build"}, allocator)
+	out_dir := join(dir, "build", allocator)
 	if !os.exists(out_dir) {
 		if err := os.make_directory(out_dir); err != nil {
 			report_at(&result.diagnostics, out_dir, fmt.aprintf("can't create the build folder: %v", err, allocator = allocator))
@@ -150,7 +202,7 @@ build :: proc(dir: string, allocator := context.allocator) -> (result: Build_Res
 
 	ilasm, found, search := assembler.find_ilasm(allocator)
 	if !found {
-		report_at(&result.diagnostics, dir, assembler.ilasm_not_found_message(search, allocator))
+		report_at(&result.diagnostics, display_dir(dir, allocator), assembler.ilasm_not_found_message(search, allocator))
 		return
 	}
 	dll_path := strings.concatenate({strings.trim_suffix(emitted.il_path, ".il"), ".dll"}, allocator)
@@ -173,8 +225,10 @@ report_at :: proc(diagnostics: ^[dynamic]Diagnostic, path, message: string) {
 // Each stage runs only if the one before it found no errors, so one mistake
 // doesn't cause a cascade.
 @(private)
-compile :: proc(dir: string, allocator := context.allocator) -> (name: string, il: string, diagnostics: [dynamic]Diagnostic) {
+compile :: proc(program_folder: string, allocator := context.allocator) -> (name: string, il: string, diagnostics: [dynamic]Diagnostic) {
+	dir := display_dir(program_folder, allocator)
 	diagnostics = make([dynamic]Diagnostic, allocator)
+	defer sort_diagnostics(diagnostics[:])
 	report :: proc(diagnostics: ^[dynamic]Diagnostic, path: string, pos: lexer.Pos, message: string) {
 		append(diagnostics, Diagnostic{path = path, pos = pos, message = message})
 	}
@@ -205,7 +259,7 @@ compile :: proc(dir: string, allocator := context.allocator) -> (name: string, i
 		return
 	}
 
-	file, parse_errors := parser.parse_file(string(data), allocator)
+	file, parse_errors := parser.parse_file(string(data), allocator = allocator)
 	for e in parse_errors {
 		report(&diagnostics, src_path, e.pos, e.message)
 	}

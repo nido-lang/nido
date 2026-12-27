@@ -35,10 +35,10 @@ Parser :: struct {
 // tests can see how far it got. Errors from the lexer are included. All
 // nodes and error messages are allocated with `allocator`; use an arena and
 // free it all at once.
-parse_file :: proc(src: string, allocator := context.allocator) -> (file: ^ast.File, errors: [dynamic]Error) {
+parse_file :: proc(src: string, file_number := 0, allocator := context.allocator) -> (file: ^ast.File, errors: [dynamic]Error) {
 	errors = make([dynamic]Error, allocator)
 
-	tokens, lex_errors := lexer.tokenize(src, allocator)
+	tokens, lex_errors := lexer.tokenize(src, file_number, allocator)
 	for e in lex_errors {
 		append(&errors, Error{pos = e.pos, message = e.message})
 	}

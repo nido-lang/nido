@@ -152,12 +152,12 @@ all_keywords :: proc(t: ^testing.T) {
 		kind: Token_Kind,
 	}
 	cases := []Case{
-		{"again", .Again}, {"as", .As}, {"break", .Break}, {"case", .Case}, {"const", .Const},
+		{"again", .Again}, {"as", .As}, {"break", .Break}, {"case", .Case}, {"class", .Class}, {"const", .Const},
 		{"defer", .Defer}, {"distinct", .Distinct}, {"do", .Do}, {"else", .Else},
 		{"enum", .Enum}, {"fallthrough", .Fallthrough}, {"false", .False}, {"for", .For},
-		{"func", .Func}, {"if", .If}, {"import", .Import}, {"in", .In},
+		{"foreign", .Foreign}, {"func", .Func}, {"if", .If}, {"import", .Import}, {"in", .In},
 		{"interface", .Interface}, {"map", .Map}, {"new", .New}, {"nil", .Nil},
-		{"or_else", .Or_Else}, {"or_return", .Or_Return}, {"proc", .Proc}, {"return", .Return},
+		{"or_else", .Or_Else}, {"or_return", .Or_Return}, {"proc", .Proc}, {"readonly", .Readonly}, {"return", .Return},
 		{"self", .Self}, {"static", .Static}, {"step", .Step}, {"struct", .Struct},
 		{"switch", .Switch}, {"true", .True}, {"try", .Try}, {"typeid", .Typeid},
 		{"union", .Union}, {"where", .Where}, {"zero", .Zero},
@@ -165,6 +165,17 @@ all_keywords :: proc(t: ^testing.T) {
 	for c in cases {
 		expect_tokens(t, c.src, {{c.kind, c.src}, NL})
 	}
+}
+
+@(test)
+positions_carry_their_file :: proc(t: ^testing.T) {
+	tokens, errors := tokenize("a\n@", 3)
+	defer delete(tokens)
+	defer delete(errors)
+	for tok in tokens {
+		testing.expectf(t, tok.pos.file == 3, "%v: file %d, want 3", tok.kind, tok.pos.file)
+	}
+	testing.expect(t, len(errors) == 1 && errors[0].pos.file == 3, "want one error in file 3")
 }
 
 @(test)

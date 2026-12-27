@@ -72,6 +72,56 @@ diagnostic_format :: proc(t: ^testing.T) {
 }
 
 @(test)
+folders_in_messages :: proc(t: ^testing.T) {
+	check :: proc(t: ^testing.T, dir, cwd, want: string, loc := #caller_location) {
+		got := relative_dir(dir, cwd, context.temp_allocator)
+		testing.expectf(t, got == want, "%q from %q: got %q, want %q", dir, cwd, got, want, loc = loc)
+	}
+	defer free_all(context.temp_allocator)
+
+	check(t, ".", "/home/me", ".")
+	check(t, "./game/", "/home/me", "game")
+	check(t, "a//b/../game", "/home/me", "a/game")
+	check(t, "../game", "/home/me", "../game")
+	check(t, "/home/me/a/game", "/home/me", "a/game")
+	check(t, "/home/me/", "/home/me", ".")
+	check(t, "/home/meg/game", "/home/me", "/home/meg/game") // not inside `me`
+	check(t, "/tmp/game", "/home/me", "/tmp/game")
+	check(t, "/tmp/game", "/", "tmp/game")
+
+	testing.expect_value(t, join(".", "main.nido", context.temp_allocator), "main.nido")
+	testing.expect_value(t, join("a/game", "main.nido", context.temp_allocator), "a/game/main.nido")
+	testing.expect_value(t, join("/", "main.nido", context.temp_allocator), "/main.nido")
+}
+
+@(test)
+diagnostic_order :: proc(t: ^testing.T) {
+	diags := []Diagnostic{
+		{pos = {file = 1, offset = 2}, message = "d"},
+		{pos = {file = 0, offset = 9}, message = "b"},
+		{pos = {file = 0, offset = 9}, message = "c"}, // the same place keeps its order
+		{pos = {file = 0, offset = 4}, message = "a"},
+	}
+	sort_diagnostics(diags)
+	for want, i in ([]string{"a", "b", "c", "d"}) {
+		testing.expectf(t, diags[i].message == want, "%d: got %q, want %q", i, diags[i].message, want)
+	}
+}
+
+@(test)
+check_reports_errors_in_order :: proc(t: ^testing.T) {
+	// The checker looks at constants before procs, but the proc comes first.
+	defer free_all(context.temp_allocator)
+	dir, parent := make_project(t, "hello", {{"hello.nido", "Main :: proc()\n\tfoo()\n;\n\nconst A: int = \"x\"\n"}})
+	defer os.remove_all(parent)
+
+	diags := check(dir, context.temp_allocator)
+	if testing.expectf(t, len(diags) == 2, "want two diagnostics, got %v", diags[:]) {
+		testing.expectf(t, diags[0].pos.line == 2 && diags[1].pos.line == 5, "lines %d and %d", diags[0].pos.line, diags[1].pos.line)
+	}
+}
+
+@(test)
 finds_the_source_file :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
