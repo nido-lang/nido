@@ -21,6 +21,10 @@ Error :: struct {
 	message: string,
 }
 
+// A warning is about code that is allowed, but is probably a mistake. It
+// doesn't stop the program from being built.
+Warning :: distinct Error
+
 // --- Types ------------------------------------------------------------------
 
 Type_Kind :: enum u8 {
@@ -296,6 +300,7 @@ Entity :: struct {
 	alias:     ^ast.Alias_Decl, // a type declared with `as`
 	pkg:       ^ast.Package,   // the package it is declared in, if at the top level; nil otherwise
 	imported:  ^ast.Package,   // the package an import names
+	used:      bool,           // a local variable that is read or lent, or an import whose name is used
 	builtin:   Maybe(Builtin), // a proc built into the compiler, which has no `proc_decl`
 
 	// Top-level constants are resolved when first needed, so they can be
@@ -352,6 +357,7 @@ find_name :: proc(c: ^Checker, e: ast.Expr) -> (entity: ^Entity, pkg: ^ast.Packa
 		if before == nil || before.kind != .Package {
 			return nil, nil
 		}
+		before.used = true
 		return c.scopes[before.imported].names[n.field.name], before.imported
 	}
 	return nil, nil
@@ -469,6 +475,7 @@ Info :: struct {
 	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
 	globals: [dynamic]^Entity,                   // every global variable, by package, in the order declared
 	init_order: [dynamic]^ast.Var_Decl,          // the globals' declarations that have values, in the order to work them out, by package
+	warnings: [dynamic]Warning,
 }
 
 // package_of is the package a declaration at `pos` belongs to.
@@ -558,6 +565,7 @@ Checker :: struct {
 	fmt_pkg:    ^ast.Package,    // core:fmt, which is built in
 	pkg:        ^ast.Package,    // the package being checked
 	imports:    map[File_Name]^Entity, // the packages each file imports, by the name it uses
+	can_be_unused: [dynamic]^Entity, // the local variables and imports, reported if they are never used
 
 	universe:   ^Scope,          // the built-in names
 	package_scope: ^Scope,       // the top level of the package being checked
@@ -612,6 +620,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
 	info.globals = make([dynamic]^Entity, allocator)
 	info.init_order = make([dynamic]^ast.Var_Decl, allocator)
+	info.warnings = make([dynamic]Warning, allocator)
 
 	c := Checker {
 		info      = info,
@@ -621,6 +630,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		packages  = packages,
 		scopes    = make(map[^ast.Package]^Scope, allocator),
 		imports   = make(map[File_Name]^Entity, allocator),
+		can_be_unused = make([dynamic]^Entity, allocator),
 		pointers  = make(map[^Type]^Type, allocator),
 		refs      = make(map[^Type]^Type, allocator),
 		chain     = make([dynamic]Link, allocator),
@@ -662,6 +672,14 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	}
 	for pkg in packages {
 		check_package(&c, pkg)
+	}
+	// Only in a program without errors, where every use has been seen.
+	if len(errors) == 0 {
+		for e in c.can_be_unused {
+			if !e.used {
+				warnf(&c, e.pos, "`%s` is imported but never used" if e.kind == .Package else "`%s` is declared but never read", e.name)
+			}
+		}
 	}
 	return
 }
@@ -790,6 +808,19 @@ errorf :: proc(c: ^Checker, pos: lexer.Pos, format: string, args: ..any) {
 	error_at(c, pos, fmt.aprintf(format, ..args, allocator = c.allocator))
 }
 
+warnf :: proc(c: ^Checker, pos: lexer.Pos, format: string, args: ..any) {
+	append(&c.info.warnings, Warning{pos = pos, message = fmt.aprintf(format, ..args, allocator = c.allocator)})
+}
+
+// check_hidden_type warns about a name that hides a built-in type: after
+// `int := 5`, an `x: int` no longer finds the type. This is reported in a
+// program with errors too, since they may come from it.
+check_hidden_type :: proc(c: ^Checker, name: string, pos: lexer.Pos) {
+	if name in c.universe.names {
+		warnf(c, pos, "`%s` hides the built-in type of the same name", name)
+	}
+}
+
 new_scope :: proc(c: ^Checker, parent: ^Scope) -> ^Scope {
 	s := new(Scope, c.allocator)
 	s.parent = parent
@@ -815,6 +846,9 @@ declare :: proc(c: ^Checker, scope: ^Scope, e: ^Entity) -> bool {
 	if e.name in scope.names {
 		errorf(c, e.pos, "`%s` is already declared", e.name)
 		return false
+	}
+	if scope != c.universe {
+		check_hidden_type(c, e.name, e.pos)
 	}
 	scope.names[e.name] = e
 	return true
@@ -862,6 +896,8 @@ check_imports :: proc(c: ^Checker, file: ^ast.File) {
 		e := new_entity(c, .Package, name, pos, nil)
 		e.imported = imported
 		c.imports[key] = e
+		append(&c.can_be_unused, e)
+		check_hidden_type(c, name, pos)
 	}
 }
 
@@ -1801,6 +1837,9 @@ check_range :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 	e.local = len(locals)
 	append(locals, e)
 	declare(c, c.scope, e)
+	if e.name != "_" {
+		append(&c.can_be_unused, e)
+	}
 	c.info.loop_vars[s] = e
 }
 
@@ -1964,6 +2003,7 @@ check_local_decl :: proc(c: ^Checker, d: ^ast.Var_Decl) {
 		new_names += 1
 		if declare(c, c.scope, e) {
 			c.info.defs[name] = e
+			append(&c.can_be_unused, e)
 		}
 	}
 	if new_names == 0 && (may_reuse || len(d.names) == 1) && d.kind == .Variable && d.type == nil {
@@ -2183,6 +2223,9 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 		e, is_name := resolve_name(c, target)
 		if is_name && (e == nil || !check_changeable(c, target, e, a.op.text)) {
 			continue
+		}
+		if is_name && a.op.kind != .Eq {
+			e.used = true // `x += 1` reads `x`
 		}
 		#partial switch n in target {
 		case ^ast.Ident:
@@ -2961,6 +3004,7 @@ check_name :: proc(c: ^Checker, name: ast.Expr, entity: ^Entity) -> ^Type {
 	}
 	switch entity.kind {
 	case .Variable:
+		entity.used = true
 		use_global(c, entity)
 		if entity.global && in_func(c) && !check_func_reads(c, name, entity) {
 			return t_invalid

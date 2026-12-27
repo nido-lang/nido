@@ -2,6 +2,7 @@ package checker
 
 // Tests for the checker. Run with: odin test src/checker
 
+import "core:fmt"
 import "core:math"
 import "core:strings"
 import "core:testing"
@@ -1446,4 +1447,67 @@ articles_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("x: URL = 1", "URL as distinct string\n"), 3, 11, "expected a `URL`, got an `int`")
 	expect_message(t, with_procs("x: Hp = \"a\"", "Hp as distinct int\n"), 3, 10, "expected a `Hp`, got a `string`")
 	expect_message(t, with_procs("x: Item = \"a\"", "Item as distinct int\n"), 3, 12, "expected an `Item`, got a `string`")
+}
+
+// --- Warnings ---------------------------------------------------------------
+
+// expect_warnings checks a program and compares its warnings, each written
+// as `line:column message`. It may have errors only if `with_errors`.
+expect_warnings :: proc(t: ^testing.T, src: string, want: []string, with_errors := false, loc := #caller_location) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	_, info, errors := check_src(t, src, loc)
+	testing.expectf(t, (len(errors) > 0) == with_errors, "src %q: errors: %v", src, errors[:], loc = loc)
+	testing.expectf(t, len(info.warnings) == len(want), "src %q: got %d warnings, want %d: %v", src, len(info.warnings), len(want), info.warnings[:], loc = loc)
+	for w, i in info.warnings {
+		got := fmt.tprintf("%d:%d %s", w.pos.line, w.pos.column, w.message)
+		testing.expectf(t, i < len(want) && got == want[i], "src %q: warning %d: got %q", src, i, got, loc = loc)
+	}
+}
+
+@(test)
+unused_variables :: proc(t: ^testing.T) {
+	PROCS :: "f :: proc() -> (int, int)\n\treturn 1, 2\n;\nlend :: proc(n: &int)\n;\nPos :: struct\n\tX: int\n;\nPos.Up :: proc()\n;\nuseFmt :: proc()\n\tfmt.Println(1)\n;"
+
+	// Never read: declared only, or only assigned.
+	expect_warnings(t, with_procs("x := 1", PROCS), {"3:2 `x` is declared but never read"})
+	expect_warnings(t, with_procs("x: int\n\tx = 5", PROCS), {"3:2 `x` is declared but never read"})
+	expect_warnings(t, with_procs("x :: 1", PROCS), {"3:2 `x` is declared but never read"})
+	expect_warnings(t, with_procs("a, b := f()\n\tb, c := f()\n\tfmt.Println(a)", PROCS), {"3:5 `b` is declared but never read", "4:5 `c` is declared but never read"})
+	expect_warnings(t, with_procs("for i in 0..<3 do fmt.Println(1)", PROCS), {"3:6 `i` is declared but never read"})
+	expect_warnings(t, with_procs("if x := 1, true do fmt.Println(1)", PROCS), {"3:5 `x` is declared but never read"})
+	// An inner variable is not the outer one of the same name.
+	expect_warnings(t, with_procs("x := 1\n\tif true\n\t\tx := 2\n\t;\n\tfmt.Println(x)", PROCS), {"5:3 `x` is declared but never read"})
+
+	// Reading, lending, `+=`, and using a field or method all count.
+	expect_warnings(t, with_procs("x := 1\n\tx += 1\n\ty := 1\n\tlend(&y)\n\tp := Pos{}\n\tp.X = 1\n\tq := Pos{}\n\tq.Up()\n\tr := new Pos{}\n\tr^ = Pos{}\n\ta, _ := f()\n\tfmt.Println(a)", PROCS), {})
+	expect_warnings(t, with_procs("for _ in 0..<3 do fmt.Println(1)", PROCS), {})
+	// Parameters, named results, constants and what is at the top level are
+	// never reported.
+	expect_warnings(t, with_procs("const K := 1\n\tg(1)", "g :: proc(n: int) -> (r: int)\n\treturn 1\n;\nglobal := 1\nunused :: proc()\n;\nuseFmt :: proc()\n\tfmt.Println(1)\n;"), {})
+	// Not in a program with errors.
+	expect_warnings(t, with_procs("x := 1\n\tfoo()", ""), {}, with_errors = true)
+}
+
+@(test)
+unused_imports :: proc(t: ^testing.T) {
+	expect_warnings(t, "import \"core:fmt\"\nMain :: proc()\n;", {"1:8 `fmt` is imported but never used"})
+	expect_warnings(t, "import out \"core:fmt\"\nMain :: proc()\n;", {"1:8 `out` is imported but never used"})
+	// The local variable is used here, not the import.
+	expect_warnings(t, "import \"core:fmt\"\nP :: struct\n\tX: int\n;\nMain :: proc()\n\tfmt := P{}\n\tfmt.X = 1\n;", {"1:8 `fmt` is imported but never used"})
+}
+
+@(test)
+hidden_built_in_types :: proc(t: ^testing.T) {
+	HIDES :: "`int` hides the built-in type of the same name"
+	expect_warnings(t, with_procs("int := 5\n\tfmt.Println(int)", ""), {"3:2 " + HIDES})
+	expect_warnings(t, with_procs("for int in 0..<3 do fmt.Println(int)", ""), {"3:6 " + HIDES})
+	expect_warnings(t, with_procs("f(1)", "f :: proc(int: i64) -> (string: i64)\n\treturn int\n;\nuseFmt :: proc()\n\tfmt.Println(1)\n;"), {"5:11 " + HIDES, "5:25 `string` hides the built-in type of the same name"})
+	expect_warnings(t, "int :: struct\n;\nMain :: proc()\n;", {"1:1 " + HIDES})
+	expect_warnings(t, "import int \"core:fmt\"\nMain :: proc()\n\tint.Println(1)\n;", {"1:8 " + HIDES})
+	// A field or method is reached through its value, so it hides nothing.
+	expect_warnings(t, "P :: struct\n\tint: i64\n;\nP.bool :: proc()\n;\nMain :: proc()\n;", {})
+	// It explains the error it causes.
+	expect_warnings(t, with_procs("int := 5\n\tx: int = int", ""), {"3:2 " + HIDES}, with_errors = true)
 }

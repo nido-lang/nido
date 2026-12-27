@@ -257,9 +257,12 @@ run_files :: proc(t: ^testing.T, files: []File, loc := #caller_location) -> (std
 
 	result := build(dir, context.temp_allocator)
 	for d in result.diagnostics {
+		if d.warning {
+			continue // tested on their own
+		}
 		testing.expectf(t, false, "unexpected: %s", format_diagnostic(d, context.temp_allocator), loc = loc)
 	}
-	if len(result.diagnostics) > 0 {
+	if has_errors(result.diagnostics[:]) {
 		return
 	}
 	state, out, err_out, err := os.process_exec({command = {"dotnet", result.dll_path}}, context.temp_allocator)
@@ -2534,4 +2537,43 @@ AsElite :: func(p: Player) -> Elite => Elite(p)
 		"/main.nido:34:12: error: expected a `Hero` on the right of `==`, got a `combat.Player`",
 		"/main.nido:35:7: error: expected a `&combat.Player`, got a `&Hero`",
 	})
+}
+
+@(test)
+warnings_do_not_stop_a_build :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	files := []File{
+		{"main.nido", "import \"core:fmt\"\nimport \"combat\"\nimport s \"score\"\n\nMain :: proc()\n\tint := 1\n\tfmt.Println(\"ok\", combat.Max)\n;\n"},
+		{"combat/c.nido", "import \"core:fmt\"\nMax := 5\n"},
+		{"score/s.nido", ""},
+	}
+	// By package, then position, whichever check they come from.
+	expect_problems(t, files, {
+		"/combat/c.nido:1:8: warning: `fmt` is imported but never used",
+		"/main.nido:3:8: warning: `s` is imported but never used",
+		"/main.nido:6:2: warning: `int` hides the built-in type of the same name",
+		"/main.nido:6:2: warning: `int` is declared but never read",
+	})
+	expect_output(t, files, "ok 5\n")
+	// With an error, only what may explain it is reported.
+	expect_problems(t, {{"main.nido", "import \"core:fmt\"\nMain :: proc()\n\tint := 1\n\tx: int = 2\n;\n"}}, {
+		"/main.nido:3:2: warning: `int` hides the built-in type of the same name",
+		"/main.nido:4:5: error: expected a type, got the variable `int`",
+	})
+}
+
+@(test)
+examples_have_no_warnings :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	root := #directory + "/../../examples"
+	entries, err := os.read_all_directory_by_path(root, context.temp_allocator)
+	testing.expectf(t, err == nil && len(entries) > 0, "can't read %s: %v", root, err)
+	for entry in entries {
+		if entry.type != .Directory {
+			continue
+		}
+		for d in check(entry.fullpath, context.temp_allocator) {
+			testing.expectf(t, false, "%s", format_diagnostic(d, context.temp_allocator))
+		}
+	}
 }

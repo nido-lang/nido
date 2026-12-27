@@ -21,6 +21,17 @@ Diagnostic :: struct {
 	path:    string,
 	pos:     lexer.Pos,
 	message: string,
+	warning: bool, // it doesn't stop the program from being built
+}
+
+// has_errors reports whether any problem is more than a warning.
+has_errors :: proc(diagnostics: []Diagnostic) -> bool {
+	for d in diagnostics {
+		if !d.warning {
+			return true
+		}
+	}
+	return false
 }
 
 Program :: struct {

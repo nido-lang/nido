@@ -58,13 +58,18 @@ relative_dir :: proc(dir, cwd: string, allocator := context.allocator) -> string
 	return strings.trim_prefix(cleaned, prefix)
 }
 
+// has_errors reports whether any problem is more than a warning.
+has_errors :: loader.has_errors
+
 // format_diagnostic renders a problem as `path:line:column: error: message`,
-// or `path: error: message` when it has no position.
+// or `path: error: message` when it has no position. A warning says
+// `warning` in place of `error`.
 format_diagnostic :: proc(d: Diagnostic, allocator := context.allocator) -> string {
+	kind := "warning" if d.warning else "error"
 	if d.pos.line == 0 {
-		return fmt.aprintf("%s: error: %s", d.path, d.message, allocator = allocator)
+		return fmt.aprintf("%s: %s: %s", d.path, kind, d.message, allocator = allocator)
 	}
-	return fmt.aprintf("%s:%d:%d: error: %s", d.path, d.pos.line, d.pos.column, d.message, allocator = allocator)
+	return fmt.aprintf("%s:%d:%d: %s: %s", d.path, d.pos.line, d.pos.column, kind, d.message, allocator = allocator)
 }
 
 // check runs every stage except assembling, and writes no files.
@@ -76,11 +81,11 @@ check :: proc(dir: string, allocator := context.allocator) -> (diagnostics: [dyn
 // emit compiles the program in `folder` as far as IL, and writes `folder/build/`
 // Name.il and Name.runtimeconfig.json, without running ilasm. With
 // `write = false` it writes nothing and only returns the IL (for
-// `nido emit --print`). Nothing is written if there are errors.
+// `nido emit --print`). Nothing is written if there are errors; warnings don't stop it.
 emit :: proc(folder: string, write := true, allocator := context.allocator) -> (result: Emit_Result) {
 	dir := display_dir(folder, allocator)
 	result.name, result.il, result.diagnostics = compile(dir, allocator)
-	if len(result.diagnostics) > 0 || !write {
+	if loader.has_errors(result.diagnostics[:]) || !write {
 		return
 	}
 
@@ -111,7 +116,7 @@ build :: proc(dir: string, allocator := context.allocator) -> (result: Build_Res
 	emitted := emit(dir, allocator = allocator)
 	result.name = emitted.name
 	result.diagnostics = emitted.diagnostics
-	if len(result.diagnostics) > 0 {
+	if loader.has_errors(result.diagnostics[:]) {
 		return
 	}
 
@@ -150,13 +155,16 @@ compile :: proc(program_folder: string, allocator := context.allocator) -> (name
 	}
 
 	info, errors := checker.check_program(program.packages[:], allocator)
+	for w in info.warnings {
+		append(&diagnostics, Diagnostic{path = program.paths[w.pos.file], pos = w.pos, message = w.message, warning = true})
+	}
 	for e in errors {
 		// An error without a position is about the program as a whole.
 		path := dir if e.pos.line == 0 else program.paths[e.pos.file]
 		append(&diagnostics, Diagnostic{path = path, pos = e.pos, message = e.message})
 	}
+	loader.sort_diagnostics(program, diagnostics[:])
 	if len(errors) > 0 {
-		loader.sort_diagnostics(program, diagnostics[:])
 		return
 	}
 

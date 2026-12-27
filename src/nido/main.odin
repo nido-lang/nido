@@ -121,12 +121,12 @@ parse_args :: proc(args: []string) -> (result: Args, ok: bool) {
 	return result, true
 }
 
-// report prints each problem to stderr and returns whether there were any.
+// report prints each problem to stderr and returns whether any is an error.
 report :: proc(diagnostics: []driver.Diagnostic) -> (had_errors: bool) {
 	for d in diagnostics {
 		fmt.eprintln(driver.format_diagnostic(d))
 	}
-	return len(diagnostics) > 0
+	return driver.has_errors(diagnostics)
 }
 
 // run_program runs a built program with dotnet, sharing this terminal, and
