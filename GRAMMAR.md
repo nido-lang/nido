@@ -70,18 +70,18 @@ identifier = letter { letter | unicode_digit } .
 All keywords are reserved from the start, including those for features not yet built, so programs written early never break when a feature arrives.
 
 ```
-again        as           break        case         const
-defer        distinct     do           else         enum
-fallthrough  false        for          func         if
-import       in           interface    map          new
-nil          or_else      or_return    proc         return
-self         static       step         struct       switch
-true         try          typeid       union        where
-zero
+again        as           break        case         class
+const        defer        distinct     do           else
+enum         fallthrough  false        for          foreign
+func         if           import       in           interface
+map          new          nil          or_else      or_return
+proc         readonly     return       self         static
+step         struct       switch       true         try
+typeid       union        where        zero
 ```
 
 - `typeid`, `where` and the `$` token are reserved for writing generics later. `union` is reserved for tagged unions. `static` marks static members in .NET bindings; Nido code has no static methods.
-- `class`, `foreign` and `readonly` are used only in .NET bindings (NIDO_DESIGN.md, ".NET bindings"). They join the keywords in milestone 8, when bindings arrive.
+- `class`, `foreign` and `readonly` are used only in .NET bindings (NIDO_DESIGN.md, ".NET bindings"). They are reserved from milestone 6, before bindings arrive in milestone 8.
 - `as` names an existing type or makes a distinct one (`Meters as distinct f64`, `Callback as proc(cmd: string) -> int`); its syntax arrives in Part 2 with proc and distinct types.
 - `true` and `false` are keywords, so they can't be shadowed (Go lets them be).
 - **Bitwise operators follow Odin** (`~` for xor and bitwise not, `&~` for and-not), since `^` already means pointer and dereference.
@@ -267,7 +267,7 @@ Main :: proc()
 SourceFile   = [ NL ] { ImportDecl NL } { TopLevelDecl ( NL | EOF ) } .
 ```
 
-Imports come before all other declarations.
+Imports come before all other declarations, and apply only to their own file (NIDO_DESIGN.md, "Packages").
 
 ### Imports
 
@@ -384,7 +384,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 6, packages:** several files and packages, and global variables.
+- **Milestone 6, packages:** several files and packages, global variables, and type names with a package, wherever a type can be written: `p: ^combat.Player`, `new combat.Player{}`, `new(combat.Player)`, `Fighter as combat.Player`.
 - **Milestone 7a, sequences:** slice and fixed-array types and literals, and `for v, i in x` over strings and slices.
 - **Milestone 7b, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
 - **Milestone 8, .NET bindings:** `foreign "Assembly"` blocks; `class`, `struct` and `enum` declarations inside them; the `static`, `readonly` and `new` modifiers before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10. The forms are in NIDO_DESIGN.md, ".NET bindings".

@@ -56,11 +56,12 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 5a | Structs as plain values: declarations, literals (`Point{1, 2}`, `Point{}`), fields, methods with `self` | A bank account (done) |
 | 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct` of built-in types and Nido structs) | A small game with shared players and a distinct type (done) |
 | 6 | Multiple files and packages: the loader (part 4); privacy across packages (capitalized types, fields and methods are visible to other packages, lowercase ones aren't); global variables, set up by each package's `__init()` in dependency order; distinct types made from another package's struct; warnings, with the first (shadowing a built-in type name); deciding about unused variables | A multi-package project |
-| 7a | Slices and fixed arrays; `rune`, `len`, `append`, `min`, `max`; loops over strings and slices; `u8"…"` strings; lending array elements (`&a[3]`) and arrays of references; deciding about distinct slices | A Caesar cipher |
+| 7a | Slices and fixed arrays; `rune`, and turning runes back into a `string`; `len`, `append`, `min`, `max`; loops over strings and slices; `u8"…"` strings; lending array elements (`&a[3]`) and arrays of references; deciding about distinct slices | A Caesar cipher |
 | 7b | Maps and loops over them, enums and `.Name`, `switch` (with setups); deciding about distinct maps and `distinct bool` | Word count |
 | 8 | **.NET bindings** (parts 5 and 6), complete: `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, .NET classes, structs and enums, static and instance members, procedure groups for overloads, `New` constructors, properties, constants, `&` for `ref` and `out`, .NET methods that take or return arrays, aliases of .NET types; the first binding, `System` | A number-guessing program (see "Milestone 8: .NET bindings") |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), and `core:fmt` as a real Nido package (revisit when decimals switch to exponent form; see "Decisions") | Shapes behind an interface |
-| 9b | Errors as values, `or_return`, `or_else`, `try`, `defer` (Go's rules), `Main :: proc() -> Error` | A config file parser |
+| 9b | Errors as values, `or_return`, `or_else`, `try`, `defer` (Go's rules), `Main :: proc() -> Error`; a small `core:` package for reading and writing files, over a `System.IO` binding | A config file parser |
+| 9c | **The standard library:** the first `core:` packages beyond `fmt` and files, such as text, number parsing and math, written in Nido, over bindings where they need .NET; which packages and what they hold is settled when the milestone starts | Settled when the milestone starts |
 | 10 | Proc values, closures and procedure groups | Sorting with a callback |
 
 - **The checker arrives in milestone 2** because the emitter can't write IL for anything past string literals without types: `a + b` is the `add` instruction for numbers but `String.Concat` for strings, `fmt.Println(x)` calls a different `WriteLine` for each type, and .NET requires every local's type up front. It starts small and each later milestone adds its own rules.
@@ -68,6 +69,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 - **Plan review after milestone 5a** (2026-12-22): milestones 6 and 8 were each split in two. 6a is .NET interop without generics; 6b adds .NET generic types and methods, which weren't scheduled before (generic methods are still an open question, below), together with warnings, since the first warning is about type arguments. 8a is sequences (slices, arrays, runes and strings) and 8b is maps, enums and `switch`. Privacy across packages, left out of 5a, is now listed under milestone 7. In 5b, `as` covers built-in types and Nido structs only: aliases of proc types wait for proc types in milestone 10, and of .NET types for milestone 6a. Whether unused variables become an error, a warning or stay allowed is decided in 6b, once warnings exist.
 - **Plan review after milestone 5b** (2026-12-23): milestone 6a was split again, since it held a new part of the toolchain (the metadata helper, its cache and the .NET view) and all of .NET's members. 6a now covers static members only, with overloads and `ref`, `out` and `in` parameters (an `out` parameter becomes an extra result, NIDO_DESIGN.md ".NET interop and CIL mapping"); its target program needs nothing more. 6b adds .NET classes and structs, and the old 6b (generics, warnings, unused variables) is now 6c. Questions left open in 5b got milestones: lending array elements and arrays of references (8a), distinct slices (8a) and maps (8b), `distinct bool` (8b, once enums show whether it is still wanted), and distinct types made from another package's struct, whose private fields are there but can't be used by name, as in Go (7). Two fixes come before 6a: the checker's `collect_method` leaked each struct's method list, which was made with the default allocator, and messages said "a `HP`", reading a name in capitals as a word.
 - **Plan change for .NET bindings** (2026-12-27): .NET is now reached only through bindings that ship with Nido (NIDO_DESIGN.md, ".NET bindings"), so the compiler reads no .NET metadata, and the metadata helper, its cache and milestones 6a to 6c are gone. Packages move first, as milestone 6, because a binding is a package: a folder of files, imported under a prefix. The bindings follow once everything they need exists: Tausy wanted bindings complete when they arrive, enums and arrays included, so sequences (the old 8a) and maps, enums and `switch` (the old 8b) come first, as 7a and 7b, and the bindings are milestone 8, with `System` as the first binding. They still come before 9a, since `core:fmt` as a real Nido package reaches `Console` through the `System` binding, as all of the standard library reaches .NET. Warnings and the decision about unused variables move from 6c to 6; their first warning is now shadowing a built-in type name, since the one about `^` Nido types as .NET type arguments waits for generic bindings. .NET generics, base classes, indexers and bindings of a project's own became possible future features. Procedure groups arrive in bindings in milestone 8, and in ordinary code still in 10. Milestone numbers in the reviews above are the ones in use when each was written. The decisions about namespaces kept in their case and aliases before the path (2026-12-23) still hold.
+- **Soundness review** (2026-12-27), before milestone 6 started: the standard library, meant to be the first place to look, had no milestone beyond `core:fmt`, so 9c was added, and 9b got the file package its config file parser needs. The rest is in the milestones' own sections and NIDO_DESIGN.md: a global waits for every global its initializer uses, not only those it reads; package rules for the project root, import names and literals with private fields; bindings that may import each other in a cycle; a test that checks bindings against .NET; and integer constants trying integer types before decimals in a procedure group.
 - **Milestone 8 works around one later feature:** a .NET call that throws is a panic until `try` arrives in 9b. `try` belongs to the call, not to the binding, so bindings are complete without it.
 - **A short metadata experiment came right after milestone 2** (done 2026-12-21): reading .NET's reference assemblies from Odin, through a C# helper like the planned one, to find problems in the riskiest piece while they are cheap to fix. Its code was throwaway; its findings are in "Findings from the metadata experiment".
 
@@ -541,6 +543,101 @@ true nil true 1
 14 124
 ```
 
+### Milestone 6: several files and packages
+
+Agreed 2026-12-27. The language decisions are in NIDO_DESIGN.md, "Packages" (per-file imports, globals assigned across packages), "Declarations" (globals, their initialization order, and unused variables), "Printing" (structs from other packages) and "Compiler messages" (warnings, file paths and the order of messages).
+
+**In scope:** a program of several files and packages, loaded by the loader (part 4): every `.nido` file directly in a folder, one scope per package, per-file imports of project folders, prefixed names (`combat.NewPlayer`), in types too (`^combat.Player`, `new combat.Player{}`), import names that clash, import cycles and the name clash between a type and a subpackage; each package's types in its own namespace and its procs and globals on its own class; privacy across packages, including literals of structs with private fields; global variables (`:=` and `::`), set up by each package's `__init()` in dependency order, with initialization cycles reported; assigning and lending another package's globals; printing structs from other packages; distinct types made from another package's struct, whose private fields are there but can't be used by name, as in Go; messages that carry their file; and warnings, with the first three (an unused variable, an unused import, shadowing a built-in type name).
+
+**Not in scope:** `lib:` libraries (designed in NIDO_DESIGN.md, "Packages", but not yet given a milestone; to place at the plan review after this one); `core:` packages written in Nido (9a); interface calls and proc values in the initialization-order analysis (9a, 10); a flag that turns warnings into errors (later).
+
+**Build order,** one commit each, tests first:
+
+1. Messages carry their file, relative to where `nido` runs, and come in the agreed order; `class`, `foreign` and `readonly` become keywords
+2. Several files in one package, with per-file imports
+3. Global variables and each package's `__init()`, in dependency order
+4. Packages: imports of project folders, prefixed names (type names included, which the parser can't read yet), namespaces and classes, import cycles, privacy, and other packages' globals
+5. Printing structs from other packages
+6. Distinct types made from another package's struct
+7. Warnings: unused variables and imports, and shadowing a built-in type name
+8. The example and the docs
+
+**Target program,** `examples/arena`:
+
+```
+examples/arena/
+	main.nido
+	combat/player.nido
+	combat/rules.nido
+	score/score.nido
+```
+
+```odin
+// combat/rules.nido
+MaxHp := baseHp * 2      // a global set up from one declared after it
+Hits := 0
+baseHp :: 50             // private to combat
+damage :: 15
+```
+
+```odin
+// combat/player.nido
+Player :: struct
+	Name: string
+	hp:   int
+;
+
+NewPlayer :: proc(name: string) -> ^Player
+	return new {Name = name, hp = MaxHp}
+;
+
+Player.Attack :: proc(target: ^Player)
+	target.hp -= damage
+	Hits += 1
+;
+
+Player.HP :: func -> int => self.hp
+```
+
+```odin
+// score/score.nido
+import "combat"
+
+Total := 0
+
+Record :: proc(p: ^combat.Player)
+	Total += p.HP()
+;
+```
+
+```odin
+// main.nido
+import "core:fmt"
+import "combat"
+import "score"
+
+Main :: proc()
+	tausy := combat.NewPlayer("Tausy")
+	sam := combat.NewPlayer("Sam")
+	tausy.Attack(sam)
+	sam.Attack(tausy)
+	tausy.Attack(sam)
+	score.Record(tausy)
+	score.Record(sam)
+	fmt.Println(tausy.Name, tausy.HP(), sam.Name, sam.HP())
+	fmt.Println(combat.MaxHp, combat.Hits, score.Total)
+	fmt.Println(sam^)
+;
+```
+
+It must print:
+
+```
+Tausy 85 Sam 70
+100 3 155
+combat.Player{Name = "Sam", hp = 70}
+```
+
 ### Milestone 8: .NET bindings (planned)
 
 Agreed 2026-12-27, ahead of milestones 6 to 7b; the language decisions are in NIDO_DESIGN.md, ".NET bindings" and ".NET interop and CIL mapping". It comes after packages (6), because a binding is a package, and after sequences and enums (7a, 7b), so bindings can use them from the start.
@@ -579,7 +676,7 @@ Main :: proc()
 ;
 ```
 
-A seeded `Random` gives the same numbers on every run, so its `expected.txt` stays fixed.
+A seeded `Random` gives the same numbers on every run, so its `expected.txt` stays fixed (`New(42)` then `Next(1, 101)` gives 67 on .NET 10). .NET doesn't promise the same numbers in a later version, so moving to one may change it.
 
 **The first binding, `System`** (`<nido>/dotnet/System/`):
 
@@ -591,9 +688,15 @@ A seeded `Random` gives the same numbers on every run, so its `expected.txt` sta
 
 It covers a namespace spread over two assemblies, a static class, an instance class, an enum, constructors, groups, `func`s, properties, constants, an array parameter and an `&` for an `out` parameter. Colors and keyboard input don't fit an `expected.txt`, so `ReadLine`, `Clear`, `ResetColor`, `Title` and `ForegroundColor` are covered by the checker's and emitter's tests instead. So are .NET structs and read-only properties, which `System` doesn't use yet, through a binding folder of the tests' own, found through `NIDO_ROOT`.
 
-**In scope:** finding `<nido>/dotnet/` and loading a binding as a package; `foreign` blocks and their assemblies, with an `.assembly extern` written for each assembly a program uses (today these are fixed text); `class`, `struct` and `enum` declarations; static and instance members as `proc`s, `func`s and groups, with `= "Name"`; constructors with `new`; properties, with `readonly`; constants; `&` for `ref` and `out`; .NET array parameters and results; procedure groups in bindings, with the agreed matching rules; aliases of .NET types (`Builder as Text.StringBuilder`); `class`, `foreign` and `readonly` as keywords; and the errors for binding-only syntax used elsewhere.
+**In scope:** finding `<nido>/dotnet/` and loading a binding as a package; `foreign` blocks and their assemblies, with an `.assembly extern` written for each assembly a program uses (today these are fixed text); `class`, `struct` and `enum` declarations; static and instance members as `proc`s, `func`s and groups, with `= "Name"`; constructors with `new`; properties, with `readonly`; constants; `&` for `ref` and `out`; .NET array parameters and results; procedure groups in bindings, with the agreed matching rules; aliases of .NET types (`Builder as Text.StringBuilder`); bindings that import each other in a cycle; a test that checks every type and member the shipped bindings declare against .NET; and the errors for binding-only syntax used elsewhere.
 
 **Not in scope:** members of `string` and other built-in types beyond the static ones (an open question in NIDO_DESIGN.md); printing .NET values with `fmt.Println`, except enums, which print their name like Nido's; `try` (9b); procedure groups in ordinary code (10); base classes, generics, indexers and `in` parameters (possible future features).
+
+**Tested by hand** (2026-12-27, with ilasm and .NET 10):
+
+- An `.assembly extern` needs only the assembly's name, no version or key, so `foreign "System.Console"` says enough.
+- An inherited method can be called through the derived class (`StringWriter::WriteLine`, declared on `TextWriter`), so a binding can list inherited members without naming the base class.
+- A member that doesn't exist still assembles, and fails only when the code calling it runs (`MissingMethodException`). That is why the bindings need a test of their own.
 
 **Still to settle when the milestone starts:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array, NIDO_DESIGN.md "Slices, maps and fixed arrays").
 
