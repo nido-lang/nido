@@ -1,0 +1,7 @@
+import "combat"
+
+Total := 0
+
+Record :: proc(p: ^combat.Player)
+	Total += p.HP()
+;

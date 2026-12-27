@@ -10,7 +10,7 @@ Main :: proc()
 ;
 ```
 
-**Status:** milestones 1 to 5b of 10 are done (5, 7 and 9 come in parts). Programs compile to .NET 10 and run, with: every number type (`int`, `i8`–`i64`, `u8`–`u64`, `f32`, `f64`), `bool` and `string`; arithmetic, bitwise, comparison and logical operators, the conditional expression `a ? b : c` and conversions such as `f64(x)`; variables (`:=`, `::`, `=`, `+=` and the like, typed declarations), constants and `zero`; control flow: `if`/`else if`/`else`, `for` loops (with a condition, forever, or over a range with `step`), `break`, `again`, labels, and setup declarations (`if x := f(), x > 10`); procs and `func`s with parameters and results (several, named or not), `=>` bodies and return type inference; declarations and assignments with several names and `_`; structs as plain values, with fields, literals (`Date{2026, 12, 22}`, `Date{Year = 2026}`, or `{2026, 12, 22}` where the type is known), `==` and methods with `self`; references to structs (`^T`, `new Player{}`, `new(Player)`, `nil`, `p^`) shared between variables; `&` parameters that change the caller's variable (`move(&p, 1, 2)`); aliases (`Score as int`) and distinct types (`HP as distinct int`) with methods of their own; and `fmt.Println` with any of these values, structs and references included. A program crash prints the error and exits with code 2. Several files and packages come next, then sequences, maps and enums, then .NET bindings (`dotnet:` imports); the rest of the design follows milestone by milestone (see [COMPILER_DESIGN.md](COMPILER_DESIGN.md), "Development plan").
+**Status:** milestones 1 to 6 of 10 are done (5, 7 and 9 come in parts). Programs compile to .NET 10 and run, with: every number type (`int`, `i8`–`i64`, `u8`–`u64`, `f32`, `f64`), `bool` and `string`; arithmetic, bitwise, comparison and logical operators, the conditional expression `a ? b : c` and conversions such as `f64(x)`; variables (`:=`, `::`, `=`, `+=` and the like, typed declarations), constants and `zero`; control flow: `if`/`else if`/`else`, `for` loops (with a condition, forever, or over a range with `step`), `break`, `again`, labels, and setup declarations (`if x := f(), x > 10`); procs and `func`s with parameters and results (several, named or not), `=>` bodies and return type inference; declarations and assignments with several names and `_`; structs as plain values, with fields, literals (`Date{2026, 12, 22}`, `Date{Year = 2026}`, or `{2026, 12, 22}` where the type is known), `==` and methods with `self`; references to structs (`^T`, `new Player{}`, `new(Player)`, `nil`, `p^`) shared between variables; `&` parameters that change the caller's variable (`move(&p, 1, 2)`); aliases (`Score as int`) and distinct types (`HP as distinct int`) with methods of their own; programs of several files and packages (`import "combat"`, then `combat.NewPlayer("Sam")`), with lowercase names private to their package; global variables, set up in the order they need each other; warnings for unused variables and imports; and `fmt.Println` with any of these values, structs and references included. A program crash prints the error and exits with code 2. Sequences come next, then maps and enums, then .NET bindings (`dotnet:` imports); the rest of the design follows milestone by milestone (see [COMPILER_DESIGN.md](COMPILER_DESIGN.md), "Development plan").
 
 ## Documents
 
@@ -60,23 +60,23 @@ odin build src/nido -out:nido
 
 ## Using it
 
-A program is a folder of `.nido` files, one of which has a `Main` proc. The files share everything declared at their top level, and each one imports what it uses. The program takes its name from the folder: `hello-world/` becomes `HelloWorld`.
+A program is a folder of `.nido` files, one of which has a `Main` proc. The files share everything declared at their top level, and each one imports what it uses. A folder inside it is a package of its own, which files import by its path from the program's folder: `import "combat/effects"`. Names that start with an uppercase letter can be used from other packages. The program takes its name from the folder: `hello-world/` becomes `HelloWorld`.
 
 ```sh
 ./nido run hello-world     # build, then run with dotnet
 ./nido build hello-world   # writes hello-world/build/HelloWorld.dll
-./nido check hello-world   # report errors only; writes nothing
+./nido check hello-world   # report errors and warnings only; writes nothing
 ./nido emit hello-world    # writes the .il and .runtimeconfig.json, without ilasm
 ./nido emit --print hello-world   # prints the IL instead of writing files
 ```
 
 A built program is a `.dll` plus a `.runtimeconfig.json`, run with `dotnet hello-world/build/HelloWorld.dll`.
 
-Errors are printed as `file:line:column: error: message`.
+Errors are printed as `file:line:column: error: message`, and warnings, which don't stop a build, as `file:line:column: warning: message`.
 
 ## Examples
 
-[examples/](examples/) holds small programs showing what Nido can do so far, and is updated as the language grows. Each example is a folder with its `.nido` file and an `expected.txt` holding exactly what it prints. The driver's tests build and run every example and compare the output, so adding one needs no test code. An example without `expected.txt` fails the tests.
+[examples/](examples/) holds small programs showing what Nido can do so far, and is updated as the language grows. Each example is a folder with its `.nido` files and an `expected.txt` holding exactly what it prints. The driver's tests build and run every example and compare the output, so adding one needs no test code. An example without `expected.txt` fails the tests.
 
 ## Running the tests
 

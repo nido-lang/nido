@@ -5,6 +5,7 @@
 /assembler
 /driver
 /checker
+/loader
 /nido
 *.exe
 *.pdb

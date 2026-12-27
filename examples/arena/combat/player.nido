@@ -1,0 +1,15 @@
+Player :: struct
+	Name: string
+	hp:   int
+;
+
+NewPlayer :: proc(name: string) -> ^Player 
+	=> new {Name = name, hp = MaxHp}
+
+
+Player.Attack :: proc(target: ^Player)
+	target.hp -= damage
+	Hits += 1
+;
+
+Player.HP :: func -> int => self.hp

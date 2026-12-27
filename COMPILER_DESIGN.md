@@ -55,7 +55,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes (done) |
 | 5a | Structs as plain values: declarations, literals (`Point{1, 2}`, `Point{}`), fields, methods with `self` | A bank account (done) |
 | 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct` of built-in types and Nido structs) | A small game with shared players and a distinct type (done) |
-| 6 | Multiple files and packages: the loader (part 4); privacy across packages (capitalized types, fields and methods are visible to other packages, lowercase ones aren't); global variables, set up by each package's `__init()` in dependency order; distinct types made from another package's struct; warnings, with the first (shadowing a built-in type name); deciding about unused variables | A multi-package project |
+| 6 | Multiple files and packages: the loader (part 4); privacy across packages (capitalized types, fields and methods are visible to other packages, lowercase ones aren't); global variables, set up by each package's `__init()` in dependency order; distinct types made from another package's struct; warnings: unused variables and imports, and hiding a built-in type's name | An arena in three packages (done) |
 | 7a | Slices and fixed arrays; `rune`, and turning runes back into a `string`; `len`, `append`, `min`, `max`; loops over strings and slices; `u8"…"` strings; lending array elements (`&a[3]`) and arrays of references; deciding about distinct slices | A Caesar cipher |
 | 7b | Maps and loops over them, enums and `.Name`, `switch` (with setups); deciding about distinct maps and `distinct bool` | Word count |
 | 8 | **.NET bindings** (parts 5 and 6), complete: `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, .NET classes, structs and enums, static and instance members, procedure groups for overloads, `New` constructors, properties, constants, `&` for `ref` and `out`, .NET methods that take or return arrays, aliases of .NET types; the first binding, `System` | A number-guessing program (see "Milestone 8: .NET bindings") |
@@ -543,11 +543,11 @@ true nil true 1
 14 124
 ```
 
-### Milestone 6: several files and packages
+### Milestone 6: several files and packages (done)
 
-Agreed 2026-12-27. The language decisions are in NIDO_DESIGN.md, "Packages" (per-file imports, globals assigned across packages), "Declarations" (globals, their initialization order, and unused variables), "Printing" (structs from other packages) and "Compiler messages" (warnings, file paths and the order of messages).
+Agreed and finished 2026-12-27; the program is [examples/arena](examples/arena/main.nido). The language decisions are in NIDO_DESIGN.md, "Packages" (per-file imports, globals assigned across packages), "Declarations" (globals, their initialization order, and unused variables), "Printing" (structs from other packages) and "Compiler messages" (warnings, file paths and the order of messages).
 
-**In scope:** a program of several files and packages, loaded by the loader (part 4): every `.nido` file directly in a folder, one scope per package, per-file imports of project folders, prefixed names (`combat.NewPlayer`), in types too (`^combat.Player`, `new combat.Player{}`), import names that clash, import cycles and the name clash between a type and a subpackage; each package's types in its own namespace and its procs and globals on its own class; privacy across packages, including literals of structs with private fields; global variables (`:=` and `::`), set up by each package's `__init()` in dependency order, with initialization cycles reported; assigning and lending another package's globals; printing structs from other packages; distinct types made from another package's struct, whose private fields are there but can't be used by name, as in Go; messages that carry their file; and warnings, with the first three (an unused variable, an unused import, shadowing a built-in type name).
+**In scope:** a program of several files and packages, loaded by the loader (part 4): every `.nido` file directly in a folder, one scope per package, per-file imports of project folders, prefixed names (`combat.NewPlayer`), in types too (`^combat.Player`, `new combat.Player{}`), import names that clash, import cycles and the name clash between a type and a subpackage; each package's types in its own namespace and its procs and globals on its own class; privacy across packages, including literals of structs with private fields; global variables (`:=` and `::`), set up by each package's `__init()` in dependency order, with initialization cycles reported; assigning and lending another package's globals; printing structs from other packages; distinct types made from another package's struct, whose private fields are there but can't be used by name, as in Go; messages that carry their file; and warnings, with the first three (an unused variable, an unused import, hiding a built-in type's name).
 
 **Not in scope:** `lib:` libraries (designed in NIDO_DESIGN.md, "Packages", but not yet given a milestone; to place at the plan review after this one); `core:` packages written in Nido (9a); interface calls and proc values in the initialization-order analysis (9a, 10); a flag that turns warnings into errors (later).
 
@@ -562,7 +562,7 @@ Agreed 2026-12-27. The language decisions are in NIDO_DESIGN.md, "Packages" (per
 7. Warnings: unused variables and imports, and shadowing a built-in type name
 8. The example and the docs
 
-**Target program,** `examples/arena`:
+**Target program,** now `examples/arena`:
 
 ```
 examples/arena/

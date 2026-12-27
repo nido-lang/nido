@@ -1667,15 +1667,7 @@ check_example :: proc(t: ^testing.T, name, path: string) {
 	}
 	defer os.remove_all(parent)
 	dir := strings.concatenate({parent, "/", name}, context.temp_allocator)
-	testing.expect(t, os.make_directory(dir) == nil, "make example dir")
-	files, _ := os.read_all_directory_by_path(path, context.temp_allocator)
-	for f in files {
-		if f.type == .Regular && strings.has_suffix(f.name, ".nido") {
-			data, _ := os.read_entire_file(f.fullpath, context.temp_allocator)
-			copy_path := strings.concatenate({dir, "/", f.name}, context.temp_allocator)
-			testing.expect(t, os.write_entire_file(copy_path, data) == nil, "copy example file")
-		}
-	}
+	copy_sources(t, path, dir)
 
 	result := build(dir, context.temp_allocator)
 	for d in result.diagnostics {
@@ -1693,6 +1685,22 @@ check_example :: proc(t: ^testing.T, name, path: string) {
 	testing.expectf(t, state.exit_code == 0, "example %s: exit code %d, stderr: %s", name, state.exit_code, string(stderr))
 	got := without_carriage_returns(string(stdout))
 	testing.expectf(t, got == expected, "example %s: output differs\n--- got ---\n%s--- want ---\n%s", name, got, expected)
+}
+
+// copy_sources copies a folder's .nido files, and those of the folders in it,
+// into a new folder `to`.
+copy_sources :: proc(t: ^testing.T, from, to: string) {
+	testing.expect(t, os.make_directory(to) == nil, "make example dir")
+	files, _ := os.read_all_directory_by_path(from, context.temp_allocator)
+	for f in files {
+		copy_path := strings.concatenate({to, "/", f.name}, context.temp_allocator)
+		if f.type == .Directory {
+			copy_sources(t, f.fullpath, copy_path)
+		} else if f.type == .Regular && strings.has_suffix(f.name, ".nido") {
+			data, _ := os.read_entire_file(f.fullpath, context.temp_allocator)
+			testing.expect(t, os.write_entire_file(copy_path, data) == nil, "copy example file")
+		}
+	}
 }
 
 // without_carriage_returns removes \r, so expected.txt files saved with
@@ -2564,9 +2572,8 @@ warnings_do_not_stop_a_build :: proc(t: ^testing.T) {
 @(test)
 examples_have_no_warnings :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	root := #directory + "/../../examples"
-	entries, err := os.read_all_directory_by_path(root, context.temp_allocator)
-	testing.expectf(t, err == nil && len(entries) > 0, "can't read %s: %v", root, err)
+	entries, err := os.read_all_directory_by_path(EXAMPLES_DIR, context.temp_allocator)
+	testing.expectf(t, err == nil && len(entries) > 0, "can't read %s: %v", EXAMPLES_DIR, err)
 	for entry in entries {
 		if entry.type != .Directory {
 			continue
