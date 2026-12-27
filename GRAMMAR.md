@@ -386,12 +386,14 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 7a, sequences:** slice and fixed-array types and literals, and `for v, i in x` over strings and slices.
-- **Milestone 7b, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
+- **Milestone 7a, slices and text:** slice types and literals, indexing and slicing (`s[3]`, `s[1:3]`), and `for v, i in x` over strings and slices.
+- **Milestone 7b, fixed arrays:** fixed-array types and literals, and `u8"…"` strings.
+- **Milestone 7c, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
 - **Milestone 8, .NET bindings:** `foreign "Assembly"` blocks; `class`, `struct` and `enum` declarations inside them; the `static`, `readonly` and `new` modifiers before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10. The forms are in NIDO_DESIGN.md, ".NET bindings".
 - **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup), `x.(T)`, and variadic parameters (`..args`).
 - **Milestone 9b, errors:** `or_return`, `or_else`, `try` and `defer`.
 - **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`) in ordinary code.
+- **Milestone 11a, generic procs:** `$T` in a parameter's type, and `where` before the body.
 
 ## Open questions
 

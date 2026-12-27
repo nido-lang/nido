@@ -7,7 +7,7 @@ Design as of Dec 15, 2026. Author: Tausy.
 - **Nido** (NEE-doh) is a new programming language: Odin-style syntax, its own semantics, compiled to CIL and run on .NET. The name is Spanish/Italian for "nest" and "Odin" spelled backwards.
 - **Source file extension:** `.nido`. Repos: `github.com/nido-lang/nido` is the main repo, where issues, pull requests, CI and releases live; `codeberg.org/nido-lang/nido` is a read-only mirror of it. GitHub is the main home because GitHub Actions can build and test on Linux, Windows and macOS, which per-platform releases need.
 - **The compiler is written in Odin.** It reads no .NET metadata: .NET is reached only through bindings that ship with Nido (see ".NET bindings"). There is no runtime library.
-- **Everything below is decided** unless it appears under "Possible future features" or "Open questions." Don't reintroduce rejected options: braces for blocks, `Result` types or exceptions for Nido errors, `using`, tagged unions (deferred), writing your own generics (deferred), C#-facing exports (deferred), a retargetable backend, or calling .NET members that no binding declares (reading .NET metadata was replaced by bindings on 2026-12-27).
+- **Everything below is decided** unless it appears under "Possible future features" or "Open questions." Don't reintroduce rejected options: braces for blocks, `Result` types or exceptions for Nido errors, `using`, tagged unions (deferred), writing your own generic types (deferred; generic procs are milestone 11a), C#-facing exports (deferred), a retargetable backend, or calling .NET members that no binding declares (reading .NET metadata was replaced by bindings on 2026-12-27).
 - **Companion docs:** [GRAMMAR.md](GRAMMAR.md) is the formal grammar (full lexical grammar, syntax growing per milestone); [COMPILER_DESIGN.md](COMPILER_DESIGN.md) is how the compiler is split and built.
 - **Status:** milestones 1 to 6 are done: the pipeline runs end to end (loader, lexer, parser, checker, emitter, `ilasm`, `dotnet`) for values of every built-in type, operators, conversions, variables, constants, `zero`, `if` and every `for` form with `break`, `again` and labels, setup declarations, procs and `func`s with parameters and results (several, named or not), `=>` bodies, declarations with several names, `_`, structs as plain values (fields, literals, `==`, methods with `self`, and literals that take their type from their surroundings), references (`^T`, `new`, `nil`, `p^`), `&` parameters, aliases and distinct types (`as`), global variables, programs of several files and packages, warnings, and `fmt.Println`. What it can do, its temporary shortcuts and the next stages are in [COMPILER_DESIGN.md](COMPILER_DESIGN.md); [README.md](README.md) covers building and using it, and [examples/](examples/) holds tested example programs. Next comes milestone 7a, sequences; .NET bindings follow in milestone 8, once sequences and enums exist.
 
@@ -221,7 +221,7 @@ Main :: proc()
 
 ### Libraries
 
-Agreed 2026-12-27, for milestone 9d. It replaces the earlier `lib:` collection, where libraries were copied into the project. A library is a Git repository of Nido source, imported by where it lives:
+Agreed 2026-12-27, for milestone 11c. It replaces the earlier `lib:` collection, where libraries were copied into the project. A library is a Git repository of Nido source, imported by where it lives:
 
 ```odin
 import "github:tausy/mylib"            // github.com/tausy/mylib
@@ -348,7 +348,7 @@ SetColor(.Green)
 
 **Slices, maps and fixed arrays**
 
-- **Slices `[]T` work like Go's.** A slice is a small handle (backing array, start, length, capacity) compiled to a Nido struct. `append(s, x)` grows it, `s[1:3]` is a view of the same memory, and copying a slice copies the handle, so both see the same elements. As in Go, two slices share memory until one grows. `&s[3]` and `s[3].Heal(5)` work on the real element.
+- **Slices `[]T` work like Go's.** A slice is a small handle (backing array, start, length, capacity) compiled to a generic .NET struct, so that generic procs can take a slice of any type. `append(s, x)` grows it, `s[1:3]` is a view of the same memory, and copying a slice copies the handle, so both see the same elements. As in Go, two slices share memory until one grows. `&s[3]` and `s[3].Heal(5)` work on the real element.
 - **Maps are built in, with Go's syntax and behavior**, compiled to .NET's `Dictionary`: `ages := map[string]int{"tausy" = 30}`, `ages["sam"] = 25`, a missing key gives zero, `a, ok := ages["sam"]`, `delete(ages, "sam")`, `for name, age in ages`. A map is a handle, so copying it shares the data. `ages["x"].hp = 5` on a map of structs is an error, as in Go (see "A struct from a .NET call is a copy"). The compiler generates fast equality and hashing for Nido structs so they work as keys.
 - **Fixed arrays `[N]T`** are plain values, like structs: `a := b` copies every element, `::` freezes them, and `==` compares elements. They are stored inline, with no separate heap object, using .NET's inline arrays (.NET 8+). Indexing is bounds-checked, and a constant out-of-range index is a compile error. `&a[2]` and `a[2].Heal(5)` work on the real element. **Slicing a fixed array (`a[:]`) is a compile error**, because a slice points into a heap array and could only be a copy, which Go code wouldn't expect; `slice_of(a)` makes the copy explicitly.
 
@@ -513,23 +513,26 @@ s: Shape = c        // no "implements" needed
 
 ## Generics
 
-The first version lets you use .NET's generic types but not write your own, the way Go worked before 1.18. Writing generics is under "Possible future features."
+**Generic procs** arrive in milestone 11a (agreed 2026-12-27), just before the standard library, which needs them: `slices.Sort(players, …)` has to take a slice of a type the library doesn't know. **Generic types** of your own, such as `Stack($T)`, are under "Possible future features", with the details of both.
+
+- **`$T` in a parameter's type means "any type",** as in Odin: `Reverse :: proc(items: []$T)`. A call names no type: `Reverse(players)` takes it from the argument.
+- **To settle in 11a:** how a proc requires `==`, `<` or arithmetic of its `T` (the `where` sketch under "Possible future features"), how a generic proc fits in a procedure group, and whether methods can be generic.
 
 - **Using .NET generics** waits for generic bindings (see "Possible future features"). Their syntax is kept: Odin-style parameters, `coll.List(string)` and `coll.Dictionary(string, int)`.
-- **Instead of writing generic procs**, write one per type and join them with a procedure group: `Max :: proc{MaxInt, MaxF64}`, so callers still write `Max(a, b)`.
-- **`$` and `where` are reserved** so that writing generics can be added later without breaking existing code.
+- **Until then**, write one proc per type and join them with a procedure group (in ordinary code from milestone 10): `Max :: proc{MaxInt, MaxF64}`, so callers still write `Max(a, b)`.
+- **`$` and `where` are reserved** so that adding generics breaks no existing code.
 
 ## Strings
 
 Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and from .NET at no cost, with Odin-style tools on top.
 
 - **Rune loops:** `for r in s` iterates real characters (runes), decoded using .NET's built-in `Rune` type.
-- **`len(s)`** counts UTF-16 units, and the docs say so plainly. `len` is the official way to get a length, for strings, slices, maps and fixed arrays alike; it works inside `func`s and treats the hidden `null` string as empty. A string's .NET members, such as `Length` and `ToUpper`, are reachable once the `System` binding declares them (how is an open question, below); `Length` is a .NET property, so it can't be used in a `func`. There is no lowercase `.length`.
+- **`len(s)`** counts UTF-16 units, and the docs say so plainly. `len` is the official way to get a length, for strings, slices, maps and fixed arrays alike; it works inside `func`s and treats the hidden `null` string as empty. A string's .NET members, such as `Length` and `ToUpper`, are called through the .NET type once the `System` binding declares them (`System.String.ToUpper(s)`; see ".NET bindings"); `Length` is a .NET property, so it can't be used in a `func`. There is no lowercase `.length`.
 - **Byte-level work** uses `[]u8` with a `utf8` package built on .NET's UTF-8 encoder, and `u8"..."` literals for UTF-8 byte data.
 - **`\xHH` in a string literal is the character U+00HH**, not a raw byte, because a Nido `string` holds characters (`"\xe9"` is `"é"`). In a `u8"..."` literal it is a byte.
 - Ported Go code that slices strings by byte position needs to move to `[]u8` or rune loops.
 - **`+` joins strings** (`"Hello, " + name`), as in Go. `==` and `!=` compare strings exactly, character by character; `<`, `<=`, `>` and `>=` order them by character code (CIL `String.CompareOrdinal`), never by the user's language settings.
-- **A string is never `nil`.** `string` is a plain value, so `s == nil` is a compile error; check for empty with `s == ""`, `s == zero` or `len(s) == 0`. Underneath, a .NET string can be `null`: zeroed memory (`Player{}`, new arrays, `new Player{}`) leaves string fields `null`, and .NET methods such as `Console.ReadLine()` can return it. Nido treats that hidden `null` exactly as `""`: `len` gives 0, `==` treats them as equal, and concatenation, rune loops and printing all work. Calls to .NET string methods (`s.ToUpper()`) swap in `""` first. Strings passed to .NET are passed as is.
+- **A string is never `nil`.** `string` is a plain value, so `s == nil` is a compile error; check for empty with `s == ""`, `s == zero` or `len(s) == 0`. Underneath, a .NET string can be `null`: zeroed memory (`Player{}`, new arrays, `new Player{}`) leaves string fields `null`, and .NET methods such as `Console.ReadLine()` can return it. Nido treats that hidden `null` exactly as `""`: `len` gives 0, `==` treats them as equal, and concatenation, rune loops and printing all work. Calls to .NET string methods (`System.String.ToUpper(s)`) swap in `""` first. Strings passed to .NET are passed as is.
 
 ## Printing (`core:fmt`)
 
@@ -770,7 +773,7 @@ Main :: proc()
 
 - **`new(value)`,** as in Go 1.26: a box holding any value, made in one step. `q := new(Player(r^))` would replace the two-step `q := new(Player)` then `q^ = Player(r^)`, and once `^` works on more than structs, `new(5)` would make a `^int`. `new(T)` takes a type and `new(value)` a value, so adding it breaks no existing code.
 
-- **Writing generics:** Odin's syntax (`$T`, `typeid`, `where`), compiled to real CLR generics: one copy of the code, with the runtime filling in `T`.
+- **Generic types, and the sketch for generic procs** (which are milestone 11a, see "Generics"): Odin's syntax (`$T`, `typeid`, `where`), compiled to real CLR generics: one copy of the code, with the runtime filling in `T`.
   ```odin
   Stack :: struct($T: typeid)
   	items: ^List(T)
@@ -799,4 +802,4 @@ Main :: proc()
 
 ## Open questions
 
-- [ ] **Concurrency:** the direction for now (2026-12-27) is a standard library package, sketched as `core:task`, where starting work is an ordinary call taking a proc, with no new keyword and no `async`. A task always belongs to a group that waits for it (structured concurrency, as in Kotlin and Swift); there are no tasks on their own for now, and allowing them later breaks no code. A sketch: `g := task.Group()`, `defer g.Wait()`, `g.Start(proc() => load("cave"))`. It comes after milestone 10, since it needs proc values. Not final: other languages' models are being compared first. Still open: whether the compiler catches a group that is never waited for, what happens when a task fails, how tasks share data safely (locks first; running one `func` over many items is the safest case, since a `func` changes nothing), and channels, which need generics or a built-in type. Until then a program can only use what the .NET bindings cover.
+- [ ] **Concurrency:** the direction for now (2026-12-27) is a standard library package, sketched as `core:task`, where starting work is an ordinary call taking a proc, with no new keyword and no `async`. A task always belongs to a group that waits for it (structured concurrency, as in Kotlin and Swift); there are no tasks on their own for now, and allowing them later breaks no code. A sketch: `g := task.Group()`, `defer g.Wait()`, `g.Start(proc() => load("cave"))`. It is milestone 12, since it needs proc values and closures. Not final: other languages' models were compared on 2026-12-27, and this can still change before the milestone starts. Still open: whether the compiler catches a group that is never waited for, what happens when a task fails, how tasks share data safely (locks first; running one `func` over many items is the safest case, since a `func` changes nothing), and channels, which need generics or a built-in type. Until then a program can only use what the .NET bindings cover.
