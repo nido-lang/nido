@@ -722,7 +722,7 @@ From the throwaway experiment of 2026-12-21. A C# program using `System.Reflecti
 
 ## Where the code is
 
-Each part is a package under `src/`: `lexer`, `parser`, `ast`, `checker`, `emitter`, `assembler`, `driver`, and `nido` (the command). There is no loader yet. Each package has its tests next to it. `./test.sh` runs every suite (or the packages it is given) and exits with 1 if any fails; `odin test src/<package>` runs one.
+Each part is a package under `src/`: `lexer`, `parser`, `ast`, `checker`, `emitter`, `assembler`, `driver`, and `nido` (the command). There is no loader yet; the driver finds and reads the files. Each package has its tests next to it. `./test.sh` runs every suite (or the packages it is given) and exits with 1 if any fails; `odin test src/<package>` runs one.
 
 ## How it works today
 
@@ -730,7 +730,7 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 
 **Programs**
 
-- A program is a folder holding exactly one `.nido` file. The loader (part 4) lifts this in the next steps of milestone 6. Every position already carries its file's number, in the order the files are loaded, and the driver turns the number into a path and prints messages in order of file and position. The path is relative to the directory `nido` runs in when the program is inside it, and otherwise as it was given.
+- A program is one package: every `.nido` file directly in its folder, loaded in order of name. The files share their top level, and each file's imports are its own. All files are parsed before stopping at a syntax error, so one run reports those of every file. Other packages, and the loader (part 4), come in milestone 6, step 4. Every position already carries its file's number, in the order the files are loaded, and the driver turns the number into a path and prints messages in order of file and position. The path is relative to the directory `nido` runs in when the program is inside it, and otherwise as it was given.
 - The program's name comes from the folder name (`hello-world` → `HelloWorld`, NIDO_DESIGN.md "Packages"), and its output goes to `folder/build/`: `Name.il`, `Name.runtimeconfig.json` and `Name.dll`.
 - Each stage runs only if the one before it found no errors: syntax errors stop before the checker, and checker errors before the emitter, so one typo doesn't cause a cascade.
 

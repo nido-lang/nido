@@ -76,11 +76,11 @@ Helper :: enum u8 {
 	Quote,                              // a string in quotes, with escapes, inside a printed struct
 }
 
-// emit_file writes IL for a whole program. `name` is the program's
+// emit_package writes IL for a whole program: the files of its one package. `name` is the program's
 // PascalCase name, used for the assembly and the class (for example
 // "Hello" gives assembly Hello and class Hello). The program must have been
 // checked without errors. The IL is allocated with `allocator`.
-emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator := context.allocator) -> (il: string) {
+emit_package :: proc(files: []^ast.File, info: ^checker.Info, name: string, allocator := context.allocator) -> (il: string) {
 	e := Emitter {
 		b         = strings.builder_make(allocator),
 		info        = info,
@@ -103,16 +103,18 @@ emit_file :: proc(file: ^ast.File, info: ^checker.Info, name: string, allocator 
 	}
 	write_class_open(&e)
 	first := true
-	for decl in file.decls {
-		d, is_proc := decl.(^ast.Proc_Decl)
-		if !is_proc || d.receiver != nil {
-			continue // methods are written with their struct
+	for file in files {
+		for decl in file.decls {
+			d, is_proc := decl.(^ast.Proc_Decl)
+			if !is_proc || d.receiver != nil {
+				continue // methods are written with their struct
+			}
+			if !first {
+				strings.write_byte(&e.b, '\n')
+			}
+			first = false
+			write_method(&e, d)
 		}
-		if !first {
-			strings.write_byte(&e.b, '\n')
-		}
-		first = false
-		write_method(&e, d)
 	}
 	strings.write_byte(&e.b, '\n')
 	// Comparing a struct compares the structs inside it too. Written before

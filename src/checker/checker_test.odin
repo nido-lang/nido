@@ -15,7 +15,7 @@ check_src :: proc(t: ^testing.T, src: string, loc := #caller_location) -> (^ast.
 	for e in parse_errors {
 		testing.expectf(t, false, "src %q: parse error at %d:%d: %s", src, e.pos.line, e.pos.column, e.message, loc = loc)
 	}
-	info, errors := check_file(file)
+	info, errors := check_package({file})
 	return file, info, errors
 }
 
@@ -85,11 +85,11 @@ a_good_program :: proc(t: ^testing.T) {
 
 @(test)
 missing_main :: proc(t: ^testing.T) {
-	expect_error(t, "Greet :: proc()\n;", 1, 1)
-	expect_error(t, "", 1, 1)
+	expect_error(t, "Greet :: proc()\n;", 0, 0)
+	expect_error(t, "", 0, 0)
 	// A `main` gets the same error as no Main at all (NIDO_DESIGN.md,
 	// "Compiler messages").
-	expect_message(t, "main :: proc()\n;", 1, 1, "the program needs a `Main` proc to start from")
+	expect_message(t, "main :: proc()\n;", 0, 0, "the program needs a `Main` proc to start from")
 }
 
 @(test)

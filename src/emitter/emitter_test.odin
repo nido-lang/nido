@@ -168,11 +168,11 @@ emit_src :: proc(t: ^testing.T, src: string, loc := #caller_location) -> string 
 	for e in parse_errors {
 		testing.expectf(t, false, "src %q: parse error at %d:%d: %s", src, e.pos.line, e.pos.column, e.message, loc = loc)
 	}
-	info, check_errors := checker.check_file(file)
+	info, check_errors := checker.check_package({file})
 	for e in check_errors {
 		testing.expectf(t, false, "src %q: check error at %d:%d: %s", src, e.pos.line, e.pos.column, e.message, loc = loc)
 	}
-	return emit_file(file, info, "Hello")
+	return emit_package({file}, info, "Hello")
 }
 
 expect_il :: proc(t: ^testing.T, src, want: string, loc := #caller_location) {
@@ -208,8 +208,8 @@ program_name_sets_assembly_and_class :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
 	file, _ := parser.parse_file("Main :: proc()\n;")
-	info, _ := checker.check_file(file)
-	il := emit_file(file, info, "Demo")
+	info, _ := checker.check_package({file})
+	il := emit_package({file}, info, "Demo")
 	testing.expect(t, strings.contains(il, ".assembly 'Demo'\n"), "want `.assembly 'Demo'`")
 	testing.expect(t, strings.contains(il, ".module 'Demo.dll'\n"), "want `.module 'Demo.dll'`")
 	testing.expect(t, strings.contains(il, ".class public abstract sealed auto ansi 'Demo'\n"), "want class 'Demo'")

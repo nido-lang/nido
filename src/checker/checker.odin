@@ -383,16 +383,22 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 
 // --- Checking ---------------------------------------------------------------
 
+// A name that means something only in one file, such as an import's.
+File_Name :: struct {
+	file: int, // as in lexer.Pos
+	name: string,
+}
+
 Checker :: struct {
 	info:      ^Info,
 	errors:    ^[dynamic]Error,
 	allocator: mem.Allocator,
-	fmt_names: map[string]bool, // names core:fmt is imported as ("fmt" or an alias)
+	fmt_names: map[File_Name]bool, // names core:fmt is imported as ("fmt" or an alias), per file
 	pointers:  map[^Type]^Type, // `^T` for each `T`, made once so types compare by pointer
 	refs:      map[^Type]^Type, // `&T` for each `T`, for messages
 
 	universe:   ^Scope,          // the built-in names
-	file_scope: ^Scope,          // the file's top level
+	package_scope: ^Scope,       // the top level of every file in the package
 	scope:      ^Scope,          // the scope being checked
 	proc_decl:  ^ast.Proc_Decl,  // the proc being checked, if any
 	loops:      [dynamic]^ast.For_Stmt, // the loops around the statement being checked, outermost first
@@ -411,11 +417,12 @@ Checker :: struct {
 	distinct_structs: [dynamic]^Type, // distinct structs, whose fields are copied once their originals have theirs
 }
 
-// check_file checks a whole program. The results and error messages are
-// allocated with `allocator`; use an arena and free them all at once. If
-// there are errors, the results are incomplete and the program must not be
-// emitted.
-check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^Info, errors: [dynamic]Error) {
+// check_package checks a whole program: the files of its one package, which
+// share their top level, while each file's imports are its own. The results
+// and error messages are allocated with `allocator`; use an arena and free
+// them all at once. If there are errors, the results are incomplete and the
+// program must not be emitted.
+check_package :: proc(files: []^ast.File, allocator := context.allocator) -> (info: ^Info, errors: [dynamic]Error) {
 	errors = make([dynamic]Error, allocator)
 	info = new(Info, allocator)
 	info.types = make(map[rawptr]^Type, allocator)
@@ -438,7 +445,7 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 		info      = info,
 		errors    = &errors,
 		allocator = allocator,
-		fmt_names = make(map[string]bool, allocator),
+		fmt_names = make(map[File_Name]bool, allocator),
 		pointers  = make(map[^Type]^Type, allocator),
 		refs      = make(map[^Type]^Type, allocator),
 		resolving = make([dynamic]^Entity, allocator),
@@ -461,13 +468,17 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	}) {
 		declare(&c, c.universe, new_entity(&c, .Type, b.name, {}, b.type))
 	}
-	c.file_scope = new_scope(&c, c.universe)
-	c.scope = c.file_scope
+	c.package_scope = new_scope(&c, c.universe)
+	c.scope = c.package_scope
 
-	check_imports(&c, file)
-	collect_top_level(&c, file)
+	decls := make([dynamic]ast.Decl, allocator)
+	for file in files {
+		check_imports(&c, file)
+		append(&decls, ..file.decls[:])
+	}
+	collect_top_level(&c, decls[:])
 	// Aliases first, so every use of a type name finds its type.
-	for decl in file.decls {
+	for decl in decls {
 		if d, is_alias := decl.(^ast.Alias_Decl); is_alias {
 			if e := info.defs[d.name]; e != nil {
 				resolve_alias(&c, e)
@@ -486,19 +497,20 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	}
 	check_struct_cycles(&c)
 	// Methods, once every struct has its fields.
-	for decl in file.decls {
+	for decl in decls {
 		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && d.receiver != nil {
 			collect_method(&c, d)
 		}
 	}
-	for decl in file.decls {
+	for decl in decls {
 		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && !c.broken_methods[d] {
 			check_signature(&c, d)
 		}
 	}
 	main, has_main := info.procs["Main"]
 	if !has_main {
-		error_at(&c, lexer.Pos{line = 1, column = 1}, "the program needs a `Main` proc to start from")
+		// It could be in any file, so the error has no position.
+		error_at(&c, {}, "the program needs a `Main` proc to start from")
 	} else if len(main.params) > 0 {
 		error_at(&c, main.params[0].name.pos, "`Main` must have no parameters")
 	} else if len(main.results) > 0 {
@@ -508,14 +520,14 @@ check_file :: proc(file: ^ast.File, allocator := context.allocator) -> (info: ^I
 	}
 
 	// Top-level constants, in any order; each is resolved when first needed.
-	for decl in file.decls {
+	for decl in decls {
 		if d, is_var := decl.(^ast.Var_Decl); is_var && d.kind == .Constant {
 			if e := info.defs[d.names[0]]; e != nil {
 				resolve_constant(&c, e)
 			}
 		}
 	}
-	for decl in file.decls {
+	for decl in decls {
 		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && !c.broken_methods[d] {
 			check_proc(&c, d)
 		}
@@ -577,15 +589,20 @@ check_imports :: proc(c: ^Checker, file: ^ast.File) {
 		if imp.alias != nil {
 			name = imp.alias.name
 		}
-		c.fmt_names[name] = true
+		c.fmt_names[{imp.pos.file, name}] = true
 	}
 }
 
-// collect_top_level declares every proc and constant at the top level, so
-// they can be used before their declarations. Global variables aren't
+// is_fmt reports whether a name is one its file imports core:fmt as.
+is_fmt :: proc(c: ^Checker, name: ^ast.Ident) -> bool {
+	return File_Name{name.pos.file, name.name} in c.fmt_names
+}
+
+// collect_top_level declares every proc, type and constant at the package's
+// top level, so they can be used before their declarations and in every file. Global variables aren't
 // supported yet: they need the package's `__init()`.
-collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
-	for decl in file.decls {
+collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
+	for decl in decls {
 		switch d in decl {
 		case ^ast.Proc_Decl:
 			if d.receiver != nil {
@@ -593,7 +610,7 @@ collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
 			}
 			e := new_entity(c, .Proc, d.name.name, d.pos, nil)
 			e.proc_decl = d
-			if declare(c, c.file_scope, e) {
+			if declare(c, c.package_scope, e) {
 				c.info.procs[d.name.name] = d
 			}
 		case ^ast.Struct_Decl:
@@ -603,14 +620,14 @@ collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
 			t.decl = d
 			t.fields = make([dynamic]Field, c.allocator)
 			t.methods = make([dynamic]^ast.Proc_Decl, c.allocator)
-			if declare(c, c.file_scope, new_entity(c, .Type, d.name.name, d.pos, t)) {
+			if declare(c, c.package_scope, new_entity(c, .Type, d.name.name, d.pos, t)) {
 				append(&c.info.structs, t)
 			}
 		case ^ast.Alias_Decl:
 			// Its type is resolved once every top-level name is declared.
 			e := new_entity(c, .Type, d.name.name, d.pos, nil)
 			e.alias = d
-			if declare(c, c.file_scope, e) {
+			if declare(c, c.package_scope, e) {
 				c.info.defs[d.name] = e
 			}
 		case ^ast.Var_Decl:
@@ -621,7 +638,7 @@ collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
 			name := d.names[0]
 			e := new_entity(c, .Constant, name.name, name.pos, nil)
 			e.decl = d
-			if declare(c, c.file_scope, e) {
+			if declare(c, c.package_scope, e) {
 				c.info.defs[name] = e
 			}
 		}
@@ -633,7 +650,7 @@ collect_top_level :: proc(c: ^Checker, file: ^ast.File) {
 // method is reported and skipped.
 collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	c.broken_methods[d] = true
-	entity := lookup(c.file_scope, d.receiver.name)
+	entity := lookup(c.package_scope, d.receiver.name)
 	if entity == nil {
 		errorf(c, d.receiver.pos, "`%s` is not declared", d.receiver.name)
 		return
@@ -763,7 +780,7 @@ resolve_constant :: proc(c: ^Checker, e: ^Entity) {
 	e.resolving = true
 	append(&c.resolving, e)
 	saved_scope := c.scope
-	c.scope = c.file_scope
+	c.scope = c.package_scope
 
 	t, value, ok := check_declaration_value(c, e.decl)
 
@@ -812,7 +829,7 @@ resolve_alias :: proc(c: ^Checker, e: ^Entity) {
 	e.resolving = true
 	append(&c.resolving, e)
 	saved_scope := c.scope
-	c.scope = c.file_scope
+	c.scope = c.package_scope
 
 	t := resolve_type(c, e.alias.type)
 
@@ -899,7 +916,7 @@ check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		}
 		enter_proc(c, d)
 		assign_to(c, d.arrow, check_value_or_tuple(c, d.arrow), c.info.results[d])
-		c.scope = c.file_scope
+		c.scope = c.package_scope
 		c.proc_decl = nil
 		return
 	}
@@ -913,7 +930,7 @@ check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	if len(d.results) > 0 && !is_terminating_block(c, d.body) {
 		errorf(c, d.body.end, "missing `return` at the end of `%s`", proc_name(c, d))
 	}
-	c.scope = c.file_scope
+	c.scope = c.package_scope
 	c.proc_decl = nil
 }
 
@@ -922,7 +939,7 @@ check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 enter_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	c.info.locals[d] = make([dynamic]^Entity, c.allocator)
 	c.proc_decl = d
-	c.scope = new_scope(c, c.file_scope)
+	c.scope = new_scope(c, c.package_scope)
 	if t := c.info.receivers[d]; t != nil {
 		self := new_entity(c, .Variable, "self", d.pos, t)
 		self.is_self = true
@@ -1817,7 +1834,7 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 
 	case ^ast.Selector_Expr:
 		pkg, is_ident := callee.expr.(^ast.Ident)
-		if !is_ident || !(pkg.name in c.fmt_names) || lookup(c.scope, pkg.name) != nil {
+		if !is_ident || !is_fmt(c, pkg) || lookup(c.scope, pkg.name) != nil {
 			return check_method_call(c, call, callee)
 		}
 		if callee.field.name != "Println" {
@@ -2381,7 +2398,7 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		return t.elem
 
 	case ^ast.Selector_Expr:
-		if pkg, is_ident := n.expr.(^ast.Ident); is_ident && pkg.name in c.fmt_names {
+		if pkg, is_ident := n.expr.(^ast.Ident); is_ident && is_fmt(c, pkg) {
 			errorf(c, n.pos, "expected a value, got `%s.%s`", pkg.name, n.field.name)
 			return t_invalid
 		}

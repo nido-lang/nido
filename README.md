@@ -60,7 +60,7 @@ odin build src/nido -out:nido
 
 ## Using it
 
-A program is a folder holding one `.nido` file with a `Main` proc. The program takes its name from the folder: `hello-world/` becomes `HelloWorld`.
+A program is a folder of `.nido` files, one of which has a `Main` proc. The files share everything declared at their top level, and each one imports what it uses. The program takes its name from the folder: `hello-world/` becomes `HelloWorld`.
 
 ```sh
 ./nido run hello-world     # build, then run with dotnet

@@ -122,17 +122,19 @@ check_reports_errors_in_order :: proc(t: ^testing.T) {
 }
 
 @(test)
-finds_the_source_file :: proc(t: ^testing.T) {
+finds_the_source_files :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
 	// Other files and folders are ignored.
-	dir, parent := make_project(t, "hello", {{"hello.nido", HELLO}, {"notes.txt", "hi"}})
+	dir, parent := make_project(t, "hello", {{"rules.nido", ""}, {"hello.nido", HELLO}, {"notes.txt", "hi"}})
 	defer os.remove_all(parent)
 	os.make_directory(strings.concatenate({dir, "/build"}, context.temp_allocator))
 
-	path, problem := find_source_file(dir, context.temp_allocator)
+	paths, problem := find_source_files(dir, context.temp_allocator)
 	testing.expectf(t, problem == "", "unexpected problem: %s", problem)
-	testing.expectf(t, strings.has_suffix(path, "/hello.nido"), "got %q", path)
+	if testing.expectf(t, len(paths) == 2, "got %q", paths) {
+		testing.expectf(t, strings.has_suffix(paths[0], "/hello.nido") && strings.has_suffix(paths[1], "/rules.nido"), "want them by name, got %q", paths)
+	}
 }
 
 @(test)
@@ -141,15 +143,10 @@ source_file_problems :: proc(t: ^testing.T) {
 
 	none, p1 := make_project(t, "none", {{"readme.txt", "hi"}})
 	defer os.remove_all(p1)
-	_, problem := find_source_file(none, context.temp_allocator)
+	_, problem := find_source_files(none, context.temp_allocator)
 	testing.expect(t, problem != "", "want a problem when there is no .nido file")
 
-	two, p2 := make_project(t, "two", {{"a.nido", HELLO}, {"b.nido", HELLO}})
-	defer os.remove_all(p2)
-	_, problem = find_source_file(two, context.temp_allocator)
-	testing.expect(t, problem != "", "want a problem when there are two .nido files")
-
-	_, problem = find_source_file("/no/such/folder/anywhere", context.temp_allocator)
+	_, problem = find_source_files("/no/such/folder/anywhere", context.temp_allocator)
 	testing.expect(t, problem != "", "want a problem when the folder doesn't exist")
 }
 
@@ -307,11 +304,16 @@ build_and_run_hello_world :: proc(t: ^testing.T) {
 // dotnet. `ok` is false (and the test skipped, with a log message) when
 // ilasm or dotnet can't be found.
 run_program :: proc(t: ^testing.T, src: string, loc := #caller_location) -> (stdout, stderr: string, exit_code: int, ok: bool) {
+	return run_files(t, {{"prog.nido", src}}, loc)
+}
+
+// run_files does the same for a program of several files.
+run_files :: proc(t: ^testing.T, files: []File, loc := #caller_location) -> (stdout, stderr: string, exit_code: int, ok: bool) {
 	if _, found, _ := assembler.find_ilasm(context.temp_allocator); !found {
 		log.warn("skipped: Microsoft's ilasm was not found")
 		return
 	}
-	dir, parent := make_project(t, "prog", {{"prog.nido", src}})
+	dir, parent := make_project(t, "prog", files)
 	defer os.remove_all(parent)
 
 	result := build(dir, context.temp_allocator)
@@ -1485,6 +1487,77 @@ division_by_zero_panics :: proc(t: ^testing.T) {
 	testing.expectf(t, code == 2, "exit code %d, want 2", code)
 	testing.expectf(t, stdout == "before\n", "stdout %q", stdout)
 	testing.expectf(t, strings.has_prefix(stderr, "panic: System.DivideByZeroException"), "stderr %q", stderr)
+}
+
+// --- Several files ----------------------------------------------------------
+
+// expect_problems checks a program of several files and compares every
+// message, with paths relative to the program's folder.
+expect_problems :: proc(t: ^testing.T, files: []File, want: []string, loc := #caller_location) {
+	dir, parent := make_project(t, "prog", files)
+	defer os.remove_all(parent)
+
+	diags := check(dir, context.temp_allocator)
+	testing.expectf(t, len(diags) == len(want), "got %d messages, want %d: %v", len(diags), len(want), diags[:], loc = loc)
+	for d, i in diags {
+		got := strings.trim_prefix(format_diagnostic(d, context.temp_allocator), dir)
+		testing.expectf(t, i < len(want) && got == want[i], "message %d: got %q", i, got, loc = loc)
+	}
+}
+
+@(test)
+build_and_run_several_files :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	// Each file uses names declared in the others, whichever comes first, and
+	// imports core:fmt under a name of its own.
+	stdout, _, code, ok := run_files(t, {
+		{"a.nido", "import out \"core:fmt\"\n\nShow :: proc(p: Player)\n\tout.Println(p, p.Alive())\n;\n\nconst Start := Half * 2\n"},
+		{"main.nido", "import \"core:fmt\"\n\nMain :: proc()\n\tp := NewPlayer(\"Sam\")\n\tShow(p)\n\tp.Hit(200)\n\tShow(p)\n\tfmt.Println(Start)\n;\n"},
+		{"player.nido", "Player :: struct\n\tName: string\n\thp: HP\n;\n\nNewPlayer :: func(name: string) -> Player => {Name = name, hp = Start}\n\nHP as distinct int\n"},
+		{"rules.nido", "const Half := 50\n\nPlayer.Hit :: proc(n: HP)\n\tself.hp -= n\n;\n\nPlayer.Alive :: func -> bool => self.hp > 0\n"},
+	})
+	if !ok {
+		return
+	}
+	testing.expectf(t, code == 0, "exit code %d", code)
+	want := "Player{Name = \"Sam\", hp = 100} true\nPlayer{Name = \"Sam\", hp = -100} false\n100\n"
+	testing.expectf(t, stdout == want, "stdout %q", stdout)
+}
+
+@(test)
+problems_in_several_files :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	MAIN :: "Main :: proc()\n;\n"
+
+	// Syntax errors in every file are reported in one run, by file name.
+	expect_problems(t, {{"b.nido", "B proc()\n;\n"}, {"a.nido", "\nA proc()\n;\n"}}, {
+		"/a.nido:2:3: error: expected `::`, `:=`, `:` or `as` after `A`, got `proc`",
+		"/b.nido:1:3: error: expected `::`, `:=`, `:` or `as` after `B`, got `proc`",
+	})
+	// So are checker errors, wherever the checker meets them first.
+	expect_problems(t, {{"b.nido", "const B: int = \"x\"\n"}, {"a.nido", "Main :: proc()\n\tfoo()\n;\n"}}, {
+		"/a.nido:2:2: error: `foo` is not declared",
+		"/b.nido:1:16: error: expected an `int`, got a `string`",
+	})
+	// The files share one scope, whatever kind of thing is declared.
+	expect_problems(t, {{"a.nido", MAIN + "Limit :: struct\n;\n"}, {"b.nido", "\nconst Limit := 5\n"}}, {
+		"/b.nido:2:7: error: `Limit` is already declared",
+	})
+	expect_problems(t, {{"a.nido", MAIN}, {"b.nido", MAIN}}, {
+		"/b.nido:1:1: error: `Main` is already declared",
+	})
+	// An import, and its alias, belong to their own file.
+	expect_problems(t, {{"a.nido", "import \"core:fmt\"\n" + MAIN}, {"b.nido", "f :: proc()\n\tfmt.Println(1)\n;\n"}}, {
+		"/b.nido:2:2: error: `fmt` is not declared",
+	})
+	expect_problems(t, {{"a.nido", "import out \"core:fmt\"\n" + MAIN}, {"b.nido", "import \"core:fmt\"\nf :: proc()\n\tout.Println(1)\n;\n"}}, {
+		"/b.nido:3:2: error: `out` is not declared",
+	})
+	// `Main` can be in any file, so without one no file is named.
+	expect_problems(t, {{"a.nido", "f :: proc()\n;\n"}, {"b.nido", ""}}, {
+		": error: the program needs a `Main` proc to start from",
+	})
 }
 
 // --- Examples ---------------------------------------------------------------

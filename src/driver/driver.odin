@@ -6,6 +6,7 @@ import "core:slice"
 import "core:strings"
 import "core:unicode"
 import "../assembler"
+import "../ast"
 import "../checker"
 import "../emitter"
 import "../lexer"
@@ -67,30 +68,26 @@ program_name :: proc(folder: string, allocator := context.allocator) -> (name: s
 	return name, true
 }
 
-// find_source_file finds the program's one `.nido` file directly inside
-// `dir`. Milestone 1 builds a single file, so none or several is a problem,
-// returned as a message.
-find_source_file :: proc(dir: string, allocator := context.allocator) -> (path: string, problem: string) {
+// find_source_files finds a package's files: every `.nido` file directly
+// inside `dir`, in order of name. Finding none is a problem, returned as a
+// message.
+find_source_files :: proc(dir: string, allocator := context.allocator) -> (paths: []string, problem: string) {
 	entries, err := os.read_all_directory_by_path(dir, allocator)
 	if err != nil {
-		return "", fmt.aprintf("can't read the folder: %v", err, allocator = allocator)
+		return nil, fmt.aprintf("can't read the folder: %v", err, allocator = allocator)
 	}
 
-	found: [dynamic]string
-	found.allocator = allocator
+	found := make([dynamic]string, allocator)
 	for entry in entries {
 		if entry.type == .Regular && strings.has_suffix(entry.name, ".nido") {
-			append(&found, entry.name)
+			append(&found, join(dir, entry.name, allocator))
 		}
 	}
-
-	switch len(found) {
-	case 0:
-		return "", "no .nido file in this folder"
-	case 1:
-		return join(dir, found[0], allocator), ""
+	if len(found) == 0 {
+		return nil, "no .nido file in this folder"
 	}
-	return "", fmt.aprintf("this version of Nido builds one .nido file per program, but this folder has %d", len(found), allocator = allocator)
+	slice.sort(found[:])
+	return found[:], ""
 }
 
 // display_dir cleans up the program folder as it was given, so the paths built
@@ -221,7 +218,7 @@ report_at :: proc(diagnostics: ^[dynamic]Diagnostic, path, message: string) {
 }
 
 // compile runs the stages up to the emitter: it works out the program's
-// name, finds and reads its source file, parses it, checks it and emits IL.
+// name, finds and reads its source files, parses and checks them and emits IL.
 // Each stage runs only if the one before it found no errors, so one mistake
 // doesn't cause a cascade.
 @(private)
@@ -248,33 +245,39 @@ compile :: proc(program_folder: string, allocator := context.allocator) -> (name
 		return
 	}
 
-	src_path, problem := find_source_file(dir, allocator)
+	paths, problem := find_source_files(dir, allocator)
 	if problem != "" {
 		report(&diagnostics, dir, {}, problem)
 		return
 	}
-	data, read_err := os.read_entire_file(src_path, allocator)
-	if read_err != nil {
-		report(&diagnostics, src_path, {}, fmt.aprintf("can't read the file: %v", read_err, allocator = allocator))
+	// Every file is read and parsed before stopping, so one run reports the
+	// syntax errors of all of them.
+	files := make([dynamic]^ast.File, allocator)
+	for path, i in paths {
+		data, read_err := os.read_entire_file(path, allocator)
+		if read_err != nil {
+			report(&diagnostics, path, {file = i}, fmt.aprintf("can't read the file: %v", read_err, allocator = allocator))
+			continue
+		}
+		file, parse_errors := parser.parse_file(string(data), i, allocator)
+		for e in parse_errors {
+			report(&diagnostics, path, e.pos, e.message)
+		}
+		append(&files, file)
+	}
+	if len(diagnostics) > 0 {
 		return
 	}
 
-	file, parse_errors := parser.parse_file(string(data), allocator = allocator)
-	for e in parse_errors {
-		report(&diagnostics, src_path, e.pos, e.message)
-	}
-	if len(parse_errors) > 0 {
-		return
-	}
-
-	info, check_errors := checker.check_file(file, allocator)
+	info, check_errors := checker.check_package(files[:], allocator)
 	for e in check_errors {
-		report(&diagnostics, src_path, e.pos, e.message)
+		// An error without a position is about the program as a whole.
+		report(&diagnostics, dir if e.pos.line == 0 else paths[e.pos.file], e.pos, e.message)
 	}
 	if len(check_errors) > 0 {
 		return
 	}
 
-	il = emitter.emit_file(file, info, name, allocator)
+	il = emitter.emit_package(files[:], info, name, allocator)
 	return
 }
