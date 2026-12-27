@@ -1017,7 +1017,9 @@ collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		return
 	}
 	t := entity.type
-	if f, _ := find_field(t, d.name.name); f != nil {
+	// A field that is private to another package, in a distinct type of its
+	// struct, can't be seen here, so its name is free.
+	if f, _ := find_field(t, d.name.name); f != nil && !is_private_here(c, f.name, f.pos) {
 		errorf(c, d.name.pos, "`%s` already has a field `%s`", t.name, d.name.name)
 		return
 	}
@@ -2482,7 +2484,9 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 	}
 	m := find_method(t, name)
 	if m == nil {
-		if f, _ := find_field(t, name); f != nil {
+		if f, _ := find_field(t, name); f != nil && is_private_here(c, name, f.pos) {
+			report_private(c, callee.field.pos, name, package_of(c.info, f.pos))
+		} else if f != nil {
 			errorf(c, callee.field.pos, "expected a proc to call, got the field `%s.%s`", t.name, name)
 		} else {
 			errorf(c, callee.field.pos, "`%s` has no field or method `%s`", t.name, name)
@@ -3153,7 +3157,12 @@ check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 		return t_invalid
 	}
 	if is_private_here(c, f.name, f.pos) {
-		report_private(c, n.field.pos, f.name, package_of(c.info, f.pos))
+		// A distinct type's own method may have the field's name.
+		if m := find_method(t, f.name); m != nil && !is_private_here(c, f.name, m.pos) {
+			errorf(c, n.field.pos, "expected a value, got the method `%s.%s`", t.name, f.name)
+		} else {
+			report_private(c, n.field.pos, f.name, package_of(c.info, f.pos))
+		}
 		return t_invalid
 	}
 	return f.type

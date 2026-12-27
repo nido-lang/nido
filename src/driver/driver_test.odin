@@ -2460,7 +2460,7 @@ Place as distinct combat.Pos
 Bad as distinct combat.level
 
 Hero.Peek :: func -> int => self.hp
-Hero.hp :: func -> int => 1
+Hero.Zip :: func -> int => 1
 
 Main :: proc()
 	h := Hero{Name = "Sam"}
@@ -2517,7 +2517,6 @@ AsElite :: func(p: Player) -> Elite => Elite(p)
 	}, {
 		"/main.nido:6:17: error: `level` is private to the package `combat`",
 		"/main.nido:8:34: error: `hp` is private to the package `combat`",
-		"/main.nido:9:6: error: `Hero` already has a field `hp`",
 		"/main.nido:16:12: error: `Hero` has private fields, so it can't be filled in by position outside the package `combat`",
 		"/main.nido:17:12: error: `hp` is private to the package `combat`",
 		"/main.nido:18:7: error: `hp` is private to the package `combat`",
@@ -2576,4 +2575,41 @@ examples_have_no_warnings :: proc(t: ^testing.T) {
 			testing.expectf(t, false, "%s", format_diagnostic(d, context.temp_allocator))
 		}
 	}
+}
+
+@(test)
+methods_named_like_a_hidden_field :: proc(t: ^testing.T) {
+	// `Hero` holds combat's private field `hp`, which nothing here can see,
+	// so a method can have its name. combat still uses the field.
+	defer free_all(context.temp_allocator)
+	COMBAT :: "Player :: struct\n\tName: string\n\thp: int\n;\nNew :: func() -> Player => {\"Sam\", 7}\nPlayer.HP :: func -> int => self.hp\n"
+	HERO :: "import \"combat\"\nHero as distinct combat.Player\nHero.hp :: func -> int => combat.Player(self).HP() * 10\n"
+	expect_output(t, {
+		{"main.nido", "import \"core:fmt\"\nimport \"combat\"\nMain :: proc()\n\th := Hero(combat.New())\n\tr := new Hero{}\n\tr^ = h\n\tfmt.Println(h.hp(), r.hp(), h, combat.Player(h).HP())\n;\n"},
+		{"hero.nido", HERO},
+		{"combat/c.nido", COMBAT},
+	}, "70 70 Hero{Name = \"Sam\", hp = 7} 7\n")
+
+	// The name means the method; without one, the field is private. A field
+	// that can be seen still takes its name.
+	expect_problems(t, {
+		{"main.nido", "import \"combat\"\nPlain as distinct combat.Player\nHero.Name :: proc()\n;\nMain :: proc()\n;\nf :: proc(h: Hero, p: Plain)\n\t_ = h.hp\n\t_ = p.hp\n\tp.hp()\n\t_ = Hero{hp = 1}\n;\n"},
+		{"hero.nido", HERO},
+		{"combat/c.nido", COMBAT},
+	}, {
+		"/main.nido:3:6: error: `Hero` already has a field `Name`",
+		"/main.nido:8:8: error: expected a value, got the method `Hero.hp`",
+		"/main.nido:9:8: error: `hp` is private to the package `combat`",
+		"/main.nido:10:4: error: `hp` is private to the package `combat`",
+		"/main.nido:11:11: error: `hp` is private to the package `combat`",
+	})
+	// From a third package, both are private.
+	expect_problems(t, {
+		{"main.nido", "import \"heroes\"\nMain :: proc()\n\th := heroes.Hero{}\n\t_ = h.hp\n\t_ = h.hp()\n;\n"},
+		{"heroes/h.nido", HERO},
+		{"combat/c.nido", COMBAT},
+	}, {
+		"/main.nido:4:8: error: `hp` is private to the package `combat`",
+		"/main.nido:5:8: error: `hp` is private to the package `heroes`",
+	})
 }
