@@ -2320,3 +2320,218 @@ problems_with_imports :: proc(t: ^testing.T) {
 		"/b.nido:1:6: error: `z` is not declared",
 	})
 }
+
+@(test)
+build_and_run_printing_across_packages :: proc(t: ^testing.T) {
+	// A struct prints with its own package's name, not an import's alias,
+	// wherever it is printed and at any depth, private fields included. One
+	// from the root has no package's name, even when it is a distinct type of
+	// another package's struct.
+	defer free_all(context.temp_allocator)
+	expect_output(t, {
+		{"main.nido", `import "core:fmt"
+import k "combat"
+import "ui"
+
+Hero as distinct k.Player
+Champ as distinct Hero
+Boss as distinct k.Elite
+Place as distinct k.Pos
+Team :: struct
+	A: Hero
+	P: k.Pos
+	E: k.Empty
+	R: ^k.Player
+	Q: ^Hero
+;
+Hero.Loud :: func -> string => self.Name + "!"
+Hero.Rename :: proc(n: string)
+	self.Name = n
+;
+g: Hero
+
+Main :: proc()
+	p := k.New("Sam")
+	h := Hero(p)
+	fmt.Println(p, h)
+	ui.Show(p)
+	h.Rename("Max")
+	fmt.Println(h.Loud(), h == Hero(p), h != Hero(p), g == Hero{}, k.Player(h).HP())
+	fmt.Println(Champ(h), Boss(k.AsElite(p)), k.AsElite(p).Rank(), Champ(p) == Champ(Hero(p)))
+	t := Team{A = h, P = {1, 2}, R = new k.Player{Name = "R"}, Q = new Hero{Name = "Q"}}
+	fmt.Println(t, t.R, t.Q, t.E, Team{})
+	fmt.Println(Place{3, 4}, Place(t.P) == Place{1, 2}, new Place{X = 1})
+	r: ^k.Pos
+	fmt.Println(r)
+;
+`},
+		{"combat/c.nido", `Player :: struct
+	Name: string
+	hp: int
+	pos: Pos
+	boss: ^Player
+	lvl: level
+;
+Pos :: struct
+	X, Y: int
+;
+Empty :: struct
+;
+level as distinct int
+Elite as distinct Player
+Player.Heal :: proc(n: int)
+	self.hp += n
+;
+Player.HP :: func -> int => self.hp
+Elite.Rank :: func -> int => self.hp / 10
+New :: func(n: string) -> Player => {Name = n, hp = 50, lvl = 3}
+AsElite :: func(p: Player) -> Elite => Elite(p)
+`},
+		{"ui/u.nido", `import "core:fmt"
+import c "combat"
+Show :: proc(p: c.Player)
+	fmt.Println("ui", p, new c.Pos{1, 2}, c.Empty{})
+;
+`},
+	}, `combat.Player{Name = "Sam", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3} Hero{Name = "Sam", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3}
+ui combat.Player{Name = "Sam", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3} new combat.Pos{X = 1, Y = 2} combat.Empty{}
+Max! false true true 50
+Champ{Name = "Max", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3} Boss{Name = "Sam", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3} 5 true
+Team{A = Hero{Name = "Max", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3}, P = combat.Pos{X = 1, Y = 2}, E = combat.Empty{}, R = new combat.Player{...}, Q = new Hero{...}} new combat.Player{Name = "R", hp = 0, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 0} new Hero{Name = "Q", hp = 0, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 0} combat.Empty{} Team{A = Hero{Name = "", hp = 0, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 0}, P = combat.Pos{X = 0, Y = 0}, E = combat.Empty{}, R = nil, Q = nil}
+Place{X = 3, Y = 4} true new Place{X = 1, Y = 0}
+nil
+`)
+}
+
+@(test)
+build_and_run_distinct_types_across_packages :: proc(t: ^testing.T) {
+	// Each type is distinct from another package's distinct type, at two
+	// removes from the original, whose private fields are copied by the
+	// conversions.
+	defer free_all(context.temp_allocator)
+	expect_output(t, {
+		{"main.nido", `import "core:fmt"
+import "combat"
+import "combat/fx"
+Crit as distinct combat.Hit
+Crit.Dmg3 :: func -> int => self.Dmg * 3
+Tag as distinct combat.Name
+G := Crit(fx.Seven)
+H :: combat.Hit(G)
+Main :: proc()
+	fmt.Println(G, H, G.Dmg3(), H.Dmg2(), fx.Burn(G) == fx.Seven, new Crit{Dmg = 1})
+	c := Crit(combat.Make(4))
+	c.Dmg += 1
+	fmt.Println(c, c == Crit{Dmg = 5}, Tag("x") + "y", combat.Name(Tag("q")))
+;
+`},
+		{"combat/c.nido", `import "combat/fx"
+Hit as distinct fx.Burn
+Hit.Dmg2 :: func -> int => self.Dmg * 2
+Name as distinct string
+Make :: func(n: int) -> Hit => {Dmg = n}
+`},
+		{"combat/fx/f.nido", `Burn :: struct
+	Dmg: int
+	left: f64
+	tag: string
+;
+Seven :: Burn{7, 1.5, "a\"b"}
+`},
+	}, `Crit{Dmg = 7, left = 1.5, tag = "a\"b"} combat.Hit{Dmg = 7, left = 1.5, tag = "a\"b"} 21 14 true new Crit{Dmg = 1, left = 0, tag = ""}
+Crit{Dmg = 5, left = 0, tag = ""} true xy q
+`)
+}
+
+@(test)
+problems_with_distinct_types_across_packages :: proc(t: ^testing.T) {
+	// The original's private fields stay private to its package, and its
+	// methods don't come along.
+	defer free_all(context.temp_allocator)
+	expect_problems(t, {
+		{"main.nido", `import "combat"
+
+Hero as distinct combat.Player
+Champ as distinct Hero
+Place as distinct combat.Pos
+Bad as distinct combat.level
+
+Hero.Peek :: func -> int => self.hp
+Hero.hp :: func -> int => 1
+
+Main :: proc()
+	h := Hero{Name = "Sam"}
+	c := Champ(h)
+	p := combat.Player(h)
+	w := Place{1, 2}
+	a := Hero{"a", 1, {}, nil, zero}
+	b := Hero{hp = 3}
+	h = {hp = 3}
+	h.hp += 1
+	c.pos.X = 1
+	h.Heal(3)
+	h.HP()
+	c.Peek()
+	c = h
+	p = h
+	h = p
+	w = combat.Pos{1, 2}
+	w = {3, 4}
+	d := new Hero{"a"}
+	r: ^combat.Player = new Hero{}
+	z := Place(p)
+	e := combat.Elite(c)
+	e.Rank(1)
+	f := h == p
+	take(&h)
+;
+
+take :: proc(p: &combat.Player)
+;
+`},
+		{"combat/c.nido", `Player :: struct
+	Name: string
+	hp: int
+	pos: Pos
+	boss: ^Player
+	lvl: level
+;
+Pos :: struct
+	X, Y: int
+;
+Empty :: struct
+;
+level as distinct int
+Elite as distinct Player
+Player.Heal :: proc(n: int)
+	self.hp += n
+;
+Player.HP :: func -> int => self.hp
+Elite.Rank :: func -> int => self.hp / 10
+New :: func(n: string) -> Player => {Name = n, hp = 50, lvl = 3}
+AsElite :: func(p: Player) -> Elite => Elite(p)
+`},
+	}, {
+		"/main.nido:6:17: error: `level` is private to the package `combat`",
+		"/main.nido:8:34: error: `hp` is private to the package `combat`",
+		"/main.nido:9:6: error: `Hero` already has a field `hp`",
+		"/main.nido:16:12: error: `Hero` has private fields, so it can't be filled in by position outside the package `combat`",
+		"/main.nido:17:12: error: `hp` is private to the package `combat`",
+		"/main.nido:18:7: error: `hp` is private to the package `combat`",
+		"/main.nido:19:4: error: `hp` is private to the package `combat`",
+		"/main.nido:20:4: error: `pos` is private to the package `combat`",
+		"/main.nido:21:4: error: `Hero` has no field or method `Heal`",
+		"/main.nido:22:4: error: `Hero` has no field or method `HP`",
+		"/main.nido:23:4: error: `Champ` has no field or method `Peek`",
+		"/main.nido:24:6: error: expected a `Champ`, got a `Hero`",
+		"/main.nido:25:6: error: expected a `combat.Player`, got a `Hero`",
+		"/main.nido:26:6: error: expected a `Hero`, got a `combat.Player`",
+		"/main.nido:27:6: error: expected a `Place`, got a `combat.Pos`",
+		"/main.nido:29:16: error: `Hero` has private fields, so it can't be filled in by position outside the package `combat`",
+		"/main.nido:30:22: error: expected a `^combat.Player`, got a `^Hero`",
+		"/main.nido:31:13: error: expected a `combat.Pos` to convert to `Place`, got a `combat.Player`",
+		"/main.nido:33:9: error: expected no arguments to `combat.Elite.Rank`, got 1",
+		"/main.nido:34:12: error: expected a `Hero` on the right of `==`, got a `combat.Player`",
+		"/main.nido:35:7: error: expected a `&combat.Player`, got a `&Hero`",
+	})
+}
