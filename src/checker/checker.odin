@@ -279,6 +279,7 @@ Entity :: struct {
 	immutable: bool,           // a variable declared with `::`
 	loop_var:  bool,           // a range loop's variable, which can't be assigned
 	param:     bool,           // a proc's parameter, which can't be assigned unless it is `by_ref`
+	global:    bool,           // a variable declared at the top level, stored in a static field
 	by_ref:    bool,           // a `&` parameter: the address of the caller's variable
 	is_self:   bool,           // a method's `self`: the address of its value, in argument 0
 	local:     int,            // a variable: its index among its proc's locals, or a parameter's among the parameters
@@ -350,6 +351,8 @@ Info :: struct {
 	structs: [dynamic]^Type,                     // every struct type, in the order declared, distinct structs last
 	distincts: [dynamic]^Type,                   // every distinct number and string type
 	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
+	globals: [dynamic]^Entity,                   // every global variable, in the order declared
+	init_order: [dynamic]^ast.Var_Decl,          // the globals' declarations that have values, in the order to work them out
 }
 
 // type_of returns an expression's type, or nil if it wasn't checked.
@@ -383,6 +386,27 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 
 // --- Checking ---------------------------------------------------------------
 
+// A Link is something being worked out: a constant or alias, a global
+// declaration, or an `=>` proc's result.
+Link :: struct {
+	entity:    ^Entity,
+	global:    ^ast.Var_Decl,
+	proc_decl: ^ast.Proc_Decl,
+	name:      string, // of the global that is needed
+}
+
+// A Node is something that can use a global: a proc's body, or another
+// global's value.
+Node :: union {
+	^ast.Proc_Decl,
+	^ast.Var_Decl,
+}
+
+Node_Use :: struct {
+	node:   Node,
+	entity: ^Entity, // the global used, nil for a proc
+}
+
 // A name that means something only in one file, such as an import's.
 File_Name :: struct {
 	file: int, // as in lexer.Pos
@@ -402,14 +426,20 @@ Checker :: struct {
 	scope:      ^Scope,          // the scope being checked
 	proc_decl:  ^ast.Proc_Decl,  // the proc being checked, if any
 	loops:      [dynamic]^ast.For_Stmt, // the loops around the statement being checked, outermost first
-	resolving:  [dynamic]^Entity, // top-level constants being resolved, outermost first
+	global_decl: ^ast.Var_Decl,  // the global whose value is being checked, if any
 	broken:     map[^ast.For_Stmt]bool, // loops that a `break` leaves
 
 	// `=>` procs without `->` have their result inferred when first needed,
-	// so they can be used in any order; `inferring` holds those being
-	// worked out, outermost first, to catch a result that depends on itself.
-	inferring: [dynamic]^ast.Proc_Decl,
-	inferred:  map[^ast.Proc_Decl]bool,
+	// so they can be used in any order.
+	inferred: map[^ast.Proc_Decl]bool,
+
+	// The constants, aliases, globals and inferred results being worked out,
+	// outermost first, to catch one that depends on itself.
+	chain: [dynamic]Link,
+
+	global_decls:  [dynamic]^ast.Var_Decl,        // in the order declared
+	globals_typed: map[^ast.Var_Decl]bool,        // globals whose types are worked out
+	node_uses:     map[Node][dynamic]Node_Use,    // what each proc and global uses, for the initialization order
 
 	// Methods whose type or name is wrong, which are reported once and
 	// otherwise skipped.
@@ -440,6 +470,8 @@ check_package :: proc(files: []^ast.File, allocator := context.allocator) -> (in
 	info.structs = make([dynamic]^Type, allocator)
 	info.distincts = make([dynamic]^Type, allocator)
 	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
+	info.globals = make([dynamic]^Entity, allocator)
+	info.init_order = make([dynamic]^ast.Var_Decl, allocator)
 
 	c := Checker {
 		info      = info,
@@ -448,10 +480,12 @@ check_package :: proc(files: []^ast.File, allocator := context.allocator) -> (in
 		fmt_names = make(map[File_Name]bool, allocator),
 		pointers  = make(map[^Type]^Type, allocator),
 		refs      = make(map[^Type]^Type, allocator),
-		resolving = make([dynamic]^Entity, allocator),
+		chain     = make([dynamic]Link, allocator),
+		global_decls  = make([dynamic]^ast.Var_Decl, allocator),
+		globals_typed = make(map[^ast.Var_Decl]bool, allocator),
+		node_uses     = make(map[Node][dynamic]Node_Use, allocator),
 		loops     = make([dynamic]^ast.For_Stmt, allocator),
 		broken    = make(map[^ast.For_Stmt]bool, allocator),
-		inferring = make([dynamic]^ast.Proc_Decl, allocator),
 		inferred  = make(map[^ast.Proc_Decl]bool, allocator),
 		broken_methods = make(map[^ast.Proc_Decl]bool, allocator),
 		distinct_structs = make([dynamic]^Type, allocator),
@@ -527,11 +561,15 @@ check_package :: proc(files: []^ast.File, allocator := context.allocator) -> (in
 			}
 		}
 	}
+	for d in c.global_decls {
+		resolve_global(&c, d)
+	}
 	for decl in decls {
 		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && !c.broken_methods[d] {
 			check_proc(&c, d)
 		}
 	}
+	order_globals(&c)
 	return
 }
 
@@ -599,8 +637,8 @@ is_fmt :: proc(c: ^Checker, name: ^ast.Ident) -> bool {
 }
 
 // collect_top_level declares every proc, type and constant at the package's
-// top level, so they can be used before their declarations and in every file. Global variables aren't
-// supported yet: they need the package's `__init()`.
+// top level, and every global variable, so they can be used before their
+// declarations and in every file.
 collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 	for decl in decls {
 		switch d in decl {
@@ -632,7 +670,7 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 			}
 		case ^ast.Var_Decl:
 			if d.kind != .Constant {
-				error_at(c, d.names[0].pos, "global variables are not supported in this version of Nido")
+				collect_global(c, d)
 				continue
 			}
 			name := d.names[0]
@@ -641,6 +679,28 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 			if declare(c, c.package_scope, e) {
 				c.info.defs[name] = e
 			}
+		}
+	}
+}
+
+// collect_global declares a global declaration's variables. Unlike in a
+// proc, every name must be new: at the top level nothing comes earlier.
+collect_global :: proc(c: ^Checker, d: ^ast.Var_Decl) {
+	append(&c.global_decls, d)
+	if len(d.names) == 1 && d.names[0].name == "_" && d.kind == .Variable && d.type == nil {
+		error_at(c, d.pos, "there are no new names on the left of `:=`")
+	}
+	for name in d.names {
+		if name.name == "_" {
+			continue
+		}
+		e := new_entity(c, .Variable, name.name, name.pos, t_invalid)
+		e.global = true
+		e.immutable = d.kind == .Immutable
+		e.decl = d
+		if declare(c, c.package_scope, e) {
+			c.info.defs[name] = e
+			append(&c.info.globals, e)
 		}
 	}
 }
@@ -778,14 +838,14 @@ resolve_constant :: proc(c: ^Checker, e: ^Entity) {
 	}
 
 	e.resolving = true
-	append(&c.resolving, e)
+	append(&c.chain, Link{entity = e})
 	saved_scope := c.scope
 	c.scope = c.package_scope
 
 	t, value, ok := check_declaration_value(c, e.decl)
 
 	c.scope = saved_scope
-	pop(&c.resolving)
+	pop(&c.chain)
 	e.resolving = false
 	if e.resolved {
 		return // marked invalid by a cycle found inside
@@ -796,23 +856,267 @@ resolve_constant :: proc(c: ^Checker, e: ^Entity) {
 }
 
 // report_cycle reports a constant or alias defined in terms of itself, once,
-// at the name where the cycle starts, and marks every name in it invalid.
+// at the name where the cycle starts.
 report_cycle :: proc(c: ^Checker, e: ^Entity) {
-	start := 0
-	for r, i in c.resolving {
-		if r == e {
-			start = i
+	for link, i in c.chain {
+		if link.entity == e {
+			errorf(c, e.pos, "`%s` is defined in terms of itself: %s", e.name, break_chain(c, i, e.name))
+			return
 		}
 	}
+}
+
+// break_chain writes out a cycle that starts at a link of the chain and
+// comes back to it, as in "`A` -> `B` -> `A`", and marks everything in it
+// invalid, so it is reported once. `name` is what the start is called.
+break_chain :: proc(c: ^Checker, start: int, name: string) -> string {
 	b := strings.builder_make(c.allocator)
-	for r in c.resolving[start:] {
-		fmt.sbprintf(&b, "`%s` -> ", r.name)
+	fmt.sbprintf(&b, "`%s`", name)
+	for link, i in c.chain[start:] {
+		link_name: string
+		switch {
+		case link.entity != nil:
+			link.entity.type = t_invalid
+			link.entity.resolved = true
+			link_name = link.entity.name
+		case link.global != nil:
+			c.globals_typed[link.global] = true
+			for n in link.global.names {
+				if v := c.info.defs[n]; v != nil {
+					v.type = t_invalid
+				}
+			}
+			link_name = link.name
+		case:
+			c.info.results[link.proc_decl] = t_invalid
+			c.inferred[link.proc_decl] = true
+			link_name = proc_name(c, link.proc_decl)
+		}
+		if i > 0 {
+			fmt.sbprintf(&b, " -> `%s`", link_name)
+		}
 	}
-	fmt.sbprintf(&b, "`%s`", e.name)
-	errorf(c, e.pos, "`%s` is defined in terms of itself: %s", e.name, strings.to_string(b))
-	for r in c.resolving[start:] {
-		r.type = t_invalid
-		r.resolved = true
+	fmt.sbprintf(&b, " -> `%s`", name)
+	return strings.to_string(b)
+}
+
+// resolve_global works out the types of a global declaration's variables, the
+// first time one of them is needed (`e`, or nil when none is in
+// particular). With a declared type they are known before the value is
+// checked, so the value may use anything that uses them; whether it can be
+// worked out in some order is order_globals' job.
+resolve_global :: proc(c: ^Checker, d: ^ast.Var_Decl, e: ^Entity = nil) {
+	if c.globals_typed[d] {
+		return
+	}
+	for link, i in c.chain {
+		if link.global == d {
+			if d.type == nil {
+				errorf(c, e.pos, "initialization cycle: %s", break_chain(c, i, e.name))
+			}
+			return
+		}
+	}
+
+	// This may happen in the middle of checking a proc.
+	saved_scope, saved_proc, saved_global := c.scope, c.proc_decl, c.global_decl
+	c.scope, c.proc_decl, c.global_decl = c.package_scope, nil, d
+	append(&c.chain, Link{global = d, name = e.name if e != nil else d.names[0].name})
+
+	declared: ^Type
+	if d.type != nil {
+		declared = resolve_type(c, d.type)
+		for name in d.names {
+			if v := c.info.defs[name]; v != nil {
+				v.type = declared
+			}
+		}
+	}
+	values, value_types, counts_match := check_values_for(c, d.values[:], len(d.names), d.pos)
+
+	c.scope, c.proc_decl, c.global_decl = saved_scope, saved_proc, saved_global
+	pop(&c.chain)
+	if c.globals_typed[d] {
+		return // marked invalid by a cycle found inside
+	}
+	c.globals_typed[d] = true
+	if !counts_match || len(values) == 0 {
+		return
+	}
+	for name, i in d.names {
+		t := value_type_for(c, values[i], value_types[i], declared)
+		if v := c.info.defs[name]; v != nil {
+			v.type = t
+		}
+	}
+}
+
+// use_global makes sure a global's type is known, and records that the code
+// being checked uses it. Any other variable is left alone.
+use_global :: proc(c: ^Checker, e: ^Entity) {
+	if e.global {
+		resolve_global(c, e.decl, e)
+		add_use(c, {node = e.decl, entity = e})
+	}
+}
+
+// add_use records what the proc or global being checked uses.
+add_use :: proc(c: ^Checker, use: Node_Use) {
+	user: Node
+	switch {
+	case c.proc_decl != nil:   user = c.proc_decl
+	case c.global_decl != nil: user = c.global_decl
+	case: return
+	}
+	if user not_in c.node_uses {
+		c.node_uses[user] = make([dynamic]Node_Use, c.allocator)
+	}
+	uses := &c.node_uses[user]
+	for u in uses {
+		if u == use {
+			return
+		}
+	}
+	append(uses, use)
+}
+
+// check_func_reads reports whether a `func` can read a global: only one that
+// can never change, which is a `::` with no reference in it.
+check_func_reads :: proc(c: ^Checker, id: ^ast.Ident, e: ^Entity) -> bool {
+	if !e.immutable || holds_reference(e.type) {
+		errorf(c, id.pos, "a `func` can only read immutable global data, got `%s`", id.name)
+		return false
+	}
+	return true
+}
+
+// holds_reference reports whether a type is a `^T`, or a struct with one in
+// it at any depth.
+holds_reference :: proc(t: ^Type) -> bool {
+	if t.kind == .Pointer {
+		return true
+	}
+	if t.kind == .Struct && !t.cyclic {
+		for f in t.fields {
+			if holds_reference(f.type) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// order_globals works out the order to set the globals up in, so each one
+// has its value before anything that uses it runs. A global needs every
+// global its value uses, directly or through the procs it calls, whether it
+// reads, assigns or lends it. As in Go, the next one is always the earliest
+// declared that needs nothing more. A global without a value needs nothing,
+// and is zero from the start.
+order_globals :: proc(c: ^Checker) {
+	Need :: struct {
+		decl: ^ast.Var_Decl,
+		path: []string, // the names on the way to it: the procs, then the global
+		entity: ^Entity, // the global
+	}
+	State :: enum u8 {Unvisited, Visiting, Done}
+
+	// Every global is searched for on its own, through the procs: what one
+	// search has seen says nothing about another when procs call each other.
+	needs := make(map[^ast.Var_Decl][dynamic]Need, c.allocator)
+	collect :: proc(c: ^Checker, node: Node, seen: ^map[Node]bool, path: []string, needs: ^[dynamic]Need) {
+		uses := c.node_uses[node] // a copy: looping over a missing key would crash
+		for use in uses {
+			if seen[use.node] {
+				continue
+			}
+			seen[use.node] = true
+			names := make([]string, len(path) + 1, c.allocator)
+			copy(names, path)
+			switch n in use.node {
+			case ^ast.Var_Decl:
+				if len(n.values) > 0 {
+					names[len(path)] = use.entity.name
+					append(needs, Need{n, names, use.entity})
+				}
+			case ^ast.Proc_Decl:
+				names[len(path)] = proc_name(c, n)
+				collect(c, n, seen, names, needs)
+			}
+		}
+	}
+	for d in c.global_decls {
+		found := make([dynamic]Need, c.allocator)
+		seen := make(map[Node]bool, c.allocator)
+		collect(c, d, &seen, nil, &found)
+		needs[d] = found
+	}
+
+	// Cycles, each reported once.
+	state := make(map[^ast.Var_Decl]State, c.allocator)
+	path := make([dynamic]Need, c.allocator)
+	has_cycle := false
+	visit :: proc(c: ^Checker, d: ^ast.Var_Decl, needs: ^map[^ast.Var_Decl][dynamic]Need, state: ^map[^ast.Var_Decl]State, path: ^[dynamic]Need, has_cycle: ^bool) {
+		state[d] = .Visiting
+		for need in needs[d] {
+			switch state[need.decl] {
+			case .Done:
+			case .Unvisited:
+				append(path, need)
+				visit(c, need.decl, needs, state, path, has_cycle)
+				pop(path)
+			case .Visiting:
+				has_cycle^ = true
+				if need.entity.type == t_invalid {
+					continue // already reported
+				}
+				// The steps after the one that reached the start.
+				start := 0
+				for step, i in path {
+					if step.decl == need.decl {
+						start = i + 1
+					}
+				}
+				b := strings.builder_make(c.allocator)
+				fmt.sbprintf(&b, "`%s`", need.path[len(need.path) - 1])
+				for step in path[start:] {
+					for name in step.path {
+						fmt.sbprintf(&b, " -> `%s`", name)
+					}
+				}
+				for name in need.path {
+					fmt.sbprintf(&b, " -> `%s`", name)
+				}
+				errorf(c, need.entity.pos, "initialization cycle: %s", strings.to_string(b))
+			}
+		}
+		state[d] = .Done
+	}
+	for d in c.global_decls {
+		if state[d] == .Unvisited {
+			visit(c, d, &needs, &state, &path, &has_cycle)
+		}
+	}
+	if has_cycle {
+		return
+	}
+
+	ready := make(map[^ast.Var_Decl]bool, c.allocator)
+	for added := true; added; {
+		added = false
+		next: for d in c.global_decls {
+			if ready[d] || len(d.values) == 0 {
+				continue
+			}
+			for need in needs[d] {
+				if !ready[need.decl] {
+					continue next
+				}
+			}
+			ready[d] = true
+			append(&c.info.init_order, d)
+			added = true
+			break
+		}
 	}
 }
 
@@ -827,14 +1131,14 @@ resolve_alias :: proc(c: ^Checker, e: ^Entity) {
 		return
 	}
 	e.resolving = true
-	append(&c.resolving, e)
+	append(&c.chain, Link{entity = e})
 	saved_scope := c.scope
 	c.scope = c.package_scope
 
 	t := resolve_type(c, e.alias.type)
 
 	c.scope = saved_scope
-	pop(&c.resolving)
+	pop(&c.chain)
 	e.resolving = false
 	if e.resolved {
 		return // marked invalid by a cycle found inside
@@ -985,31 +1289,22 @@ infer_result :: proc(c: ^Checker, d: ^ast.Proc_Decl) -> ^Type {
 	if c.inferred[d] {
 		return c.info.results[d]
 	}
-	for p, i in c.inferring {
-		if p != d {
-			continue
+	for link, i in c.chain {
+		if link.proc_decl == d {
+			// A cycle: report it once, at the proc where it starts.
+			name := proc_name(c, d)
+			errorf(c, d.pos, "the result type of `%s` depends on itself: %s", name, break_chain(c, i, name))
+			return t_invalid
 		}
-		// A cycle: report it once, at the proc where it starts.
-		b := strings.builder_make(c.allocator)
-		for q in c.inferring[i:] {
-			fmt.sbprintf(&b, "`%s` -> ", proc_name(c, q))
-		}
-		fmt.sbprintf(&b, "`%s`", proc_name(c, d))
-		errorf(c, d.pos, "the result type of `%s` depends on itself: %s", proc_name(c, d), strings.to_string(b))
-		for q in c.inferring[i:] {
-			c.info.results[q] = t_invalid
-			c.inferred[q] = true
-		}
-		return t_invalid
 	}
 
 	// This may happen in the middle of checking another proc.
 	saved_scope, saved_proc, saved_loops := c.scope, c.proc_decl, c.loops
 	c.loops = make([dynamic]^ast.For_Stmt, c.allocator)
-	append(&c.inferring, d)
+	append(&c.chain, Link{proc_decl = d})
 	enter_proc(c, d)
 	t := check_arrow_value(c, d.arrow)
-	pop(&c.inferring)
+	pop(&c.chain)
 	c.scope, c.proc_decl, c.loops = saved_scope, saved_proc, saved_loops
 
 	if c.inferred[d] {
@@ -1631,6 +1926,7 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 			if !check_changeable(c, n, e, a.op.text) {
 				continue
 			}
+			use_global(c, e)
 			tt = e.type
 			if tt != t_invalid {
 				c.info.types[n] = tt
@@ -1786,6 +2082,8 @@ check_changeable :: proc(c: ^Checker, id: ^ast.Ident, e: ^Entity, op_text: strin
 		errorf(c, id.pos, "`%s` can't be changed: it is a parameter", id.name)
 	case e.immutable:
 		errorf(c, id.pos, "`%s` can't be changed: it is declared with `::`", id.name)
+	case e.global && in_func(c):
+		errorf(c, id.pos, "`%s` can't be changed in a `func`", id.name)
 	case:
 		return true
 	}
@@ -1830,6 +2128,7 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 			return false
 		}
 		c.info.calls[call] = e.proc_decl
+		add_use(c, {node = e.proc_decl})
 		return check_arguments(c, call, e.proc_decl)
 
 	case ^ast.Selector_Expr:
@@ -1910,6 +2209,7 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		}
 	}
 	c.info.calls[call] = m
+	add_use(c, {node = m})
 	return check_arguments(c, call, m)
 }
 
@@ -2325,6 +2625,10 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		c.info.uses[n] = entity
 		switch entity.kind {
 		case .Variable:
+			use_global(c, entity)
+			if entity.global && in_func(c) && !check_func_reads(c, n, entity) {
+				return t_invalid
+			}
 			return entity.type
 		case .Constant:
 			resolve_constant(c, entity)

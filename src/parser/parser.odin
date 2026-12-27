@@ -255,7 +255,7 @@ parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 				return nil
 			}
 			fallthrough
-		case .Colon_Eq, .Colon:
+		case .Colon_Eq, .Colon, .Comma:
 			if d := parse_var_decl(p); d != nil {
 				return d
 			}

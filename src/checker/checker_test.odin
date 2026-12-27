@@ -676,10 +676,97 @@ mixing_variables_and_constants :: proc(t: ^testing.T) {
 	expect_message(t, in_main_fmt("x := 1", "fmt.Println(x + true)"), 4, 18, "expected a number on the right of `+`, got a `bool`")
 }
 
+// --- Global variables --------------------------------------------------------
+
 @(test)
-global_variables_are_not_supported_yet :: proc(t: ^testing.T) {
-	expect_message(t, "Count := 0\nMain :: proc()\n;", 1, 1, "global variables are not supported in this version of Nido")
-	expect_message(t, "Limit :: 10\nMain :: proc()\n;", 1, 1, "global variables are not supported in this version of Nido")
+globals_check :: proc(t: ^testing.T) {
+	MAIN :: "\nMain :: proc()\n;\n"
+	POS :: "\nPos :: struct\n\tX: int\n;\n"
+
+	// Every form of declaration, in any order.
+	expect_ok(t, "a := b\nb :: 1\nc: f64 = 2\nd: string\ne: int : 5\nx, y := 1, \"s\"\nz, _ := two()\ntwo :: func() -> (int, int) => two()" + MAIN)
+	expect_ok(t, "p: Pos = {1}\nq :: Pos{2}\nr := new Pos{}\ns: ^Pos = nil" + POS + MAIN)
+	// Used, assigned, lent and changed like any other variable.
+	expect_ok(t, "n := 1\np: Pos\nMain :: proc()\n\tn += 1\n\tn = n * 2\n\tp.X = n\n\tset(&n)\n\tset(&p.X)\n\tn := \"hides it\"\n;\nset :: proc(x: &int)\n\tx = 1\n;" + POS)
+
+	expect_message(t, "a :: 1\nMain :: proc()\n\ta = 2\n;", 3, 2, "`a` can't be changed: it is declared with `::`")
+	expect_message(t, "p :: Pos{}\nMain :: proc()\n\tp.X = 2\n;" + POS, 3, 2, "`p.X` can't be changed: `p` is declared with `::`")
+	expect_message(t, "a: string = 1" + MAIN, 1, 13, "expected a `string`, got an `int`")
+	expect_message(t, "a := nil" + MAIN, 1, 6, "`nil` has no type of its own, and nothing here gives it one")
+	expect_message(t, "a, b := 1" + MAIN, 1, 1, "expected 2 values, got 1")
+	expect_message(t, "_ := 1" + MAIN, 1, 1, "there are no new names on the left of `:=`")
+	// Nothing comes earlier at the top level, so `:=` can't reuse a name.
+	expect_message(t, "a := 1\na, b := 2, 3" + MAIN, 2, 1, "`a` is already declared")
+	expect_message(t, "a := 1\nconst B := a" + MAIN, 2, 12, "the value of a `const` must be known at compile time")
+}
+
+@(test)
+globals_in_funcs :: proc(t: ^testing.T) {
+	// A `func` can read what can never change: a `::` without references.
+	expect_ok(t, "Main :: proc()\n;\na :: 1\np :: Pos{}\nf :: func() -> int => a + p.X\nPos :: struct\n\tX: int\n;")
+	MUTABLE :: "a `func` can only read immutable global data, got `a`"
+	expect_message(t, "a := 1\nf :: func() -> int => a\nMain :: proc()\n;", 2, 23, MUTABLE)
+	expect_message(t, "a := 1\nf :: func(n: &int) -> int => n\ng :: func() -> int => f(&a)\nMain :: proc()\n;", 3, 26, MUTABLE)
+	expect_message(t, "a := 1\nf :: func()\n\ta = 2\n;\nMain :: proc()\n;", 3, 2, "`a` can't be changed in a `func`")
+	NODE :: "\nMain :: proc()\n;\nNode :: struct\n\tn: int\n\tnext: ^Node\n;"
+	expect_message(t, "a :: new Node{}\nf :: func() -> int => a.n" + NODE, 2, 23, MUTABLE)
+	expect_message(t, "a :: Node{}\nf :: func() -> int => a.n" + NODE, 2, 23, MUTABLE)
+}
+
+@(test)
+initialization_order :: proc(t: ^testing.T) {
+	// expect_order gives each global's first name, in the order they are set.
+	expect_order :: proc(t: ^testing.T, src, want: string, loc := #caller_location) {
+		context.allocator = context.temp_allocator
+		defer free_all(context.temp_allocator)
+		_, info, errors := check_src(t, src, loc)
+		testing.expectf(t, len(errors) == 0, "src %q: unexpected errors: %v", src, errors[:], loc = loc)
+		b := strings.builder_make()
+		for d in info.init_order {
+			strings.write_string(&b, d.names[0].name)
+			strings.write_byte(&b, ' ')
+		}
+		testing.expectf(t, strings.to_string(b) == want, "src %q: got %q, want %q", src, strings.to_string(b), want, loc = loc)
+	}
+	MAIN :: "\nMain :: proc()\n;\n"
+
+	// The earliest declared that is ready comes next, as in Go. One without
+	// a value has nothing to work out.
+	expect_order(t, "a := z\nb := 1\nz := 2\nn: int\nc := a + z\nd := 0" + MAIN, "b z a c d ")
+	// Any use counts, through any number of calls and methods: reading,
+	// assigning, lending.
+	expect_order(t, "a := f()\nn := 0\nf :: proc() -> int\n\tn = 5\n\treturn 1\n;" + MAIN, "n a ")
+	expect_order(t, "a := f()\nn := 0\nf :: proc() -> int\n\tg(&n)\n\treturn 1\n;\ng :: proc(x: &int)\n\tx = 5\n;" + MAIN, "n a ")
+	expect_order(t, "a := p.Get()\nn := 0\np := P{}\nP :: struct\n;\nP.Get :: proc() -> int => get()\nget :: proc() -> int => n" + MAIN, "n p a ")
+	expect_order(t, "a := f()\nn := 0\nf :: proc => n" + MAIN, "n a ")
+	// Procs that call each other are no cycle.
+	expect_order(t, "a := f(1)\nn := 0\nf :: proc(i: int) -> int => i == 0 ? n : g(i)\ng :: proc(i: int) -> int => f(i - 1)" + MAIN, "n a ")
+	// A proc that isn't called by a value changes nothing.
+	expect_order(t, "a := 1\nn := 0\nf :: proc() -> int => n" + MAIN, "a n ")
+}
+
+@(test)
+initialization_cycles :: proc(t: ^testing.T) {
+	MAIN :: "\nMain :: proc()\n;\n"
+	only :: proc(t: ^testing.T, src: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, src, line, column, message, loc)
+		context.allocator = context.temp_allocator
+		defer free_all(context.temp_allocator)
+		_, _, errors := check_src(t, src, loc)
+		testing.expectf(t, len(errors) == 1, "src %q: want one error, got %v", src, errors[:], loc = loc)
+	}
+	only(t, "a := b\nb := a" + MAIN, 1, 1, "initialization cycle: `a` -> `b` -> `a`")
+	only(t, "a := a" + MAIN, 1, 1, "initialization cycle: `a` -> `a`")
+	// With their types written, the values still need each other.
+	only(t, "a: int = b\nb: int = a" + MAIN, 1, 1, "initialization cycle: `a` -> `b` -> `a`")
+	only(t, "x := a\na: int = f()\nf :: proc() -> int => g()\ng :: proc() -> int => a" + MAIN, 2, 1, "initialization cycle: `a` -> `f` -> `g` -> `a`")
+	only(t, "a := f()\nf :: proc => a" + MAIN, 1, 1, "initialization cycle: `a` -> `f` -> `a`")
+	// Assigning counts: `a := f()` would erase the 2.
+	only(t, "a := f()\nf :: proc() -> int\n\ta = 2\n\treturn 1\n;" + MAIN, 1, 1, "initialization cycle: `a` -> `f` -> `a`")
+	// Found even where the procs on the way call each other.
+	only(t, "b := f()\ny := g()\nf :: proc() -> int => g() + y\ng :: proc() -> int => f()" + MAIN, 2, 1, "initialization cycle: `y` -> `g` -> `f` -> `y`")
+	// One without a value can't be part of a cycle.
+	expect_ok(t, "a := f()\nn: int\nf :: proc() -> int\n\tn = 1\n\treturn n\n;" + MAIN)
 }
 
 // --- Number types -----------------------------------------------------------

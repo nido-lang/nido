@@ -102,7 +102,8 @@ emit_package :: proc(files: []^ast.File, info: ^checker.Info, name: string, allo
 		strings.write_byte(&e.b, '\n')
 	}
 	write_class_open(&e)
-	first := true
+	write_globals(&e)
+	first := len(info.init_order) == 0
 	for file in files {
 		for decl in file.decls {
 			d, is_proc := decl.(^ast.Proc_Decl)
@@ -211,6 +212,37 @@ write_class_open :: proc(e: ^Emitter) {
 	strings.write_string(&e.b, ".class public abstract sealed auto ansi ")
 	write_name(e, e.name)
 	strings.write_string(&e.b, "\n  extends [System.Runtime]System.Object\n{\n")
+}
+
+// write_globals writes each global variable as a static field, and `__init`,
+// which gives them their values in the order the checker worked out. It is
+// an ordinary method that the entry point calls, not a static constructor,
+// which .NET would run at a time of its own choosing.
+write_globals :: proc(e: ^Emitter) {
+	for g in e.info.globals {
+		fmt.sbprintf(&e.b, "  .field %s static %s ", "public" if is_public(g.name) else "assembly", il_type(e, g.type))
+		write_name(e, g.name)
+		strings.write_byte(&e.b, '\n')
+	}
+	if len(e.info.globals) > 0 {
+		strings.write_byte(&e.b, '\n')
+	}
+	if len(e.info.init_order) == 0 {
+		return
+	}
+	name := ast.Ident{name = "__init"}
+	body := ast.Block{stmts = make([dynamic]ast.Stmt, e.allocator)}
+	for d in e.info.init_order {
+		append(&body.stmts, d)
+	}
+	init := ast.Proc_Decl{name = &name, body = &body}
+	write_method(e, &init)
+}
+
+// global_ref names a global for `ldsfld` and the like: its type, then its
+// class and name, as in `int32 'Arena'::'Hits'`.
+global_ref :: proc(e: ^Emitter, g: ^checker.Entity) -> string {
+	return fmt.aprintf("%s '%s'::'%s'", il_type(e, g.type), e.name, g.name, allocator = e.allocator)
 }
 
 // write_struct writes a struct as a .NET value type in the program's
@@ -324,7 +356,9 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	strings.write_byte(&e.b, ' ')
 	write_name(e, name)
 	strings.write_byte(&e.b, '(')
-	for param, i in e.info.params[d] {
+	// Copies, since looping over a missing key, as `__init` has, would crash.
+	params, locals := e.info.params[d], e.info.locals[d]
+	for param, i in params {
 		if i > 0 {
 			strings.write_string(&e.b, ", ")
 		}
@@ -335,7 +369,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	strings.write_string(&e.b, ") cil managed\n  {\n")
 	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
 	all_locals := make([dynamic]Temp, e.allocator)
-	for local in e.info.locals[d] {
+	for local in locals {
 		append(&all_locals, Temp{local.name, local.type})
 	}
 	append(&all_locals, ..e.temps[:])
@@ -382,7 +416,13 @@ write_entry :: proc(e: ^Emitter) {
     .locals init (class [System.Runtime]System.Exception)
     .try
     {
-      call void `)
+`)
+	if len(e.info.init_order) > 0 {
+		strings.write_string(&e.b, "      call void ")
+		write_name(e, e.name)
+		strings.write_string(&e.b, "::'__init'()\n")
+	}
+	strings.write_string(&e.b, "      call void ")
 	write_name(e, e.name)
 	strings.write_string(&e.b, `::'Main'()
       leave DONE
@@ -604,6 +644,10 @@ write_store :: proc(e: ^Emitter, entity: ^checker.Entity) {
 		op(e, "pop", -1)
 		return
 	}
+	if entity.global {
+		opf(e, -1, "stsfld %s", global_ref(e, entity))
+		return
+	}
 	opf(e, -1, "stloc %d", entity.local)
 }
 
@@ -685,12 +729,12 @@ write_compound :: proc(e: ^Emitter, s: ^ast.Assign_Stmt) {
 			opf(e, -2, "stobj %s", il_type(e, entity.type))
 			return
 		}
-		opf(e, +1, "ldloc %d", entity.local)
+		write_expr(e, n)
 		unwrap(e, entity.type)
 		write_base(e, value)
 		write_binary_op(e, kind, entity.type, value)
 		wrap(e, entity.type)
-		opf(e, -1, "stloc %d", entity.local)
+		write_store(e, entity)
 	case ^ast.Selector_Expr:
 		// The struct's address is used twice: to read the field, then to
 		// store the result.
@@ -744,7 +788,7 @@ store_end :: proc(e: ^Emitter, target: Target) {
 		if through_address(t) {
 			opf(e, -2, "stobj %s", il_type(e, t.type))
 		} else {
-			opf(e, -1, "stloc %d", t.local)
+			write_store(e, t)
 		}
 	case ^ast.Selector_Expr:
 		opf(e, -2, "stfld %s", field_ref(e, t))
@@ -1289,6 +1333,10 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			opf(e, 0, "ldobj %s", il_type(e, entity.type))
 			return
 		}
+		if entity.global {
+			opf(e, +1, "ldsfld %s", global_ref(e, entity))
+			return
+		}
 		opf(e, +1, "%s %d", "ldarg" if entity.param else "ldloc", entity.local)
 
 	case ^ast.Basic_Lit:
@@ -1468,6 +1516,7 @@ write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 		entity := e.info.uses[n]
 		switch {
 		case through_address(entity): write_variable_address(e, entity) // already an address
+		case entity.global:  opf(e, +1, "ldsflda %s", global_ref(e, entity))
 		case entity.param:   opf(e, +1, "ldarga %d", entity.local)
 		case:                opf(e, +1, "ldloca %d", entity.local)
 		}

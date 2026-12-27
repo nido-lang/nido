@@ -752,6 +752,9 @@ struct_literals_emit :: proc(t: ^testing.T) {
 
 @(test)
 literals_without_a_type_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
 	// A literal without a type compiles exactly like one with it.
 	with_type :: "Main :: proc()\n\tp: Point\n\tp = Point{1, 2}\n;\nPoint :: struct\n\tX, y: int\n;"
 	without :: "Main :: proc()\n\tp: Point\n\tp = {1, 2}\n;\nPoint :: struct\n\tX, y: int\n;"
@@ -859,6 +862,9 @@ methods_emit :: proc(t: ^testing.T) {
 
 @(test)
 references_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
 	// A `^T` is an `object` holding a boxed `T`: `new` builds the literal and
 	// boxes it, `nil` is `ldnull`, and `==` compares the references.
 	POINT :: "valuetype 'Hello'.'Point'"
@@ -878,6 +884,9 @@ references_emit :: proc(t: ^testing.T) {
 
 @(test)
 through_references_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
 	// A field or method is reached through `unbox`, which gives the address
 	// of the struct inside the box; `p^` copies it out with `ldobj` and
 	// replaces it with `stobj`.
@@ -898,6 +907,9 @@ through_references_emit :: proc(t: ^testing.T) {
 
 @(test)
 lending_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
 	// A `&` parameter is a managed reference (`int32&`): reading it is
 	// `ldobj`, storing to it is `stobj` with the address beneath the value,
 	// and `&x` passes the address of `x`. `self` is stored the same way.
@@ -919,6 +931,9 @@ lending_emit :: proc(t: ^testing.T) {
 
 @(test)
 printing_references_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
 	// A `^T` prints through a generated method: `nil`, or `new ` and the
 	// struct it points at. Inside another value it prints as `new T{...}`
 	// without its fields, so values that refer to each other can't print
@@ -940,6 +955,9 @@ printing_references_emit :: proc(t: ^testing.T) {
 
 @(test)
 distinct_types_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
 	// A distinct number is a value type holding the number: operators take
 	// the number out (`ldfld 'value'`) and put the result back in (`newobj`
 	// with the constructor). A distinct struct is a struct of its own with
@@ -959,4 +977,30 @@ distinct_types_emit :: proc(t: ^testing.T) {
 	}) {
 		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
 	}
+}
+
+@(test)
+globals_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	// A global is a static field of the program's class. `__init` sets the
+	// ones with values, in dependency order, and runs before `Main`.
+	src := "Twice := one * 2\none :: 1\np: Pos\nMain :: proc()\n\tTwice += p.X\n\tp.X = 3\n\tset(&Twice)\n;\n" +
+		"set :: proc(n: &int)\n\tn = 1\n;\nPos :: struct\n\tX: int\n;\n"
+	il := emit_src(t, src)
+	for want in ([]string{
+		CLASS_OPEN + "  .field public static int32 'Twice'\n  .field assembly static int32 'one'\n  .field assembly static valuetype 'Hello'.'Pos' 'p'\n\n",
+		"  .method assembly static void '__init'() cil managed\n  {\n    .maxstack 8\n    ldc.i4 1\n    stsfld int32 'Hello'::'one'\n" +
+		"    ldsfld int32 'Hello'::'one'\n    ldc.i4 2\n    mul\n    stsfld int32 'Hello'::'Twice'\n    ret\n  }\n",
+		"    ldsfld int32 'Hello'::'Twice'\n    ldsflda valuetype 'Hello'.'Pos' 'Hello'::'p'\n    ldfld int32 valuetype 'Hello'.'Pos'::'X'\n    add\n    stsfld int32 'Hello'::'Twice'\n",
+		"    ldsflda valuetype 'Hello'.'Pos' 'Hello'::'p'\n    ldc.i4 3\n    stfld int32 valuetype 'Hello'.'Pos'::'X'\n",
+		"    ldsflda int32 'Hello'::'Twice'\n    call void 'Hello'::'set'(int32&)\n",
+		"      call void 'Hello'::'__init'()\n      call void 'Hello'::'Main'()\n",
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+	// With nothing to set up there is no `__init`.
+	il = emit_src(t, "n: int\nMain :: proc()\n\tn = 1\n;")
+	testing.expectf(t, !strings.contains(il, "__init"), "want no __init in the IL:\n%s", il)
 }

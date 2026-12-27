@@ -915,7 +915,7 @@ aliases :: proc(t: ^testing.T) {
 	expect_message(t, "Score as 5", 1, 10, "expected a type, got `5`")
 	expect_message(t, "Score as zero", 1, 10, "expected a type, got `zero`")
 	expect_message(t, "Score as int x", 1, 14, "expected a new line after the declaration, got `x`")
-	expect_message(t, "Score, Points as int", 1, 6, "expected `::`, `:=`, `:` or `as` after `Score`, got `,`")
+	expect_message(t, "Score, Points as int", 1, 15, "expected `::`, `:=` or `:` after `Points`, got `as`")
 	// `as` is a top-level declaration; in a block it is an error like any
 	// other unexpected token.
 	expect_message(t, in_main("Score as int"), 2, 8, "expected a new line after the statement, got `as`")
@@ -929,4 +929,11 @@ distinct_types :: proc(t: ^testing.T) {
 	expect_message(t, "HP as distinct", 1, 15, "expected a type, got a new line")
 	expect_message(t, "HP as distinct distinct int", 1, 16, "expected a type, got `distinct`")
 	expect_message(t, "HP :: distinct int", 1, 7, "expected an expression, got `distinct`")
+}
+
+@(test)
+top_level_variables :: proc(t: ^testing.T) {
+	// Several names work at the top level as they do in a proc.
+	expect_ast(t, "a, b := 1, 2\nq, _ := f()\nx, y: int", "(file (var a, b = 1, 2) (var q, _ = (call f)) (var x, y : int))")
+	expect_message(t, "a, 5 := 1, 2", 1, 4, "expected a name after `,`, got `5`")
 }
