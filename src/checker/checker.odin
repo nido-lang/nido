@@ -41,15 +41,16 @@ Type_Kind :: enum u8 {
 
 Type :: struct {
 	kind:  Type_Kind,
-	name:  string,  // as written in Nido, for error messages
+	name:  string,  // as error messages show it; once its package is checked, with the package: `combat.Player`
+	declared: string, // a struct's or distinct type's name as declared: `Player`
 	elems: []^Type, // a tuple's types
 	elem:  ^Type,   // the type a `^T` points at, or a `&T` lends
 
 	// A distinct type (`HP as distinct int`) has the kind of the type it is
 	// made from, so it works like it, and keeps that type in `original`.
-	// Being a different `^Type`, it never mixes with it. `pos` is its name.
+	// Being a different `^Type`, it never mixes with it.
 	original: ^Type,
-	pos:      lexer.Pos,
+	pos:      lexer.Pos, // where a struct or distinct type is declared
 
 	// A struct's fields, in order, and its declaration. `cyclic` marks a
 	// struct that contains itself, which has been reported.
@@ -85,8 +86,8 @@ find_field :: proc(t: ^Type, name: string) -> (^Field, int) {
 	return nil, -1
 }
 
-// new_tuple makes the type of several results.
-new_tuple :: proc(c: ^Checker, elems: []^Type) -> ^Type {
+// tuple_name is a tuple's name in messages, such as `(int, string)`.
+tuple_name :: proc(c: ^Checker, elems: []^Type) -> string {
 	b := strings.builder_make(c.allocator)
 	strings.write_byte(&b, '(')
 	for t, i in elems {
@@ -96,10 +97,16 @@ new_tuple :: proc(c: ^Checker, elems: []^Type) -> ^Type {
 		strings.write_string(&b, t.name)
 	}
 	strings.write_byte(&b, ')')
+	return strings.to_string(b)
+}
+
+// new_tuple makes the type of several results.
+new_tuple :: proc(c: ^Checker, elems: []^Type) -> ^Type {
 	t := new(Type, c.allocator)
 	t.kind = .Tuple
-	t.name = strings.to_string(b)
+	t.name = tuple_name(c, elems)
 	t.elems = elems
+	append(&c.tuples, t)
 	return t
 }
 
@@ -266,10 +273,11 @@ Entity_Kind :: enum u8 {
 	Constant,
 	Proc,
 	Type,
+	Package, // an import's name, in the file that has the import
 }
 
-// An entity is what a name refers to: a variable, a constant, a proc or a
-// type.
+// An entity is what a name refers to: a variable, a constant, a proc, a
+// type or an imported package.
 Entity :: struct {
 	kind:      Entity_Kind,
 	name:      string,
@@ -286,6 +294,9 @@ Entity :: struct {
 	decl:      ^ast.Var_Decl,  // variables and constants declared in the source
 	proc_decl: ^ast.Proc_Decl, // procs
 	alias:     ^ast.Alias_Decl, // a type declared with `as`
+	pkg:       ^ast.Package,   // the package it is declared in, if at the top level; nil otherwise
+	imported:  ^ast.Package,   // the package an import names
+	builtin:   Maybe(Builtin), // a proc built into the compiler, which has no `proc_decl`
 
 	// Top-level constants are resolved when first needed, so they can be
 	// declared in any order; `resolving` catches a constant defined in terms
@@ -293,8 +304,8 @@ Entity :: struct {
 	resolving, resolved: bool,
 }
 
-// A scope holds the names declared in one place: the built-in names, the
-// file's top level, or a proc's body.
+// A scope holds the names declared in one place: the built-in names, a
+// package's top level, or a proc's body.
 Scope :: struct {
 	parent: ^Scope,
 	names:  map[string]^Entity,
@@ -309,6 +320,110 @@ lookup :: proc(scope: ^Scope, name: string) -> ^Entity {
 	return nil
 }
 
+// find looks up a name used in the code being checked. Its file's imports
+// come right after the package's top level, which they never clash with.
+find :: proc(c: ^Checker, id: ^ast.Ident) -> ^Entity {
+	for s := c.scope; s != nil; s = s.parent {
+		if e, found := s.names[id.name]; found {
+			return e
+		}
+		if s == c.package_scope {
+			if e, found := c.imports[{id.pos.file, id.name}]; found {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+// find_name finds what a plain name, or a name after a package's as in
+// `combat.Hits`, refers to, without reporting anything. `pkg` is the package
+// before the `.`, if there is one.
+find_name :: proc(c: ^Checker, e: ast.Expr) -> (entity: ^Entity, pkg: ^ast.Package) {
+	#partial switch n in e {
+	case ^ast.Ident:
+		return find(c, n), nil
+	case ^ast.Selector_Expr:
+		id, is_ident := n.expr.(^ast.Ident)
+		if !is_ident {
+			return nil, nil
+		}
+		before := find(c, id)
+		if before == nil || before.kind != .Package {
+			return nil, nil
+		}
+		return c.scopes[before.imported].names[n.field.name], before.imported
+	}
+	return nil, nil
+}
+
+// resolve_name is find_name for a name being used: it records what the name
+// refers to, and reports one that isn't declared, or is private to another
+// package. `is_name` is false for any other expression, such as a field.
+resolve_name :: proc(c: ^Checker, e: ast.Expr) -> (entity: ^Entity, is_name: bool) {
+	pkg: ^ast.Package
+	entity, pkg = find_name(c, e)
+	#partial switch n in e {
+	case ^ast.Ident:
+		switch {
+		case entity != nil:
+			c.info.uses[n] = entity
+		case n.name == "self":
+			error_at(c, n.pos, "`self` can only be used inside a method")
+		case:
+			errorf(c, n.pos, "`%s` is not declared", n.name)
+		}
+		return entity, true
+	case ^ast.Selector_Expr:
+		if pkg == nil {
+			return nil, false
+		}
+		switch {
+		case entity == nil && pkg == c.fmt_pkg:
+			error_at(c, n.pos, "only `Println` from core:fmt is supported in this version of Nido")
+		case entity == nil:
+			errorf(c, n.pos, "`%s` is not declared", selector_text(c, n))
+		case !is_public(n.field.name):
+			report_private(c, n.pos, n.field.name, pkg)
+			return nil, true
+		case:
+			c.info.uses[n.field] = entity
+		}
+		return entity, true
+	}
+	return nil, false
+}
+
+report_private :: proc(c: ^Checker, pos: lexer.Pos, name: string, pkg: ^ast.Package) {
+	errorf(c, pos, "`%s` is private to the package `%s`", name, package_name(c, pkg))
+}
+
+// is_private_here reports whether a field or method, declared at `pos`, is
+// private to a package other than the one being checked.
+is_private_here :: proc(c: ^Checker, name: string, pos: lexer.Pos) -> bool {
+	return !is_public(name) && package_of(c.info, pos) != c.pkg
+}
+
+// package_name names a package in messages: by its folder's name, or by its
+// path when another package in the program has the same name.
+package_name :: proc(c: ^Checker, pkg: ^ast.Package) -> string {
+	for other in c.packages {
+		if other != pkg && other.name == pkg.name {
+			return pkg.path
+		}
+	}
+	return pkg.name
+}
+
+// with_package writes a top-level name as the package being checked sees
+// it: `Hits`, or `combat.Hits` when it belongs to another package.
+with_package :: proc(c: ^Checker, pkg: ^ast.Package, name: string) -> string {
+	if pkg == nil || pkg == c.pkg {
+		return name
+	}
+	return strings.concatenate({package_name(c, pkg), ".", name}, c.allocator)
+}
+
 // describe_entity names an entity for an error message: "the proc `Greet`".
 describe_entity :: proc(c: ^Checker, e: ^Entity) -> string {
 	kind: string
@@ -317,15 +432,16 @@ describe_entity :: proc(c: ^Checker, e: ^Entity) -> string {
 	case .Constant: kind = "constant"
 	case .Proc:     kind = "proc"
 	case .Type:     kind = "type"
+	case .Package:  kind = "package"
 	}
-	return fmt.aprintf("the %s `%s`", kind, e.name, allocator = c.allocator)
+	return fmt.aprintf("the %s `%s`", kind, with_package(c, e.pkg, e.name), allocator = c.allocator)
 }
 
 // --- Results ----------------------------------------------------------------
 
 // What a call refers to.
 Call_Target :: union {
-	^ast.Proc_Decl, // a proc in this file
+	^ast.Proc_Decl, // a proc declared in the program
 	Builtin,
 	^Type,          // a conversion to this type, such as `f64(x)`
 }
@@ -339,7 +455,7 @@ Info :: struct {
 	types:  map[rawptr]^Type,                     // each checked expression's type
 	values: map[rawptr]Constant,                  // each constant expression's value
 	calls:  map[^ast.Call_Expr]Call_Target,      // what each call refers to
-	uses:   map[^ast.Ident]^Entity,              // what each name in an expression refers to
+	uses:   map[^ast.Ident]^Entity,              // what each name in an expression refers to; for `combat.Hits`, by the `Hits`
 	defs:   map[^ast.Ident]^Entity,              // what each name in a declaration declares, or reuses; none for `_`
 	locals: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's local variables, in order
 	params: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's parameters, in order
@@ -347,12 +463,28 @@ Info :: struct {
 	named_results: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's named results, which are also among its locals
 	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
 	loop_vars: map[^ast.For_Stmt]^Entity,         // each range loop's variable
-	procs:  map[string]^ast.Proc_Decl,           // every proc in the file, by name
-	structs: [dynamic]^Type,                     // every struct type, in the order declared, distinct structs last
+	packages: map[int]^ast.Package,              // each file's package, by the file's number
+	structs: [dynamic]^Type,                     // every struct type, by package, in the order declared, distinct structs last
 	distincts: [dynamic]^Type,                   // every distinct number and string type
 	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
-	globals: [dynamic]^Entity,                   // every global variable, in the order declared
-	init_order: [dynamic]^ast.Var_Decl,          // the globals' declarations that have values, in the order to work them out
+	globals: [dynamic]^Entity,                   // every global variable, by package, in the order declared
+	init_order: [dynamic]^ast.Var_Decl,          // the globals' declarations that have values, in the order to work them out, by package
+}
+
+// package_of is the package a declaration at `pos` belongs to.
+package_of :: proc(info: ^Info, pos: lexer.Pos) -> ^ast.Package {
+	return info.packages[pos.file]
+}
+
+// entity_of is what a checked name refers to: a plain one, or one after a
+// package's, as in `combat.Hits`. It is nil for any other expression, such
+// as a field.
+entity_of :: proc(info: ^Info, e: ast.Expr) -> ^Entity {
+	#partial switch n in e {
+	case ^ast.Ident:         return info.uses[n]
+	case ^ast.Selector_Expr: return info.uses[n.field]
+	}
+	return nil
 }
 
 // type_of returns an expression's type, or nil if it wasn't checked.
@@ -417,12 +549,18 @@ Checker :: struct {
 	info:      ^Info,
 	errors:    ^[dynamic]Error,
 	allocator: mem.Allocator,
-	fmt_names: map[File_Name]bool, // names core:fmt is imported as ("fmt" or an alias), per file
 	pointers:  map[^Type]^Type, // `^T` for each `T`, made once so types compare by pointer
 	refs:      map[^Type]^Type, // `&T` for each `T`, for messages
+	tuples:    [dynamic]^Type,  // every tuple made, whose names hold their types' names
+
+	packages:   []^ast.Package,  // the whole program, dependencies first
+	scopes:     map[^ast.Package]^Scope, // the top level of each package checked so far
+	fmt_pkg:    ^ast.Package,    // core:fmt, which is built in
+	pkg:        ^ast.Package,    // the package being checked
+	imports:    map[File_Name]^Entity, // the packages each file imports, by the name it uses
 
 	universe:   ^Scope,          // the built-in names
-	package_scope: ^Scope,       // the top level of every file in the package
+	package_scope: ^Scope,       // the top level of the package being checked
 	scope:      ^Scope,          // the scope being checked
 	proc_decl:  ^ast.Proc_Decl,  // the proc being checked, if any
 	loops:      [dynamic]^ast.For_Stmt, // the loops around the statement being checked, outermost first
@@ -437,22 +575,24 @@ Checker :: struct {
 	// outermost first, to catch one that depends on itself.
 	chain: [dynamic]Link,
 
-	global_decls:  [dynamic]^ast.Var_Decl,        // in the order declared
+	global_decls:  [dynamic]^ast.Var_Decl,        // the package's, in the order declared
 	globals_typed: map[^ast.Var_Decl]bool,        // globals whose types are worked out
 	node_uses:     map[Node][dynamic]Node_Use,    // what each proc and global uses, for the initialization order
 
 	// Methods whose type or name is wrong, which are reported once and
 	// otherwise skipped.
 	broken_methods: map[^ast.Proc_Decl]bool,
-	distinct_structs: [dynamic]^Type, // distinct structs, whose fields are copied once their originals have theirs
+	distinct_structs: [dynamic]^Type, // the package's distinct structs, whose fields are copied once their originals have theirs
 }
 
-// check_package checks a whole program: the files of its one package, which
-// share their top level, while each file's imports are its own. The results
+// check_program checks a whole program: its packages, dependencies first and
+// the root last, so everything a package imports is checked before it. The
+// files of a package share their top level, while each file's imports are
+// its own. The results
 // and error messages are allocated with `allocator`; use an arena and free
 // them all at once. If there are errors, the results are incomplete and the
 // program must not be emitted.
-check_package :: proc(files: []^ast.File, allocator := context.allocator) -> (info: ^Info, errors: [dynamic]Error) {
+check_program :: proc(packages: []^ast.Package, allocator := context.allocator) -> (info: ^Info, errors: [dynamic]Error) {
 	errors = make([dynamic]Error, allocator)
 	info = new(Info, allocator)
 	info.types = make(map[rawptr]^Type, allocator)
@@ -466,7 +606,7 @@ check_package :: proc(files: []^ast.File, allocator := context.allocator) -> (in
 	info.named_results = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.branches = make(map[^ast.Branch_Stmt]^ast.For_Stmt, allocator)
 	info.loop_vars = make(map[^ast.For_Stmt]^Entity, allocator)
-	info.procs = make(map[string]^ast.Proc_Decl, allocator)
+	info.packages = make(map[int]^ast.Package, allocator)
 	info.structs = make([dynamic]^Type, allocator)
 	info.distincts = make([dynamic]^Type, allocator)
 	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
@@ -477,7 +617,10 @@ check_package :: proc(files: []^ast.File, allocator := context.allocator) -> (in
 		info      = info,
 		errors    = &errors,
 		allocator = allocator,
-		fmt_names = make(map[File_Name]bool, allocator),
+		tuples    = make([dynamic]^Type, allocator),
+		packages  = packages,
+		scopes    = make(map[^ast.Package]^Scope, allocator),
+		imports   = make(map[File_Name]^Entity, allocator),
 		pointers  = make(map[^Type]^Type, allocator),
 		refs      = make(map[^Type]^Type, allocator),
 		chain     = make([dynamic]Link, allocator),
@@ -502,25 +645,56 @@ check_package :: proc(files: []^ast.File, allocator := context.allocator) -> (in
 	}) {
 		declare(&c, c.universe, new_entity(&c, .Type, b.name, {}, b.type))
 	}
-	c.package_scope = new_scope(&c, c.universe)
-	c.scope = c.package_scope
 
-	decls := make([dynamic]ast.Decl, allocator)
-	for file in files {
-		check_imports(&c, file)
+	// core:fmt, whose one proc is built in.
+	c.fmt_pkg = new(ast.Package, allocator)
+	c.fmt_pkg^ = {path = "core:fmt", name = "fmt"}
+	c.scopes[c.fmt_pkg] = new_scope(&c, nil)
+	println := new_entity(&c, .Proc, "Println", {}, nil)
+	println.pkg = c.fmt_pkg
+	println.builtin = .Println
+	declare(&c, c.scopes[c.fmt_pkg], println)
+
+	for pkg in packages {
+		for file in pkg.files {
+			info.packages[file.number] = pkg
+		}
+	}
+	for pkg in packages {
+		check_package(&c, pkg)
+	}
+	return
+}
+
+// check_package checks one package, after every package it imports.
+check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
+	info := c.info
+	c.pkg = pkg
+	c.package_scope = new_scope(c, c.universe)
+	c.scope = c.package_scope
+	c.scopes[pkg] = c.package_scope
+	clear(&c.global_decls)
+	clear(&c.distinct_structs)
+	first_struct, first_distinct := len(info.structs), len(info.distincts)
+
+	decls := make([dynamic]ast.Decl, c.allocator)
+	for file in pkg.files {
 		append(&decls, ..file.decls[:])
 	}
-	collect_top_level(&c, decls[:])
+	collect_top_level(c, decls[:])
+	for file in pkg.files {
+		check_imports(c, file)
+	}
 	// Aliases first, so every use of a type name finds its type.
 	for decl in decls {
 		if d, is_alias := decl.(^ast.Alias_Decl); is_alias {
 			if e := info.defs[d.name]; e != nil {
-				resolve_alias(&c, e)
+				resolve_alias(c, e)
 			}
 		}
 	}
-	for t in info.structs {
-		resolve_fields(&c, t)
+	for t in info.structs[first_struct:] {
+		resolve_fields(c, t)
 	}
 	// A distinct struct has its original's fields, but its own methods.
 	for t in c.distinct_structs {
@@ -529,48 +703,83 @@ check_package :: proc(files: []^ast.File, allocator := context.allocator) -> (in
 		t.fields = fields
 		append(&info.structs, t)
 	}
-	check_struct_cycles(&c)
+	check_struct_cycles(c, info.structs[first_struct:])
 	// Methods, once every struct has its fields.
 	for decl in decls {
 		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && d.receiver != nil {
-			collect_method(&c, d)
+			collect_method(c, d)
 		}
 	}
 	for decl in decls {
 		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && !c.broken_methods[d] {
-			check_signature(&c, d)
+			check_signature(c, d)
 		}
 	}
-	main, has_main := info.procs["Main"]
-	if !has_main {
-		// It could be in any file, so the error has no position.
-		error_at(&c, {}, "the program needs a `Main` proc to start from")
-	} else if len(main.params) > 0 {
-		error_at(&c, main.params[0].name.pos, "`Main` must have no parameters")
-	} else if len(main.results) > 0 {
-		error_at(&c, ast.expr_pos(main.results[0].type), "`Main` must have no results")
-	} else if main.is_func {
-		error_at(&c, main.pos, "`Main` must be a `proc`")
+	if pkg.path == "" {
+		check_main(c)
 	}
 
 	// Top-level constants, in any order; each is resolved when first needed.
 	for decl in decls {
 		if d, is_var := decl.(^ast.Var_Decl); is_var && d.kind == .Constant {
 			if e := info.defs[d.names[0]]; e != nil {
-				resolve_constant(&c, e)
+				resolve_constant(c, e)
 			}
 		}
 	}
 	for d in c.global_decls {
-		resolve_global(&c, d)
+		resolve_global(c, d)
 	}
 	for decl in decls {
 		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && !c.broken_methods[d] {
-			check_proc(&c, d)
+			check_proc(c, d)
 		}
 	}
-	order_globals(&c)
-	return
+	order_globals(c)
+
+	if pkg.path != "" {
+		name_with_package(c, info.structs[first_struct:], info.distincts[first_distinct:])
+	}
+}
+
+// check_main checks that the root package has a `Main` to start from.
+check_main :: proc(c: ^Checker) {
+	e := c.package_scope.names["Main"]
+	if e == nil || e.kind != .Proc {
+		// It could be in any file, so the error has no position.
+		error_at(c, {}, "the program needs a `Main` proc to start from")
+		return
+	}
+	main := e.proc_decl
+	switch {
+	case len(main.params) > 0:
+		error_at(c, main.params[0].name.pos, "`Main` must have no parameters")
+	case len(main.results) > 0:
+		error_at(c, ast.expr_pos(main.results[0].type), "`Main` must have no results")
+	case main.is_func:
+		error_at(c, main.pos, "`Main` must be a `proc`")
+	}
+}
+
+// name_with_package puts the package's name before its types' names, now that
+// it is checked and only other packages' messages will show them:
+// `combat.Player`. The types made from them are named again to match.
+name_with_package :: proc(c: ^Checker, structs, distincts: []^Type) {
+	name := package_name(c, c.pkg)
+	for list in ([][]^Type{structs, distincts}) {
+		for t in list {
+			t.name = strings.concatenate({name, ".", t.declared}, c.allocator)
+		}
+	}
+	for elem, p in c.pointers {
+		p.name = strings.concatenate({"^", elem.name}, c.allocator)
+	}
+	for elem, r in c.refs {
+		r.name = strings.concatenate({"&", elem.name}, c.allocator)
+	}
+	for t in c.tuples {
+		t.name = tuple_name(c, t.elems)
+	}
 }
 
 error_at :: proc(c: ^Checker, pos: lexer.Pos, message: string) {
@@ -613,27 +822,47 @@ declare :: proc(c: ^Checker, scope: ^Scope, e: ^Entity) -> bool {
 
 // --- Top level --------------------------------------------------------------
 
-// check_imports records the names core:fmt is imported under. It is the only
-// package that exists so far, so any other import is an error rather than
-// being silently ignored.
+// check_imports records the packages a file imports, under the names it
+// uses for them. A name must be free: not one of the package's top level, nor
+// another import's in the same file.
 check_imports :: proc(c: ^Checker, file: ^ast.File) {
 	for imp in file.imports {
 		path, ok := lexer.unquote_string(imp.path.text, c.allocator)
-		if !ok || path != "core:fmt" {
-			error_at(c, imp.pos, "only `core:fmt` can be imported in this version of Nido")
+		imported: ^ast.Package
+		if ok && path == c.fmt_pkg.path {
+			imported = c.fmt_pkg
+		}
+		for pkg in c.packages {
+			if ok && path != "" && pkg.path == path {
+				imported = pkg
+			}
+		}
+		if imported == nil {
+			error_at(c, imp.pos, "only `core:fmt` and the project's own folders can be imported in this version of Nido")
 			continue
 		}
-		name := "fmt"
-		if imp.alias != nil {
-			name = imp.alias.name
-		}
-		c.fmt_names[{imp.pos.file, name}] = true
-	}
-}
 
-// is_fmt reports whether a name is one its file imports core:fmt as.
-is_fmt :: proc(c: ^Checker, name: ^ast.Ident) -> bool {
-	return File_Name{name.pos.file, name.name} in c.fmt_names
+		name, pos := imported.name, imp.path.pos
+		if imp.alias != nil {
+			name, pos = imp.alias.name, imp.alias.pos
+		}
+		if name == "_" {
+			error_at(c, pos, "an import can't be named `_`")
+			continue
+		}
+		key := File_Name{file.number, name}
+		if clash := c.package_scope.names[name]; clash != nil {
+			errorf(c, pos, "the import `%s` has the same name as %s", name, describe_entity(c, clash))
+			continue
+		}
+		if key in c.imports {
+			errorf(c, pos, "the import `%s` has the same name as another import in this file", name)
+			continue
+		}
+		e := new_entity(c, .Package, name, pos, nil)
+		e.imported = imported
+		c.imports[key] = e
+	}
 }
 
 // collect_top_level declares every proc, type and constant at the package's
@@ -648,25 +877,33 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 			}
 			e := new_entity(c, .Proc, d.name.name, d.pos, nil)
 			e.proc_decl = d
-			if declare(c, c.package_scope, e) {
-				c.info.procs[d.name.name] = d
-			}
+			e.pkg = c.pkg
+			declare(c, c.package_scope, e)
 		case ^ast.Struct_Decl:
 			t := new(Type, c.allocator)
 			t.kind = .Struct
 			t.name = d.name.name
+			t.declared = t.name
+			t.pos = d.pos
 			t.decl = d
 			t.fields = make([dynamic]Field, c.allocator)
 			t.methods = make([dynamic]^ast.Proc_Decl, c.allocator)
-			if declare(c, c.package_scope, new_entity(c, .Type, d.name.name, d.pos, t)) {
+			e := new_entity(c, .Type, d.name.name, d.pos, t)
+			e.pkg = c.pkg
+			if declare(c, c.package_scope, e) {
 				append(&c.info.structs, t)
+				check_compiled_name(c, e)
 			}
 		case ^ast.Alias_Decl:
 			// Its type is resolved once every top-level name is declared.
 			e := new_entity(c, .Type, d.name.name, d.pos, nil)
 			e.alias = d
+			e.pkg = c.pkg
 			if declare(c, c.package_scope, e) {
 				c.info.defs[d.name] = e
+				if d.is_distinct {
+					check_compiled_name(c, e)
+				}
 			}
 		case ^ast.Var_Decl:
 			if d.kind != .Constant {
@@ -676,9 +913,21 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 			name := d.names[0]
 			e := new_entity(c, .Constant, name.name, name.pos, nil)
 			e.decl = d
+			e.pkg = c.pkg
 			if declare(c, c.package_scope, e) {
 				c.info.defs[name] = e
 			}
+		}
+	}
+}
+
+// check_compiled_name reports a type whose full name in .NET is also that of
+// a package's class: `Combat` in the root and the package `combat`.
+check_compiled_name :: proc(c: ^Checker, e: ^Entity) {
+	full := strings.concatenate({c.pkg.compiled, ".", e.name}, c.allocator)
+	for other in c.packages {
+		if other.compiled == full {
+			errorf(c, e.pos, "the type `%s` and the package `%s` have the same compiled name, `%s`", e.name, other.path, full)
 		}
 	}
 }
@@ -696,6 +945,7 @@ collect_global :: proc(c: ^Checker, d: ^ast.Var_Decl) {
 		}
 		e := new_entity(c, .Variable, name.name, name.pos, t_invalid)
 		e.global = true
+		e.pkg = c.pkg
 		e.immutable = d.kind == .Immutable
 		e.decl = d
 		if declare(c, c.package_scope, e) {
@@ -710,7 +960,7 @@ collect_global :: proc(c: ^Checker, d: ^ast.Var_Decl) {
 // method is reported and skipped.
 collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	c.broken_methods[d] = true
-	entity := lookup(c.package_scope, d.receiver.name)
+	entity := find(c, d.receiver)
 	if entity == nil {
 		errorf(c, d.receiver.pos, "`%s` is not declared", d.receiver.name)
 		return
@@ -745,12 +995,13 @@ collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 }
 
 // proc_name names a proc for error messages: `Deposit`, or for a method
-// `Account.Deposit`.
+// `Account.Deposit`; for one from another package, `combat.NewPlayer`.
 proc_name :: proc(c: ^Checker, d: ^ast.Proc_Decl) -> string {
-	if d.receiver == nil {
-		return d.name.name
+	name := d.name.name
+	if d.receiver != nil {
+		name = strings.concatenate({d.receiver.name, ".", name}, c.allocator)
 	}
-	return strings.concatenate({d.receiver.name, ".", d.name.name}, c.allocator)
+	return with_package(c, package_of(c.info, d.pos), name)
 }
 
 // resolve_fields works out a struct's field types, once every type at the
@@ -774,7 +1025,7 @@ resolve_fields :: proc(c: ^Checker, t: ^Type) {
 // check_struct_cycles reports each struct that contains itself, directly or
 // through other structs' fields: a plain value that would have no end. Each
 // cycle is reported once, at the struct where the search first meets it.
-check_struct_cycles :: proc(c: ^Checker) {
+check_struct_cycles :: proc(c: ^Checker, structs: []^Type) {
 	State :: enum u8 {Unvisited, Visiting, Done}
 	state := make(map[^Type]State, c.allocator)
 	path := make([dynamic]^Type, c.allocator)
@@ -811,7 +1062,7 @@ check_struct_cycles :: proc(c: ^Checker) {
 					p.cyclic = true
 				}
 				fmt.sbprintf(&b, "`%s`", ft.name)
-				errorf(c, ft.decl.pos if ft.decl != nil else ft.pos, "`%s` contains itself: %s", ft.name, strings.to_string(b))
+				errorf(c, ft.pos, "`%s` contains itself: %s", ft.name, strings.to_string(b))
 			case .Done:
 			}
 		}
@@ -819,7 +1070,7 @@ check_struct_cycles :: proc(c: ^Checker) {
 		state[t] = .Done
 	}
 
-	for t in c.info.structs {
+	for t in structs {
 		if state[t] == .Unvisited {
 			visit(c, t, &state, &path)
 		}
@@ -960,8 +1211,18 @@ use_global :: proc(c: ^Checker, e: ^Entity) {
 	}
 }
 
-// add_use records what the proc or global being checked uses.
+// add_use records what the proc or global being checked uses. What belongs
+// to another package is left out: that package is set up before this one, and
+// can't use anything in it.
 add_use :: proc(c: ^Checker, use: Node_Use) {
+	pos: lexer.Pos
+	switch n in use.node {
+	case ^ast.Proc_Decl: pos = n.pos
+	case ^ast.Var_Decl:  pos = n.pos
+	}
+	if package_of(c.info, pos) != c.pkg {
+		return
+	}
 	user: Node
 	switch {
 	case c.proc_decl != nil:   user = c.proc_decl
@@ -982,9 +1243,9 @@ add_use :: proc(c: ^Checker, use: Node_Use) {
 
 // check_func_reads reports whether a `func` can read a global: only one that
 // can never change, which is a `::` with no reference in it.
-check_func_reads :: proc(c: ^Checker, id: ^ast.Ident, e: ^Entity) -> bool {
+check_func_reads :: proc(c: ^Checker, name: ast.Expr, e: ^Entity) -> bool {
 	if !e.immutable || holds_reference(e.type) {
-		errorf(c, id.pos, "a `func` can only read immutable global data, got `%s`", id.name)
+		errorf(c, ast.expr_pos(name), "a `func` can only read immutable global data, got `%s`", selector_text(c, name))
 		return false
 	}
 	return true
@@ -1159,7 +1420,7 @@ make_distinct :: proc(c: ^Checker, e: ^Entity, original: ^Type) -> ^Type {
 		return t_invalid
 	}
 	t := new(Type, c.allocator)
-	t^ = Type{kind = original.kind, name = e.name, original = original, pos = e.pos}
+	t^ = Type{kind = original.kind, name = e.name, declared = e.name, original = original, pos = e.pos}
 	t.methods = make([dynamic]^ast.Proc_Decl, c.allocator)
 	if t.kind == .Struct {
 		append(&c.distinct_structs, t) // its fields come later
@@ -1340,11 +1601,7 @@ check_arrow_value :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 
 // is_conversion reports whether a call is a conversion, such as `f64(x)`.
 is_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
-	callee, is_ident := call.callee.(^ast.Ident)
-	if !is_ident {
-		return false
-	}
-	entity := lookup(c.scope, callee.name)
+	entity, _ := find_name(c, call.callee)
 	return entity != nil && entity.kind == .Type
 }
 
@@ -1817,25 +2074,37 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		return pointer_to(c, elem)
 	}
-	id, is_ident := e.(^ast.Ident)
-	if !is_ident {
-		error_at(c, ast.expr_pos(e), "expected a type")
+	entity, is_name := resolve_name(c, e)
+	if !is_name {
+		report_no_package(c, e, "expected a type")
 		return t_invalid
 	}
-	entity := lookup(c.scope, id.name)
 	if entity == nil {
-		errorf(c, id.pos, "`%s` is not declared", id.name)
 		return t_invalid
 	}
-	c.info.uses[id] = entity
 	if entity.kind != .Type {
-		errorf(c, id.pos, "expected a type, got %s", describe_entity(c, entity))
+		errorf(c, ast.expr_pos(e), "expected a type, got %s", describe_entity(c, entity))
 		return t_invalid
 	}
 	if entity.alias != nil {
 		resolve_alias(c, entity)
 	}
 	return entity.type
+}
+
+// report_no_package reports something other than a name where a type's name
+// must be. In `x.Player`, it is the `x` that isn't a package; for anything
+// else, the message is `otherwise`.
+report_no_package :: proc(c: ^Checker, e: ast.Expr, otherwise: string) {
+	if sel, is_sel := e.(^ast.Selector_Expr); is_sel {
+		if id, is_ident := sel.expr.(^ast.Ident); is_ident {
+			if before, _ := resolve_name(c, id); before != nil {
+				errorf(c, id.pos, "expected a package before `.%s`, got %s", sel.field.name, describe_entity(c, before))
+			}
+			return
+		}
+	}
+	error_at(c, ast.expr_pos(e), otherwise)
 }
 
 // pointer_to returns the type `^t`, the same one every time.
@@ -1907,31 +2176,22 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 	for target, i in a.targets {
 		value, vt := values[i], value_types[i]
 		tt: ^Type // the target's type
+		if id, is_ident := target.(^ast.Ident); is_ident && id.name == "_" && a.op.kind == .Eq {
+			use_value(c, value, vt) // `_ = v` discards v
+			continue
+		}
+		e, is_name := resolve_name(c, target)
+		if is_name && (e == nil || !check_changeable(c, target, e, a.op.text)) {
+			continue
+		}
 		#partial switch n in target {
 		case ^ast.Ident:
-			if n.name == "_" && a.op.kind == .Eq {
-				use_value(c, value, vt) // `_ = v` discards v
-				continue
-			}
-			e := lookup(c.scope, n.name)
-			if e == nil {
-				if n.name == "self" {
-					error_at(c, n.pos, "`self` can only be used inside a method")
-				} else {
-					errorf(c, n.pos, "`%s` is not declared", n.name)
-				}
-				continue
-			}
-			c.info.uses[n] = e
-			if !check_changeable(c, n, e, a.op.text) {
-				continue
-			}
-			use_global(c, e)
-			tt = e.type
-			if tt != t_invalid {
-				c.info.types[n] = tt
-			}
+			tt = use_variable(c, n, e)
 		case ^ast.Selector_Expr:
+			if is_name { // `combat.Hits`
+				tt = use_variable(c, n, e)
+				break
+			}
 			tt = check_value(c, n)
 			if tt == t_invalid || !check_field_changeable(c, n, a.op.text) {
 				continue
@@ -1966,6 +2226,16 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 			errorf(c, ast.expr_pos(value), "expected %s, got %s", a_type(c, tt), a_type(c, result))
 		}
 	}
+}
+
+// use_variable records the use of a variable that is assigned, and returns
+// its type.
+use_variable :: proc(c: ^Checker, name: ast.Expr, e: ^Entity) -> ^Type {
+	use_global(c, e)
+	if e.type != t_invalid {
+		c.info.types[expr_key(name)] = e.type
+	}
+	return e.type
 }
 
 // check_field_changeable reports whether a field such as `a.Opened.Day`
@@ -2024,24 +2294,24 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 			return .In_Func if in_func(c) else .Changeable, ""
 		}
 		inner, is_sel := root.(^ast.Selector_Expr)
-		if !is_sel {
-			break
+		if !is_sel || entity_of(c.info, inner) != nil {
+			break // not a field: `combat.Origin` is a name
 		}
 		root = inner.expr
 	}
 	#partial switch n in root {
-	case ^ast.Ident:
-		entity := c.info.uses[n]
+	case ^ast.Ident, ^ast.Selector_Expr:
+		entity, name := entity_of(c.info, root), selector_text(c, root)
 		if entity == nil || entity.kind != .Variable {
-			return .Reported, n.name
+			return .Reported, name
 		}
 		switch {
-		case entity.is_self || entity.by_ref: return .In_Func if in_func(c) else .Changeable, n.name
-		case entity.loop_var:  return .Loop_Var, n.name
-		case entity.param:     return .Param, n.name
-		case entity.immutable: return .Immutable, n.name
+		case entity.is_self || entity.by_ref: return .In_Func if in_func(c) else .Changeable, name
+		case entity.loop_var:  return .Loop_Var, name
+		case entity.param:     return .Param, name
+		case entity.immutable: return .Immutable, name
 		}
-		return .Changeable, n.name
+		return .Changeable, name
 	case ^ast.Call_Expr:
 		return .Call_Result, ""
 	}
@@ -2062,28 +2332,29 @@ selector_text :: proc(c: ^Checker, e: ast.Expr) -> string {
 	return "…"
 }
 
-// check_changeable reports whether the name `id`, referring to `e`, can be
-// assigned, and reports why not.
-check_changeable :: proc(c: ^Checker, id: ^ast.Ident, e: ^Entity, op_text: string) -> bool {
+// check_changeable reports whether the name `target`, referring to `e`, can
+// be assigned, and reports why not.
+check_changeable :: proc(c: ^Checker, target: ast.Expr, e: ^Entity, op_text: string) -> bool {
+	pos, name := ast.expr_pos(target), selector_text(c, target)
 	switch {
 	case e.kind == .Constant:
-		errorf(c, id.pos, "`%s` can't be changed: it is a `const`", id.name)
+		errorf(c, pos, "`%s` can't be changed: it is a `const`", name)
 	case e.kind != .Variable:
-		errorf(c, id.pos, "expected a variable on the left of `%s`, got %s", op_text, describe_entity(c, e))
+		errorf(c, pos, "expected a variable on the left of `%s`, got %s", op_text, describe_entity(c, e))
 	case e.is_self || e.by_ref:
 		// Like the caller's variable: it can be assigned, except in a `func`.
 		if !in_func(c) {
 			return true
 		}
-		errorf(c, id.pos, "`%s` can't be changed in a `func`", id.name)
+		errorf(c, pos, "`%s` can't be changed in a `func`", name)
 	case e.loop_var:
-		errorf(c, id.pos, "`%s` can't be changed: it is a loop variable", id.name)
+		errorf(c, pos, "`%s` can't be changed: it is a loop variable", name)
 	case e.param:
-		errorf(c, id.pos, "`%s` can't be changed: it is a parameter", id.name)
+		errorf(c, pos, "`%s` can't be changed: it is a parameter", name)
 	case e.immutable:
-		errorf(c, id.pos, "`%s` can't be changed: it is declared with `::`", id.name)
+		errorf(c, pos, "`%s` can't be changed: it is declared with `::`", name)
 	case e.global && in_func(c):
-		errorf(c, id.pos, "`%s` can't be changed in a `func`", id.name)
+		errorf(c, pos, "`%s` can't be changed in a `func`", name)
 	case:
 		return true
 	}
@@ -2111,50 +2382,39 @@ compound_base :: proc(kind: lexer.Token_Kind) -> lexer.Token_Kind {
 // check_call checks a call and records what it calls. It reports whether the
 // call was valid.
 check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
-	#partial switch callee in call.callee {
-	case ^ast.Ident:
-		e := lookup(c.scope, callee.name)
-		if e == nil {
-			errorf(c, callee.pos, "`%s` is not declared", callee.name)
-			return false
-		}
-		c.info.uses[callee] = e
-		if e.kind != .Proc {
-			errorf(c, callee.pos, "expected a proc to call, got %s", describe_entity(c, e))
-			return false
-		}
-		if in_func(c) && !e.proc_decl.is_func {
-			errorf(c, callee.pos, "`%s` is a `proc`, and a `func` can only call `func`s", callee.name)
-			return false
-		}
-		c.info.calls[call] = e.proc_decl
-		add_use(c, {node = e.proc_decl})
-		return check_arguments(c, call, e.proc_decl)
-
-	case ^ast.Selector_Expr:
-		pkg, is_ident := callee.expr.(^ast.Ident)
-		if !is_ident || !is_fmt(c, pkg) || lookup(c.scope, pkg.name) != nil {
+	e, is_name := resolve_name(c, call.callee)
+	if !is_name {
+		if callee, is_sel := call.callee.(^ast.Selector_Expr); is_sel {
 			return check_method_call(c, call, callee)
 		}
-		if callee.field.name != "Println" {
-			error_at(c, callee.pos, "only `Println` from core:fmt is supported in this version of Nido")
-			return false
-		}
-		if in_func(c) {
-			errorf(c, callee.pos, "`%s.Println` is a `proc`, and a `func` can only call `func`s", pkg.name)
-			return false
-		}
+		error_at(c, call.pos, "only calls to procs and to fmt.Println are supported in this version of Nido")
+		return false
+	}
+	if e == nil {
+		return false
+	}
+	if e.kind != .Proc {
+		errorf(c, call.pos, "expected a proc to call, got %s", describe_entity(c, e))
+		return false
+	}
+	builtin, is_builtin := e.builtin.?
+	if in_func(c) && (is_builtin || !e.proc_decl.is_func) {
+		errorf(c, call.pos, "`%s` is a `proc`, and a `func` can only call `func`s", selector_text(c, call.callee))
+		return false
+	}
+	if is_builtin {
 		ok := true
 		for arg in call.args {
 			if use_value(c, arg, check_value(c, arg)) == t_invalid {
 				ok = false
 			}
 		}
-		c.info.calls[call] = Builtin.Println
+		c.info.calls[call] = builtin
 		return ok
 	}
-	error_at(c, call.pos, "only calls to procs and to fmt.Println are supported in this version of Nido")
-	return false
+	c.info.calls[call] = e.proc_decl
+	add_use(c, {node = e.proc_decl})
+	return check_arguments(c, call, e.proc_decl)
 }
 
 // check_method_call checks `value.Method(args)`. A `proc` method may change
@@ -2184,6 +2444,10 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		} else {
 			errorf(c, callee.field.pos, "`%s` has no field or method `%s`", t.name, name)
 		}
+		return false
+	}
+	if is_private_here(c, name, m.pos) {
+		report_private(c, callee.field.pos, name, package_of(c.info, m.pos))
 		return false
 	}
 	if in_func(c) && !m.is_func {
@@ -2288,28 +2552,29 @@ describe_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> string {
 // that can't change it, `self`, `&` parameters and what references point at
 // can be lent too.
 check_lendable :: proc(c: ^Checker, x: ast.Expr) -> bool {
-	#partial switch n in x {
-	case ^ast.Ident:
-		e := c.info.uses[n]
+	if e := entity_of(c.info, x); e != nil {
+		pos, name := ast.expr_pos(x), selector_text(c, x)
 		switch {
-		case e == nil:
-			return false // already reported
 		case e.kind == .Constant:
-			errorf(c, n.pos, "`%s` can't be lent: it is a `const`", n.name)
+			errorf(c, pos, "`%s` can't be lent: it is a `const`", name)
 		case e.kind != .Variable:
-			error_at(c, n.pos, "expected a variable after `&`")
+			error_at(c, pos, "expected a variable after `&`")
 		case e.is_self || e.by_ref:
 			return true
 		case e.loop_var:
-			errorf(c, n.pos, "`%s` can't be lent: it is a loop variable", n.name)
+			errorf(c, pos, "`%s` can't be lent: it is a loop variable", name)
 		case e.param:
-			errorf(c, n.pos, "`%s` can't be lent: it is a parameter", n.name)
+			errorf(c, pos, "`%s` can't be lent: it is a parameter", name)
 		case e.immutable:
-			errorf(c, n.pos, "`%s` can't be lent: it is declared with `::`", n.name)
+			errorf(c, pos, "`%s` can't be lent: it is declared with `::`", name)
 		case:
 			return true
 		}
 		return false
+	}
+	#partial switch n in x {
+	case ^ast.Ident:
+		return false // already reported
 	case ^ast.Selector_Expr:
 		switch why, root := why_unchangeable(c, n.expr); why {
 		case .Changeable, .In_Func:
@@ -2613,40 +2878,17 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 			error_at(c, n.pos, "`_` can't be used as a value")
 			return t_invalid
 		}
-		entity := lookup(c.scope, n.name)
-		if entity == nil {
-			if n.name == "self" {
-				error_at(c, n.pos, "`self` can only be used inside a method")
-			} else {
-				errorf(c, n.pos, "`%s` is not declared", n.name)
-			}
-			return t_invalid
-		}
-		c.info.uses[n] = entity
-		switch entity.kind {
-		case .Variable:
-			use_global(c, entity)
-			if entity.global && in_func(c) && !check_func_reads(c, n, entity) {
-				return t_invalid
-			}
-			return entity.type
-		case .Constant:
-			resolve_constant(c, entity)
-			if entity.type != t_invalid {
-				c.info.values[n] = entity.value
-			}
-			return entity.type
-		case .Proc, .Type:
-			errorf(c, n.pos, "expected a value, got %s", describe_entity(c, entity))
-		}
+		entity, _ := resolve_name(c, n)
+		return check_name(c, n, entity)
 
 	case ^ast.Call_Expr:
 		// A call to a type, such as `f64(x)`, is a conversion.
-		if callee, is_ident := n.callee.(^ast.Ident); is_ident {
-			if entity := lookup(c.scope, callee.name); entity != nil && entity.kind == .Type {
-				c.info.uses[callee] = entity
-				return check_conversion(c, n, callee.name, entity.type)
+		if is_conversion(c, n) {
+			entity, _ := resolve_name(c, n.callee)
+			if entity == nil {
+				return t_invalid // private to its package
 			}
+			return check_conversion(c, n, selector_text(c, n.callee), entity.type)
 		}
 		if check_call(c, n) {
 			if target, is_proc := c.info.calls[n].(^ast.Proc_Decl); is_proc {
@@ -2702,11 +2944,36 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		return t.elem
 
 	case ^ast.Selector_Expr:
-		if pkg, is_ident := n.expr.(^ast.Ident); is_ident && is_fmt(c, pkg) {
-			errorf(c, n.pos, "expected a value, got `%s.%s`", pkg.name, n.field.name)
-			return t_invalid
+		if entity, is_name := resolve_name(c, n); is_name {
+			return check_name(c, n, entity)
 		}
 		return check_field(c, n)
+	}
+	return t_invalid
+}
+
+// check_name checks a name used as a value: a plain one, or one from another
+// package such as `combat.Hits`. `entity` is what it refers to, or nil if
+// that was an error.
+check_name :: proc(c: ^Checker, name: ast.Expr, entity: ^Entity) -> ^Type {
+	if entity == nil {
+		return t_invalid
+	}
+	switch entity.kind {
+	case .Variable:
+		use_global(c, entity)
+		if entity.global && in_func(c) && !check_func_reads(c, name, entity) {
+			return t_invalid
+		}
+		return entity.type
+	case .Constant:
+		resolve_constant(c, entity)
+		if entity.type != t_invalid {
+			c.info.values[expr_key(name)] = entity.value
+		}
+		return entity.type
+	case .Proc, .Type, .Package:
+		errorf(c, ast.expr_pos(name), "expected a value, got %s", describe_entity(c, entity))
 	}
 	return t_invalid
 }
@@ -2721,21 +2988,17 @@ check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
 	}
 	t := t_invalid
 	type_ok := false
-	if id, is_ident := lit.type.(^ast.Ident); is_ident {
-		entity := lookup(c.scope, id.name)
+	if entity, is_name := resolve_name(c, lit.type); is_name {
 		switch {
-		case entity == nil:
-			errorf(c, id.pos, "`%s` is not declared", id.name)
+		case entity == nil: // reported
 		case entity.kind != .Type || entity.type.kind != .Struct:
-			c.info.uses[id] = entity
-			errorf(c, id.pos, "expected a struct type before `{{`, got %s", describe_entity(c, entity))
+			errorf(c, ast.expr_pos(lit.type), "expected a struct type before `{{`, got %s", describe_entity(c, entity))
 		case:
-			c.info.uses[id] = entity
 			t = entity.type
 			type_ok = true
 		}
 	} else {
-		error_at(c, ast.expr_pos(lit.type), "expected a struct type before `{`")
+		report_no_package(c, lit.type, "expected a struct type before `{`")
 	}
 	if !type_ok {
 		for elem in lit.elems {
@@ -2752,7 +3015,14 @@ check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
 check_lit_elems :: proc(c: ^Checker, lit: ^ast.Composite_Lit, t: ^Type) -> ^Type {
 	ok := true
 	if len(lit.elems) > 0 && lit.elems[0].key == nil {
-		// By position: every field, in order.
+		// By position: every field, in order, so it can't be done where some
+		// of them are private.
+		for f in t.fields {
+			if is_private_here(c, f.name, f.pos) {
+				errorf(c, ast.expr_pos(lit.elems[0].value), "`%s` has private fields, so it can't be filled in by position outside the package `%s`", t.name, package_name(c, package_of(c.info, f.pos)))
+				return t_invalid
+			}
+		}
 		for elem, i in lit.elems {
 			if elem.key != nil {
 				error_at(c, ast.expr_pos(elem.key), "a literal can't mix values given by position and by field name")
@@ -2795,6 +3065,9 @@ check_lit_elems :: proc(c: ^Checker, lit: ^ast.Composite_Lit, t: ^Type) -> ^Type
 		case f == nil:
 			errorf(c, name.pos, "`%s` has no field `%s`", t.name, name.name)
 			ok = false
+		case is_private_here(c, f.name, f.pos):
+			report_private(c, name.pos, f.name, package_of(c.info, f.pos))
+			ok = false
 		case given[name.name]:
 			errorf(c, name.pos, "the field `%s` is given twice", name.name)
 			ok = false
@@ -2833,6 +3106,10 @@ check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 		} else {
 			errorf(c, n.field.pos, "`%s` has no field `%s`", t.name, n.field.name)
 		}
+		return t_invalid
+	}
+	if is_private_here(c, f.name, f.pos) {
+		report_private(c, n.field.pos, f.name, package_of(c.info, f.pos))
 		return t_invalid
 	}
 	return f.type

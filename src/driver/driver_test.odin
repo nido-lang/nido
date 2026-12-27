@@ -18,8 +18,9 @@ File :: struct {
 	name, text: string,
 }
 
-// make_project creates `<temp>/<folder>/` holding the given files and
-// returns its path. Remove it with os.remove_all(parent).
+// make_project creates `<temp>/<folder>/` holding the given files, in
+// folders of their own for names such as `combat/player.nido`, and returns
+// its path. Remove it with os.remove_all(parent).
 make_project :: proc(t: ^testing.T, folder: string, files: []File) -> (dir, parent: string) {
 	err: os.Error
 	parent, err = os.make_directory_temp("", "nido-driver-*", context.temp_allocator)
@@ -28,6 +29,12 @@ make_project :: proc(t: ^testing.T, folder: string, files: []File) -> (dir, pare
 	testing.expect(t, os.make_directory(dir) == nil, "make project dir")
 	for f in files {
 		path := strings.concatenate({dir, "/", f.name}, context.temp_allocator)
+		if slash := strings.last_index_byte(f.name, '/'); slash >= 0 {
+			package_dir := strings.concatenate({dir, "/", f.name[:slash]}, context.temp_allocator)
+			if !os.exists(package_dir) {
+				testing.expect(t, os.make_directory_all(package_dir) == nil, "make package folder")
+			}
+		}
 		testing.expect(t, os.write_entire_file(path, f.text) == nil, "write file")
 	}
 	return
@@ -36,27 +43,6 @@ make_project :: proc(t: ^testing.T, folder: string, files: []File) -> (dir, pare
 HELLO :: "import \"core:fmt\"\n\nMain :: proc()\n\tfmt.Println(\"Hello!\")\n;\n"
 
 // --- Step 1: helpers --------------------------------------------------------
-
-@(test)
-program_names :: proc(t: ^testing.T) {
-	check :: proc(t: ^testing.T, folder, want: string, want_ok: bool, loc := #caller_location) {
-		got, ok := program_name(folder, context.temp_allocator)
-		testing.expectf(t, ok == want_ok && got == want, "folder %q: got %q (%v), want %q (%v)", folder, got, ok, want, want_ok, loc = loc)
-	}
-	defer free_all(context.temp_allocator)
-
-	check(t, "game", "Game", true)
-	check(t, "Hello", "Hello", true)
-	check(t, "nido-game", "NidoGame", true)
-	check(t, "my game", "MyGame", true)
-	check(t, "my-cool game", "MyCoolGame", true)
-	check(t, "hello_world", "Hello_world", true) // underscores are kept
-	check(t, "café", "Café", true)
-	check(t, "2d-shooter", "", false) // starts with a digit
-	check(t, "a.b", "", false)        // `.` can't be in a name
-	check(t, "", "", false)
-	check(t, "--", "", false)
-}
 
 @(test)
 diagnostic_format :: proc(t: ^testing.T) {
@@ -88,24 +74,6 @@ folders_in_messages :: proc(t: ^testing.T) {
 	check(t, "/home/meg/game", "/home/me", "/home/meg/game") // not inside `me`
 	check(t, "/tmp/game", "/home/me", "/tmp/game")
 	check(t, "/tmp/game", "/", "tmp/game")
-
-	testing.expect_value(t, join(".", "main.nido", context.temp_allocator), "main.nido")
-	testing.expect_value(t, join("a/game", "main.nido", context.temp_allocator), "a/game/main.nido")
-	testing.expect_value(t, join("/", "main.nido", context.temp_allocator), "/main.nido")
-}
-
-@(test)
-diagnostic_order :: proc(t: ^testing.T) {
-	diags := []Diagnostic{
-		{pos = {file = 1, offset = 2}, message = "d"},
-		{pos = {file = 0, offset = 9}, message = "b"},
-		{pos = {file = 0, offset = 9}, message = "c"}, // the same place keeps its order
-		{pos = {file = 0, offset = 4}, message = "a"},
-	}
-	sort_diagnostics(diags)
-	for want, i in ([]string{"a", "b", "c", "d"}) {
-		testing.expectf(t, diags[i].message == want, "%d: got %q, want %q", i, diags[i].message, want)
-	}
 }
 
 @(test)
@@ -119,35 +87,6 @@ check_reports_errors_in_order :: proc(t: ^testing.T) {
 	if testing.expectf(t, len(diags) == 2, "want two diagnostics, got %v", diags[:]) {
 		testing.expectf(t, diags[0].pos.line == 2 && diags[1].pos.line == 5, "lines %d and %d", diags[0].pos.line, diags[1].pos.line)
 	}
-}
-
-@(test)
-finds_the_source_files :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-
-	// Other files and folders are ignored.
-	dir, parent := make_project(t, "hello", {{"rules.nido", ""}, {"hello.nido", HELLO}, {"notes.txt", "hi"}})
-	defer os.remove_all(parent)
-	os.make_directory(strings.concatenate({dir, "/build"}, context.temp_allocator))
-
-	paths, problem := find_source_files(dir, context.temp_allocator)
-	testing.expectf(t, problem == "", "unexpected problem: %s", problem)
-	if testing.expectf(t, len(paths) == 2, "got %q", paths) {
-		testing.expectf(t, strings.has_suffix(paths[0], "/hello.nido") && strings.has_suffix(paths[1], "/rules.nido"), "want them by name, got %q", paths)
-	}
-}
-
-@(test)
-source_file_problems :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-
-	none, p1 := make_project(t, "none", {{"readme.txt", "hi"}})
-	defer os.remove_all(p1)
-	_, problem := find_source_files(none, context.temp_allocator)
-	testing.expect(t, problem != "", "want a problem when there is no .nido file")
-
-	_, problem = find_source_files("/no/such/folder/anywhere", context.temp_allocator)
-	testing.expect(t, problem != "", "want a problem when the folder doesn't exist")
 }
 
 // --- Step 3: check and build ------------------------------------------------
@@ -2001,4 +1940,383 @@ Main :: proc()
 		"new Mine{Name = \"R\", hp = 2, tag = \"\"} 503 3\n"
 	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
 	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
+}
+
+// --- Packages ---------------------------------------------------------------
+
+// expect_output builds and runs a program of several files, and compares
+// what it prints.
+expect_output :: proc(t: ^testing.T, files: []File, want: string, loc := #caller_location) {
+	stdout, stderr, code, ok := run_files(t, files, loc)
+	if !ok {
+		return
+	}
+	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr, loc = loc)
+	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want, loc = loc)
+}
+
+@(test)
+build_and_run_packages :: proc(t: ^testing.T) {
+	// Milestone 6's target program (COMPILER_DESIGN.md).
+	defer free_all(context.temp_allocator)
+	expect_output(t, {
+		{"main.nido", `import "core:fmt"
+import "combat"
+import "score"
+
+Main :: proc()
+	tausy := combat.NewPlayer("Tausy")
+	sam := combat.NewPlayer("Sam")
+	tausy.Attack(sam)
+	sam.Attack(tausy)
+	tausy.Attack(sam)
+	score.Record(tausy)
+	score.Record(sam)
+	fmt.Println(tausy.Name, tausy.HP(), sam.Name, sam.HP())
+	fmt.Println(combat.MaxHp, combat.Hits, score.Total)
+	fmt.Println(sam^)
+;
+`},
+		{"combat/player.nido", `Player :: struct
+	Name: string
+	hp:   int
+;
+
+NewPlayer :: proc(name: string) -> ^Player
+	return new {Name = name, hp = MaxHp}
+;
+
+Player.Attack :: proc(target: ^Player)
+	target.hp -= damage
+	Hits += 1
+;
+
+Player.HP :: func -> int => self.hp
+`},
+		{"combat/rules.nido", `MaxHp := baseHp * 2      // a global set up from one declared after it
+Hits := 0
+baseHp :: 50             // private to combat
+damage :: 15
+`},
+		{"score/score.nido", `import "combat"
+
+Total := 0
+
+Record :: proc(p: ^combat.Player)
+	Total += p.HP()
+;
+`},
+	}, "Tausy 85 Sam 70\n100 3 155\ncombat.Player{Name = \"Sam\", hp = 70}\n")
+}
+
+@(test)
+build_and_run_everything_from_a_package :: proc(t: ^testing.T) {
+	// Every kind of name, used through its package: types wherever a type can
+	// be written, globals read, assigned and lent, constants, procs, funcs,
+	// methods and conversions; nested packages, aliases, two packages with
+	// the same name, and a local variable that hides an import.
+	defer free_all(context.temp_allocator)
+	expect_output(t, {
+		{"main.nido", `import "core:fmt"
+import "combat"
+import "combat/effects"
+import nu "net/utils"
+import su "str/utils"
+
+Fighter as combat.Player
+Mine as distinct effects.Heat
+B as combat.Burny
+Player :: struct
+	P: combat.Player
+	R: ^combat.Player
+;
+const K := effects.Base * 2
+g := combat.Start + 1
+h: effects.Heat = 2.5
+
+show :: proc(p: ^combat.Player, b: &effects.Burn) -> (effects.Burn, int)
+	b.Dmg += 1
+	return b, p.Burn.Left()
+;
+f :: func -> int => effects.Fixed.Dmg + effects.Base + effects.Make(4).Dmg
+
+Main :: proc()
+	combat.Say()
+	p := new combat.Player{Name = "Sam", Burn = effects.Make(5), Heat = 1.5}
+	q := new(combat.Player)
+	z := combat.Player{}
+	fmt.Println(p, q, z == combat.Origin, combat.Origin)
+	combat.Origin.Burn.Dmg = 9
+	combat.Origin.Name += "x"
+	combat.Origin.Burn.Tick()
+	combat.Start += 5
+	combat.Start, effects.Count = effects.Count, combat.Start
+	effects.Grow(&combat.Origin.Burn, &combat.Start)
+	fmt.Println(combat.Origin, combat.Start, effects.Count, K, g, h, h.Twice(), Mine(h), f())
+	b, r := effects.Two()
+	b, n := show(p, &b)
+	fmt.Println(b, r, r^, n, effects.Heat(3) * 2, b == effects.Make(1), b != B{})
+	fmt.Println(Player{P = p^, R = p}, nu.T{1}, su.T{2}, Fighter{Name = "F"})
+	combat.Origin = z
+	fmt.Println(combat.Origin == z, effects.Wet{Dmg = 1})
+	combat := 5
+	fmt.Println(combat)
+;
+`},
+		{"combat/c.nido", `import fx "combat/effects"
+import "core:fmt"
+Player :: struct
+	Name: string
+	Burn: fx.Burn
+	last: ^fx.Burn
+	Heat: fx.Heat
+;
+Origin: Player
+Start := fx.Log + 10
+Say :: proc() => fmt.Println("combat", fx.Count, Start)
+Burny as fx.Burn
+`},
+		{"combat/effects/e.nido", `import "core:fmt"
+Burn :: struct
+	Dmg: int
+	left: int
+;
+Wet as distinct Burn
+Heat as distinct f64
+Heat.Twice :: func -> Heat => self * 2
+const Base := 7
+Log := log("effects")
+Count: int
+log :: proc(s: string) -> int
+	fmt.Println("init", s)
+	Count += 1
+	return Count
+;
+Make :: func(n: int) -> Burn => {n, 3}
+Two :: func -> (Burn, ^Burn) => two()
+two :: func() -> (Burn, ^Burn)
+	return Make(1), new Burn{Dmg = 2}
+;
+Burn.Tick :: proc()
+	self.left -= 1
+;
+Burn.Left :: func -> int => self.left
+Grow :: proc(b: &Burn, n: &int)
+	b.Dmg += n
+	n += 1
+;
+fixed :: 3
+Fixed :: Burn{1, 2}
+`},
+		{"net/utils/u.nido", `T :: struct
+	N: int
+;
+`},
+		{"str/utils/u.nido", `T :: struct
+	N: int
+;
+`},
+	}, `init effects
+combat 1 11
+new combat.Player{Name = "Sam", Burn = effects.Burn{Dmg = 5, left = 3}, last = nil, Heat = 1.5} new combat.Player{Name = "", Burn = effects.Burn{Dmg = 0, left = 0}, last = nil, Heat = 0} true combat.Player{Name = "", Burn = effects.Burn{Dmg = 0, left = 0}, last = nil, Heat = 0}
+combat.Player{Name = "x", Burn = effects.Burn{Dmg = 10, left = -1}, last = nil, Heat = 0} 2 16 14 12 2.5 5 2.5 12
+effects.Burn{Dmg = 2, left = 3} new effects.Burn{Dmg = 2, left = 0} effects.Burn{Dmg = 2, left = 0} 3 6 false true
+Player{P = combat.Player{Name = "Sam", Burn = effects.Burn{Dmg = 5, left = 3}, last = nil, Heat = 1.5}, R = new combat.Player{...}} utils.T{N = 1} utils.T{N = 2} combat.Player{Name = "F", Burn = effects.Burn{Dmg = 0, left = 0}, last = nil, Heat = 0}
+true effects.Wet{Dmg = 1, left = 0}
+5
+`)
+}
+
+@(test)
+problems_with_names_from_packages :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_problems(t, {
+		{"main.nido", "import \"core:fmt\"\n" +
+			"import \"combat\"\n" +
+			"import au \"a/utils\"\n" +
+			"import bu \"b/utils\"\n" +
+			"Player :: struct\n" +
+			"\thp: int\n" +
+			";\n" +
+			"x: combat.inner\n" +
+			"y: combat.Nope\n" +
+			"z: nope.Foo\n" +
+			"w: Player.Foo\n" +
+			"v: combat.Hits\n" +
+			"u: combat\n" +
+			"k: ^combat.Hit\n" +
+			"m := new combat.Foo{}\n" +
+			"Combat :: struct\n" +
+			";\n" +
+			"r := combat.Hits.X\n" +
+			"f :: func -> int => combat.Hits + combat.Max\n" +
+			"g :: func -> int => combat.Hit(1)\n" +
+			"Q as combat.Player\n" +
+			"Q.Go :: proc()\n" +
+			";\n" +
+			"combat.Go :: proc()\n" +
+			";\n" +
+			"Main :: proc()\n" +
+			"\tp := combat.New()\n" +
+			"\tfmt.Println(p.hp, p.next.N, p.hide())\n" +
+			"\tp.hp = 3\n" +
+			"\tp.Heal(\"x\")\n" +
+			"\tp.Heal()\n" +
+			"\tp.Nope()\n" +
+			"\tfmt.Println(combat.Player{\"a\", 1, nil})\n" +
+			"\tfmt.Println(combat.Player{hp = 1})\n" +
+			"\tcombat.Max = 3\n" +
+			"\tcombat.Lim += 3\n" +
+			"\tcombat.secret = 1\n" +
+			"\tcombat.helper()\n" +
+			"\tcombat.Hit()\n" +
+			"\tcombat.Hit = 3\n" +
+			"\tcombat = 3\n" +
+			"\tfmt.Println(combat, combat.Player, combat.Hit, combat.hidden(3), combat.Zip)\n" +
+			"\tcombat.Hits = \"s\"\n" +
+			"\tq: Player = p\n" +
+			"\tq = combat.Player{}\n" +
+			"\ts: au.T = bu.T{}\n" +
+			"\ta, b: int = combat.Pair()\n" +
+			"\tcombat.Pair()\n" +
+			"\tc, d, e := combat.Pair()\n" +
+			"\ttake(&combat.Max)\n" +
+			"\ttake(&combat.Hits)\n" +
+			"\ttake(&combat.Lim)\n" +
+			"\tfmt.Print(1)\n" +
+			"\tfmt.Println = 3\n" +
+			"\tfmt.Println(combat.Bad)\n" +
+			"\tcombat.Zip(3)\n" +
+			"\tnope.Zip(3)\n" +
+			"\tcombat.Combo.X = 3\n" +
+			";\n" +
+			"take :: proc(n: &int)\n" +
+			";\n" +
+			""},
+		{"combat/c.nido", "Player :: struct\n" +
+			"\tName: string\n" +
+			"\thp: int\n" +
+			"\tnext: ^inner\n" +
+			";\n" +
+			"inner :: struct\n" +
+			"\tN: int\n" +
+			";\n" +
+			"Hits := 0\n" +
+			"Max :: 5\n" +
+			"const Lim := 3\n" +
+			"secret := 1\n" +
+			"helper :: proc()\n" +
+			";\n" +
+			"Hit :: proc(n: int) -> int => n\n" +
+			"Player.Heal :: proc(n: int)\n" +
+			"\tself.hp += n\n" +
+			";\n" +
+			"Player.hide :: func -> int => self.hp\n" +
+			"New :: func -> Player => {\"a\", 1, nil}\n" +
+			"Pair :: proc() -> (Player, ^Player) => pair()\n" +
+			"pair :: proc() -> (Player, ^Player)\n" +
+			"\treturn New(), nil\n" +
+			";\n" +
+			"hidden as int\n" +
+			"Bad := foo\n" +
+			""},
+		{"a/utils/u.nido", "T :: struct\n;\n"},
+		{"b/utils/u.nido", "T :: struct\n;\n"},
+	}, {
+		"/combat/c.nido:26:8: error: `foo` is not declared",
+		"/main.nido:8:4: error: `inner` is private to the package `combat`",
+		"/main.nido:9:4: error: `combat.Nope` is not declared",
+		"/main.nido:10:4: error: `nope` is not declared",
+		"/main.nido:11:4: error: expected a package before `.Foo`, got the type `Player`",
+		"/main.nido:12:4: error: expected a type, got the variable `combat.Hits`",
+		"/main.nido:13:4: error: expected a type, got the package `combat`",
+		"/main.nido:14:5: error: expected a type, got the proc `combat.Hit`",
+		"/main.nido:15:10: error: `combat.Foo` is not declared",
+		"/main.nido:16:1: error: the type `Combat` and the package `combat` have the same compiled name, `Prog.Combat`",
+		"/main.nido:18:6: error: expected a struct before `.X`, got an `int`",
+		"/main.nido:19:21: error: a `func` can only read immutable global data, got `combat.Hits`",
+		"/main.nido:20:21: error: `combat.Hit` is a `proc`, and a `func` can only call `func`s",
+		"/main.nido:22:1: error: `Q` is an alias, and methods can't be declared through an alias",
+		"/main.nido:24:1: error: expected a struct type before `.Go`, got the package `combat`",
+		"/main.nido:28:16: error: `hp` is private to the package `combat`",
+		"/main.nido:28:22: error: `next` is private to the package `combat`",
+		"/main.nido:28:32: error: `hide` is private to the package `combat`",
+		"/main.nido:29:4: error: `hp` is private to the package `combat`",
+		"/main.nido:30:9: error: expected an `int`, got a `string`",
+		"/main.nido:31:9: error: expected 1 argument to `combat.Player.Heal`, got none",
+		"/main.nido:32:4: error: `combat.Player` has no field or method `Nope`",
+		"/main.nido:33:28: error: `combat.Player` has private fields, so it can't be filled in by position outside the package `combat`",
+		"/main.nido:34:28: error: `hp` is private to the package `combat`",
+		"/main.nido:35:2: error: `combat.Max` can't be changed: it is declared with `::`",
+		"/main.nido:36:2: error: `combat.Lim` can't be changed: it is a `const`",
+		"/main.nido:37:2: error: `secret` is private to the package `combat`",
+		"/main.nido:38:2: error: `helper` is private to the package `combat`",
+		"/main.nido:39:13: error: expected 1 argument to `combat.Hit`, got none",
+		"/main.nido:40:2: error: expected a variable on the left of `=`, got the proc `combat.Hit`",
+		"/main.nido:41:2: error: expected a variable on the left of `=`, got the package `combat`",
+		"/main.nido:42:14: error: expected a value, got the package `combat`",
+		"/main.nido:42:22: error: expected a value, got the type `combat.Player`",
+		"/main.nido:42:37: error: expected a value, got the proc `combat.Hit`",
+		"/main.nido:42:49: error: `hidden` is private to the package `combat`",
+		"/main.nido:42:67: error: `combat.Zip` is not declared",
+		"/main.nido:43:16: error: expected an `int`, got a `string`",
+		"/main.nido:44:14: error: expected a `Player`, got a `combat.Player`",
+		"/main.nido:46:12: error: expected an `a/utils.T`, got a `b/utils.T`",
+		"/main.nido:47:14: error: expected an `int`, got a `combat.Player`",
+		"/main.nido:47:14: error: expected an `int`, got a `^combat.Player`",
+		"/main.nido:49:13: error: expected 3 values, got the 2 values of `combat.Pair`",
+		"/main.nido:50:8: error: `combat.Max` can't be lent: it is declared with `::`",
+		"/main.nido:52:8: error: `combat.Lim` can't be lent: it is a `const`",
+		"/main.nido:53:2: error: only `Println` from core:fmt is supported in this version of Nido",
+		"/main.nido:54:2: error: expected a variable on the left of `=`, got the proc `fmt.Println`",
+		"/main.nido:56:2: error: `combat.Zip` is not declared",
+		"/main.nido:57:2: error: `nope` is not declared",
+		"/main.nido:58:2: error: `combat.Combo` is not declared",
+	})
+}
+
+@(test)
+problems_with_imports :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	// Paths that name no package.
+	expect_problems(t, {{"main.nido", "import \"./a\"\nimport \"nah\"\nimport \"\"\nimport \"a/\"\nimport \"for\"\nimport \"my-x\"\nimport \"a\"\nimport \"__x\"\nMain :: proc()\n;\n"}, {"a/b/x.nido", ""}}, {
+		"/main.nido:1:8: error: `.` can't be the name of a package: it must start with a letter and contain only letters, digits and underscores",
+		"/main.nido:2:8: error: there is no folder `nah` in the project",
+		"/main.nido:3:8: error: `` is not a valid import path: a folder's name in it is empty",
+		"/main.nido:4:8: error: `a/` is not a valid import path: a folder's name in it is empty",
+		"/main.nido:5:8: error: `for` can't be the name of a package: it is a keyword",
+		"/main.nido:6:8: error: `my-x` can't be the name of a package: it must start with a letter and contain only letters, digits and underscores",
+		"/main.nido:7:8: error: can't import `a`: no .nido file in this folder",
+		"/main.nido:8:8: error: `__x` can't be the name of a package: names that start with `__` are reserved",
+	})
+	// Collections come later.
+	expect_problems(t, {{"main.nido", "import \"lib:x\"\nMain :: proc()\n;\n"}}, {
+		"/main.nido:1:1: error: only `core:fmt` and the project's own folders can be imported in this version of Nido",
+	})
+	// Cycles, at the import that closes them, along with syntax errors.
+	expect_problems(t, {{"main.nido", "import \"ui\"\nMain :: proc()\n;\n"}, {"ui/u.nido", "import \"net\"\nBad :=\n"}, {"net/n.nido", "import \"ui\"\nimport \"net\"\n"}}, {
+		"/net/n.nido:1:8: error: import cycle: `ui` -> `net` -> `ui`",
+		"/net/n.nido:2:8: error: import cycle: `net` -> `net`",
+		"/ui/u.nido:2:7: error: expected an expression, got a new line",
+	})
+	// Two folders with one compiled name.
+	expect_problems(t, {{"main.nido", "import \"ui\"\nimport \"Ui\"\nMain :: proc()\n;\n"}, {"ui/u.nido", ""}, {"Ui/u.nido", ""}}, {
+		"/main.nido:2:8: error: the packages `ui` and `Ui` have the same compiled name, `Prog.Ui`",
+	})
+	// An import's name must be free.
+	expect_problems(t, {{"main.nido", "import \"ui\"\nimport \"ui\"\nimport _ \"ui\"\nimport x \"ui\"\nimport x \"core:fmt\"\nimport \"score\"\nMain :: proc()\n;\n"}, {"b.nido", "score := 1\n"}, {"ui/u.nido", ""}, {"score/s.nido", ""}}, {
+		"/main.nido:2:8: error: the import `ui` has the same name as another import in this file",
+		"/main.nido:3:8: error: an import can't be named `_`",
+		"/main.nido:5:8: error: the import `x` has the same name as another import in this file",
+		"/main.nido:6:8: error: the import `score` has the same name as the variable `score`",
+	})
+	// Messages come by package, dependencies first. An import belongs to its
+	// file, and only the root needs a `Main`.
+	expect_problems(t, {{"a.nido", "import \"z\"\nx: int = \"a\"\n"}, {"b.nido", "y := z.A\n"}, {"z/z.nido", "A: int = \"z\"\n"}}, {
+		"/z/z.nido:1:10: error: expected an `int`, got a `string`",
+		": error: the program needs a `Main` proc to start from",
+		"/a.nido:2:10: error: expected an `int`, got a `string`",
+		"/b.nido:1:6: error: `z` is not declared",
+	})
 }

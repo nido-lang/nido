@@ -937,3 +937,12 @@ top_level_variables :: proc(t: ^testing.T) {
 	expect_ast(t, "a, b := 1, 2\nq, _ := f()\nx, y: int", "(file (var a, b = 1, 2) (var q, _ = (call f)) (var x, y : int))")
 	expect_message(t, "a, 5 := 1, 2", 1, 4, "expected a name after `,`, got `5`")
 }
+
+@(test)
+types_from_other_packages :: proc(t: ^testing.T) {
+	// `combat.Player` can be written wherever a type can.
+	expect_ast(t, "import \"combat\"\np: ^combat.Player\nF as combat.Player\nf :: proc(a: &combat.Player) -> (combat.Player, int)\n\tx := new combat.Player{}\n\ty := new(combat.Player)\n;", "(file (import \"combat\") (var p : (^ (. combat Player))) (as F (. combat Player)) (proc f (params (a (& (. combat Player)))) (results (. combat Player) int) (var x = (new (lit (. combat Player)))) (var y = (new ((. combat Player))))))")
+	expect_message(t, "p: combat.5", 1, 11, "expected a type name after `combat.`, got `5`")
+	expect_message(t, "p := new combat.Player", 1, 23, "expected `{` after `new combat.Player`, got a new line")
+	expect_message(t, "p := new(combat.Player", 1, 23, "expected `)` after `new(combat.Player`, got the end of the file")
+}

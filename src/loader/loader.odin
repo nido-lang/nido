@@ -1,0 +1,308 @@
+package loader
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:slice"
+import "core:strings"
+import "core:unicode"
+import "../ast"
+import "../lexer"
+import "../parser"
+
+// The loader finds and parses a program: the package in the folder it is
+// given, and every package that one imports, directly or not
+// (COMPILER_DESIGN.md, "Parts"). It puts them in import order, dependencies
+// first, and reports imports that name no package, or form a cycle.
+
+// A problem to report, in a file at a position. Problems that aren't at a
+// position, such as a missing source file, have a zero `pos`.
+Diagnostic :: struct {
+	path:    string,
+	pos:     lexer.Pos,
+	message: string,
+}
+
+Program :: struct {
+	name:     string, // from the folder's name, such as "Hello"
+	packages: [dynamic]^ast.Package, // dependencies first, so the root is last
+	paths:    [dynamic]string, // each file's, by the number in its positions
+}
+
+@(private)
+Loader :: struct {
+	dir:         string, // the project's root
+	program:     ^Program,
+	diagnostics: ^[dynamic]Diagnostic,
+	allocator:   mem.Allocator,
+	loaded:      map[string]bool, // packages by path: false while their imports are being loaded, then true
+	chain:       [dynamic]string, // the packages being loaded, outermost first
+}
+
+// load finds, reads and parses the program in `dir`. It carries on after an
+// error, so one run reports the syntax errors of every file; if there are
+// any, the program must not be used further.
+load :: proc(dir: string, allocator := context.allocator) -> (program: Program, diagnostics: [dynamic]Diagnostic) {
+	program.packages = make([dynamic]^ast.Package, allocator)
+	program.paths = make([dynamic]string, allocator)
+	diagnostics = make([dynamic]Diagnostic, allocator)
+
+	// The program's name comes from the folder's real name, so `nido build .`
+	// works too.
+	absolute, err := os.get_absolute_path(dir, allocator)
+	if err != nil {
+		append(&diagnostics, Diagnostic{path = dir, message = fmt.aprintf("can't find the folder: %v", err, allocator = allocator)})
+		return
+	}
+	folder := os.base(strings.trim_right(absolute, "/"))
+	ok: bool
+	program.name, ok = program_name(folder, allocator)
+	if !ok {
+		append(&diagnostics, Diagnostic{path = dir, message = fmt.aprintf("the folder name `%s` doesn't make a valid program name: after dashes and spaces are removed, a program name must start with a letter and contain only letters, digits and underscores", folder, allocator = allocator)})
+		return
+	}
+
+	l := Loader {
+		dir         = dir,
+		program     = &program,
+		diagnostics = &diagnostics,
+		allocator   = allocator,
+		loaded      = make(map[string]bool, allocator),
+		chain       = make([dynamic]string, allocator),
+	}
+	paths, problem := find_source_files(dir, allocator)
+	if problem != "" {
+		append(&diagnostics, Diagnostic{path = dir, message = problem})
+		return
+	}
+	load_package(&l, "", paths)
+	sort_diagnostics(program, diagnostics[:])
+	return
+}
+
+// load_package reads and parses a package's files, then loads the packages
+// they import, and then adds it to the program.
+@(private)
+load_package :: proc(l: ^Loader, path: string, file_paths: []string) {
+	pkg := new(ast.Package, l.allocator)
+	pkg.path = path
+	pkg.name = path[strings.last_index_byte(path, '/') + 1:]
+	pkg.compiled = compiled_name(l, path)
+
+	files := make([dynamic]^ast.File, l.allocator)
+	for file_path in file_paths {
+		number := len(l.program.paths)
+		append(&l.program.paths, file_path)
+		data, err := os.read_entire_file(file_path, l.allocator)
+		if err != nil {
+			append(l.diagnostics, Diagnostic{path = file_path, pos = {file = number}, message = fmt.aprintf("can't read the file: %v", err, allocator = l.allocator)})
+		}
+		// A file that can't be read counts as an empty one, which keeps its
+		// place in the order of messages.
+		file, errors := parser.parse_file(string(data), number, l.allocator)
+		for e in errors {
+			append(l.diagnostics, Diagnostic{path = file_path, pos = e.pos, message = e.message})
+		}
+		append(&files, file)
+	}
+	pkg.files = files[:]
+
+	l.loaded[path] = false
+	append(&l.chain, path)
+	for file in files {
+		for imp in file.imports {
+			load_import(l, imp)
+		}
+	}
+	pop(&l.chain)
+	l.loaded[path] = true
+	append(&l.program.packages, pkg)
+}
+
+// load_import loads the package an import names, unless it already is. What
+// is not a folder of the project (`core:fmt`) is left to the checker.
+@(private)
+load_import :: proc(l: ^Loader, imp: ^ast.Import) {
+	report :: proc(l: ^Loader, imp: ^ast.Import, format: string, args: ..any) {
+		pos := imp.path.pos
+		append(l.diagnostics, Diagnostic{path = l.program.paths[pos.file], pos = pos, message = fmt.aprintf(format, ..args, allocator = l.allocator)})
+	}
+
+	path, ok := lexer.unquote_string(imp.path.text, l.allocator)
+	if !ok {
+		return // the lexer reported it
+	}
+	if strings.contains_rune(path, ':') {
+		return
+	}
+	for name in strings.split(path, "/", l.allocator) {
+		if name == "" {
+			report(l, imp, "`%s` is not a valid import path: a folder's name in it is empty", path)
+			return
+		}
+		if _, is_keyword := lexer.keyword_kind(name); is_keyword {
+			report(l, imp, "`%s` can't be the name of a package: it is a keyword", name)
+			return
+		}
+		if strings.has_prefix(name, "__") {
+			report(l, imp, "`%s` can't be the name of a package: names that start with `__` are reserved", name)
+			return
+		}
+		if !is_identifier(name) {
+			report(l, imp, "`%s` can't be the name of a package: it must start with a letter and contain only letters, digits and underscores", name)
+			return
+		}
+	}
+
+	if done, seen := l.loaded[path]; seen {
+		if !done {
+			report_cycle(l, imp, path)
+		}
+		return
+	}
+	folder := join(l.dir, path, l.allocator)
+	if !os.is_directory(folder) {
+		report(l, imp, "there is no folder `%s` in the project", path)
+		return
+	}
+	file_paths, problem := find_source_files(folder, l.allocator)
+	if problem != "" {
+		report(l, imp, "can't import `%s`: %s", path, problem)
+		return
+	}
+	// Folder names that differ only in their first letter's case compile to
+	// the same name.
+	compiled := compiled_name(l, path)
+	for other in l.loaded {
+		if compiled_name(l, other) == compiled {
+			report(l, imp, "the packages `%s` and `%s` have the same compiled name, `%s`", other, path, compiled)
+			return
+		}
+	}
+	load_package(l, path, file_paths)
+}
+
+// report_cycle reports an import of a package that is still being loaded, at
+// the import that closes the cycle.
+@(private)
+report_cycle :: proc(l: ^Loader, imp: ^ast.Import, path: string) {
+	b := strings.builder_make(l.allocator)
+	strings.write_string(&b, "import cycle: ")
+	start, _ := slice.linear_search(l.chain[:], path)
+	for step in l.chain[start:] {
+		fmt.sbprintf(&b, "`%s` -> ", step)
+	}
+	fmt.sbprintf(&b, "`%s`", path)
+	pos := imp.path.pos
+	append(l.diagnostics, Diagnostic{path = l.program.paths[pos.file], pos = pos, message = strings.to_string(b)})
+}
+
+// compiled_name is a package's name in .NET: the program's name, then each
+// folder on its path with its first letter capitalized. `combat/effects` in
+// the program `Game` is `Game.Combat.Effects`.
+@(private)
+compiled_name :: proc(l: ^Loader, path: string) -> string {
+	b := strings.builder_make(l.allocator)
+	strings.write_string(&b, l.program.name)
+	start := path != ""
+	if start {
+		strings.write_byte(&b, '.')
+	}
+	for r in path {
+		if r == '/' {
+			strings.write_byte(&b, '.')
+			start = true
+			continue
+		}
+		strings.write_rune(&b, unicode.to_upper(r) if start else r)
+		start = false
+	}
+	return strings.to_string(b)
+}
+
+// is_identifier reports whether a name is one Nido code can use: letters,
+// digits and underscores, not starting with a digit, and not only `_`.
+@(private)
+is_identifier :: proc(name: string) -> bool {
+	for r, i in name {
+		if !lexer.is_letter(r) && (i == 0 || !lexer.is_digit(r)) {
+			return false
+		}
+	}
+	return name != "" && name != "_"
+}
+
+// program_name turns a project folder's name into the program's name:
+// dashes and spaces are removed and each word is capitalized, so
+// `nido-game` becomes `NidoGame` (NIDO_DESIGN.md, "Packages"). It fails if
+// the result isn't a valid name, such as `2d-shooter`.
+program_name :: proc(folder: string, allocator := context.allocator) -> (name: string, ok: bool) {
+	b := strings.builder_make(allocator)
+	start_of_word := true
+	for r in folder {
+		if r == '-' || r == ' ' {
+			start_of_word = true
+			continue
+		}
+		strings.write_rune(&b, unicode.to_upper(r) if start_of_word else r)
+		start_of_word = false
+	}
+	name = strings.to_string(b)
+
+	// The result must be a valid Nido name, and not a reserved `__` one.
+	if !is_identifier(name) || strings.has_prefix(name, "__") {
+		return "", false
+	}
+	return name, true
+}
+
+// find_source_files finds a package's files: every `.nido` file directly
+// inside `dir`, in order of name. Finding none is a problem, returned as a
+// message.
+find_source_files :: proc(dir: string, allocator := context.allocator) -> (paths: []string, problem: string) {
+	entries, err := os.read_all_directory_by_path(dir, allocator)
+	if err != nil {
+		return nil, fmt.aprintf("can't read the folder: %v", err, allocator = allocator)
+	}
+
+	found := make([dynamic]string, allocator)
+	for entry in entries {
+		if entry.type == .Regular && strings.has_suffix(entry.name, ".nido") {
+			append(&found, join(dir, entry.name, allocator))
+		}
+	}
+	if len(found) == 0 {
+		return nil, "no .nido file in this folder"
+	}
+	slice.sort(found[:])
+	return found[:], ""
+}
+
+// join puts a file's or folder's name after its folder. Names in the current
+// directory stay bare, without a `./`.
+join :: proc(dir, name: string, allocator := context.allocator) -> string {
+	if dir == "." {
+		return strings.clone(name, allocator)
+	}
+	return strings.concatenate({strings.trim_right(dir, "/"), "/", name}, allocator)
+}
+
+// sort_diagnostics puts problems in the order they are printed: by package,
+// dependencies first, then by file name, then by position.
+sort_diagnostics :: proc(program: Program, diagnostics: []Diagnostic) {
+	place := make(map[int]int, context.temp_allocator) // each file's, by its number
+	for pkg in program.packages {
+		for file in pkg.files {
+			place[file.number] = len(place)
+		}
+	}
+	context.user_ptr = &place
+	slice.stable_sort_by(diagnostics, proc(a, b: Diagnostic) -> bool {
+		place := (^map[int]int)(context.user_ptr)
+		if a.pos.file != b.pos.file {
+			return place[a.pos.file] < place[b.pos.file]
+		}
+		return a.pos.offset < b.pos.offset
+	})
+}
+

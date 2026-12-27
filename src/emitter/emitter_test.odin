@@ -11,6 +11,7 @@ package emitter
 
 import "core:strings"
 import "core:testing"
+import "../ast"
 import "../checker"
 import "../parser"
 
@@ -168,11 +169,20 @@ emit_src :: proc(t: ^testing.T, src: string, loc := #caller_location) -> string 
 	for e in parse_errors {
 		testing.expectf(t, false, "src %q: parse error at %d:%d: %s", src, e.pos.line, e.pos.column, e.message, loc = loc)
 	}
-	info, check_errors := checker.check_package({file})
+	packages := []^ast.Package{program("Hello", file)}
+	info, check_errors := checker.check_program(packages)
 	for e in check_errors {
 		testing.expectf(t, false, "src %q: check error at %d:%d: %s", src, e.pos.line, e.pos.column, e.message, loc = loc)
 	}
-	return emit_package({file}, info, "Hello")
+	return emit_program(packages, info)
+}
+
+// program makes a program of one file.
+program :: proc(name: string, file: ^ast.File) -> ^ast.Package {
+	pkg := new(ast.Package)
+	pkg^ = {compiled = name, files = make([]^ast.File, 1)}
+	pkg.files[0] = file
+	return pkg
 }
 
 expect_il :: proc(t: ^testing.T, src, want: string, loc := #caller_location) {
@@ -208,8 +218,9 @@ program_name_sets_assembly_and_class :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
 	file, _ := parser.parse_file("Main :: proc()\n;")
-	info, _ := checker.check_package({file})
-	il := emit_package({file}, info, "Demo")
+	packages := []^ast.Package{program("Demo", file)}
+	info, _ := checker.check_program(packages)
+	il := emit_program(packages, info)
 	testing.expect(t, strings.contains(il, ".assembly 'Demo'\n"), "want `.assembly 'Demo'`")
 	testing.expect(t, strings.contains(il, ".module 'Demo.dll'\n"), "want `.module 'Demo.dll'`")
 	testing.expect(t, strings.contains(il, ".class public abstract sealed auto ansi 'Demo'\n"), "want class 'Demo'")

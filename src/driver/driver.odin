@@ -2,27 +2,19 @@ package driver
 
 import "core:fmt"
 import "core:os"
-import "core:slice"
 import "core:strings"
-import "core:unicode"
 import "../assembler"
-import "../ast"
 import "../checker"
 import "../emitter"
-import "../lexer"
-import "../parser"
+import "../loader"
 
-// The driver runs the compiler's stages in order (COMPILER_DESIGN.md):
-// lexer and parser, then the emitter, then the assembler. The `nido`
+// The driver runs the compiler's stages in order (COMPILER_DESIGN.md): the
+// loader, which uses the lexer and parser, then the checker, the emitter and
+// the assembler. The `nido`
 // command is a thin wrapper around `check` and `build`.
 
-// A problem to report, in a file at a position. Problems that aren't at a
-// position, such as a missing source file, have a zero `pos`.
-Diagnostic :: struct {
-	path:    string,
-	pos:     lexer.Pos,
-	message: string,
-}
+// A problem to report, in a file at a position.
+Diagnostic :: loader.Diagnostic
 
 Emit_Result :: struct {
 	name:        string, // the program's name, such as "Hello"
@@ -36,58 +28,6 @@ Build_Result :: struct {
 	name:        string, // the program's name, such as "Hello"
 	dll_path:    string, // the built program, empty if the build failed
 	diagnostics: [dynamic]Diagnostic,
-}
-
-// program_name turns a project folder's name into the program's name:
-// dashes and spaces are removed and each word is capitalized, so
-// `nido-game` becomes `NidoGame` (NIDO_DESIGN.md, "Packages"). It fails if
-// the result isn't a valid name, such as `2d-shooter`.
-program_name :: proc(folder: string, allocator := context.allocator) -> (name: string, ok: bool) {
-	b := strings.builder_make(allocator)
-	start_of_word := true
-	for r in folder {
-		if r == '-' || r == ' ' {
-			start_of_word = true
-			continue
-		}
-		strings.write_rune(&b, unicode.to_upper(r) if start_of_word else r)
-		start_of_word = false
-	}
-	name = strings.to_string(b)
-
-	// The result must be a valid Nido name, and not a reserved `__` one.
-	if name == "" || strings.has_prefix(name, "__") {
-		return "", false
-	}
-	for r, i in name {
-		valid := lexer.is_letter(r) || (i > 0 && lexer.is_digit(r))
-		if !valid {
-			return "", false
-		}
-	}
-	return name, true
-}
-
-// find_source_files finds a package's files: every `.nido` file directly
-// inside `dir`, in order of name. Finding none is a problem, returned as a
-// message.
-find_source_files :: proc(dir: string, allocator := context.allocator) -> (paths: []string, problem: string) {
-	entries, err := os.read_all_directory_by_path(dir, allocator)
-	if err != nil {
-		return nil, fmt.aprintf("can't read the folder: %v", err, allocator = allocator)
-	}
-
-	found := make([dynamic]string, allocator)
-	for entry in entries {
-		if entry.type == .Regular && strings.has_suffix(entry.name, ".nido") {
-			append(&found, join(dir, entry.name, allocator))
-		}
-	}
-	if len(found) == 0 {
-		return nil, "no .nido file in this folder"
-	}
-	slice.sort(found[:])
-	return found[:], ""
 }
 
 // display_dir cleans up the program folder as it was given, so the paths built
@@ -118,28 +58,6 @@ relative_dir :: proc(dir, cwd: string, allocator := context.allocator) -> string
 	return strings.trim_prefix(cleaned, prefix)
 }
 
-// join puts a file's or folder's name after its folder. Names in the current
-// directory stay bare, without a `./`.
-@(private)
-join :: proc(dir, name: string, allocator := context.allocator) -> string {
-	if dir == "." {
-		return strings.clone(name, allocator)
-	}
-	return strings.concatenate({strings.trim_right(dir, "/"), "/", name}, allocator)
-}
-
-// sort_diagnostics puts problems in the order they are printed: by file, in
-// the order the files were loaded, then by position.
-@(private)
-sort_diagnostics :: proc(diagnostics: []Diagnostic) {
-	slice.stable_sort_by(diagnostics, proc(a, b: Diagnostic) -> bool {
-		if a.pos.file != b.pos.file {
-			return a.pos.file < b.pos.file
-		}
-		return a.pos.offset < b.pos.offset
-	})
-}
-
 // format_diagnostic renders a problem as `path:line:column: error: message`,
 // or `path: error: message` when it has no position.
 format_diagnostic :: proc(d: Diagnostic, allocator := context.allocator) -> string {
@@ -166,7 +84,7 @@ emit :: proc(folder: string, write := true, allocator := context.allocator) -> (
 		return
 	}
 
-	out_dir := join(dir, "build", allocator)
+	out_dir := loader.join(dir, "build", allocator)
 	if !os.exists(out_dir) {
 		if err := os.make_directory(out_dir); err != nil {
 			report_at(&result.diagnostics, out_dir, fmt.aprintf("can't create the build folder: %v", err, allocator = allocator))
@@ -217,67 +135,31 @@ report_at :: proc(diagnostics: ^[dynamic]Diagnostic, path, message: string) {
 	append(diagnostics, Diagnostic{path = path, message = message})
 }
 
-// compile runs the stages up to the emitter: it works out the program's
-// name, finds and reads its source files, parses and checks them and emits IL.
-// Each stage runs only if the one before it found no errors, so one mistake
-// doesn't cause a cascade.
+// compile runs the stages up to the emitter: the loader finds, reads and
+// parses the program's packages, the checker checks them and the emitter
+// writes IL. Each stage runs only if the one before it found no errors, so
+// one mistake doesn't cause a cascade.
 @(private)
 compile :: proc(program_folder: string, allocator := context.allocator) -> (name: string, il: string, diagnostics: [dynamic]Diagnostic) {
 	dir := display_dir(program_folder, allocator)
-	diagnostics = make([dynamic]Diagnostic, allocator)
-	defer sort_diagnostics(diagnostics[:])
-	report :: proc(diagnostics: ^[dynamic]Diagnostic, path: string, pos: lexer.Pos, message: string) {
-		append(diagnostics, Diagnostic{path = path, pos = pos, message = message})
-	}
-
-	// The program's name comes from the folder's real name, so `nido build .`
-	// works too.
-	absolute, err := os.get_absolute_path(dir, allocator)
-	if err != nil {
-		report(&diagnostics, dir, {}, fmt.aprintf("can't find the folder: %v", err, allocator = allocator))
-		return
-	}
-	folder := os.base(strings.trim_right(absolute, "/"))
-	ok: bool
-	name, ok = program_name(folder, allocator)
-	if !ok {
-		report(&diagnostics, dir, {}, fmt.aprintf("the folder name `%s` doesn't make a valid program name: after dashes and spaces are removed, a program name must start with a letter and contain only letters, digits and underscores", folder, allocator = allocator))
-		return
-	}
-
-	paths, problem := find_source_files(dir, allocator)
-	if problem != "" {
-		report(&diagnostics, dir, {}, problem)
-		return
-	}
-	// Every file is read and parsed before stopping, so one run reports the
-	// syntax errors of all of them.
-	files := make([dynamic]^ast.File, allocator)
-	for path, i in paths {
-		data, read_err := os.read_entire_file(path, allocator)
-		if read_err != nil {
-			report(&diagnostics, path, {file = i}, fmt.aprintf("can't read the file: %v", read_err, allocator = allocator))
-			continue
-		}
-		file, parse_errors := parser.parse_file(string(data), i, allocator)
-		for e in parse_errors {
-			report(&diagnostics, path, e.pos, e.message)
-		}
-		append(&files, file)
-	}
+	program: loader.Program
+	program, diagnostics = loader.load(dir, allocator)
+	name = program.name
 	if len(diagnostics) > 0 {
 		return
 	}
 
-	info, check_errors := checker.check_package(files[:], allocator)
-	for e in check_errors {
+	info, errors := checker.check_program(program.packages[:], allocator)
+	for e in errors {
 		// An error without a position is about the program as a whole.
-		report(&diagnostics, dir if e.pos.line == 0 else paths[e.pos.file], e.pos, e.message)
+		path := dir if e.pos.line == 0 else program.paths[e.pos.file]
+		append(&diagnostics, Diagnostic{path = path, pos = e.pos, message = e.message})
 	}
-	if len(check_errors) > 0 {
+	if len(errors) > 0 {
+		loader.sort_diagnostics(program, diagnostics[:])
 		return
 	}
 
-	il = emitter.emit_package(files[:], info, name, allocator)
+	il = emitter.emit_program(program.packages[:], info, allocator)
 	return
 }

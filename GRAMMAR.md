@@ -294,7 +294,8 @@ ExprList     = Expr { "," Expr } .
 StructDecl   = identifier "::" "struct" NL { FieldGroup NL } ";" .
 AliasDecl    = identifier "as" [ "distinct" ] Type .
 FieldGroup   = identifier { "," identifier } ":" Type .
-Type         = identifier | "^" Type .
+Type         = TypeName | "^" Type .
+TypeName     = identifier [ "." identifier ] .
 ```
 
 - `Score as int` names an existing type (milestone 5b). The parser tells it from the other declarations by the `as` after the name. It is a top-level declaration only, like `struct`: inside a block, `Score as int` is an error at the `as`, like any other unexpected token. `HP as distinct int` makes a distinct type; `distinct` is allowed only right after `as`.
@@ -308,6 +309,7 @@ Type         = identifier | "^" Type .
 - After `Name ::`, the token `proc` or `func` makes a proc declaration, and `struct` a struct; anything else is the start of a value. A `func` is written exactly like a `proc`; the checker enforces its rules.
 - `Type.Name :: proc(…)` declares a method of the struct `Type` (milestone 5a). Inside it, `self` is the value the method was called on; `self` is a keyword, used like a name. There are no static methods; `static` is a reserved keyword.
 - A struct lists one group of fields per line, with no commas between lines, and ends with `;`: `Date :: struct`, then `Year, Month, Day: int`, then `;`. Structs are declared only at the top level (milestone 5a).
+- A `TypeName` with a `.` is a type from another package, by the name the file imports it under: `combat.Player` (milestone 6). It can be written wherever a type can: `p: ^combat.Player`, `new combat.Player{}`, `new(combat.Player)`, `Fighter as combat.Player`. The parser reads one `.` at most.
 - `Type` is a name, a built-in type (`int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` or `string`) or a struct, or `^` and a type: a reference, `^Player` (milestone 5b). The grammar allows `^` before any type; the checker allows only a struct after it for now.
 
 ### Blocks
@@ -355,7 +357,7 @@ binary_op    = "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">="
 unary_op     = "-" | "+" | "!" | "~" | "&" .
 PrimaryExpr  = Operand { Selector | Arguments | LiteralValue | "^" } .
 Operand      = identifier | "self" | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "(" Expr ")" .
-NewExpr      = "new" ( "(" Type ")" | [ identifier ] LiteralValue ) .
+NewExpr      = "new" ( "(" Type ")" | [ TypeName ] LiteralValue ) .
 Selector     = "." identifier .
 Arguments    = "(" [ ExprList [ "," ] ] ")" .
 LiteralValue = "{" [ Element { "," Element } [ "," ] ] "}" .
@@ -377,14 +379,13 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 - The checker recognizes `fmt.Println` directly, and the emitter turns it into a call to `System.Console.WriteLine`. Once `core:fmt` exists it is an ordinary package.
 - The root package must declare `Main`; without it, building is an error.
-- Only `core:fmt` can be imported, under any alias; any other import is an error at the `import`.
+- Only `core:fmt` and the project's own folders can be imported; `lib:`, `dotnet:` and other `core:` paths are errors at the `import`.
 - Because a line starting with `.` continues the line before (see "Newlines"), a block's first line can't start with `.`: it would join the proc's header line. No statement can start with `.`, so this only affects invalid code, but the error then points at the header.
 
 ## Planned sections
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 6, packages:** several files and packages, global variables, and type names with a package, wherever a type can be written: `p: ^combat.Player`, `new combat.Player{}`, `new(combat.Player)`, `Fighter as combat.Player`.
 - **Milestone 7a, sequences:** slice and fixed-array types and literals, and `for v, i in x` over strings and slices.
 - **Milestone 7b, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
 - **Milestone 8, .NET bindings:** `foreign "Assembly"` blocks; `class`, `struct` and `enum` declarations inside them; the `static`, `readonly` and `new` modifiers before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10. The forms are in NIDO_DESIGN.md, ".NET bindings".

@@ -7,9 +7,9 @@ import "../ast"
 import "../checker"
 import "../lexer"
 
-// The emitter turns a checked syntax tree into IL text for ilasm: each proc
-// becomes a static method on one class, `Main` is the entry point, and calls
-// become IL calls. It relies on the checker's results (checker.Info) for
+// The emitter turns a checked syntax tree into IL text for ilasm: each
+// package becomes a class, whose static methods are its procs, `Main` is the
+// entry point, and calls become IL calls. It relies on the checker's results (checker.Info) for
 // what each call refers to and for constant values, and only runs on a
 // program the checker accepted, so it reports no errors of its own.
 //
@@ -21,7 +21,7 @@ Emitter :: struct {
 	b:         strings.Builder,
 	info:      ^checker.Info,
 	allocator: mem.Allocator,
-	name:      string, // the program's name: assembly and class
+	name:      string, // the program's name: the assembly, and the root package's class
 
 	// The method being written: its body is collected separately so that its
 	// `.maxstack` (the most values it ever has on the stack) can be written
@@ -76,16 +76,17 @@ Helper :: enum u8 {
 	Quote,                              // a string in quotes, with escapes, inside a printed struct
 }
 
-// emit_package writes IL for a whole program: the files of its one package. `name` is the program's
-// PascalCase name, used for the assembly and the class (for example
-// "Hello" gives assembly Hello and class Hello). The program must have been
-// checked without errors. The IL is allocated with `allocator`.
-emit_package :: proc(files: []^ast.File, info: ^checker.Info, name: string, allocator := context.allocator) -> (il: string) {
+// emit_program writes IL for a whole program: its packages, dependencies
+// first and the root last, as the checker takes them. The root's compiled
+// name is the program's, used for the assembly too (for example, "Hello"
+// gives assembly Hello and class Hello). The program must have been checked
+// without errors. The IL is allocated with `allocator`.
+emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator := context.allocator) -> (il: string) {
 	e := Emitter {
 		b         = strings.builder_make(allocator),
 		info        = info,
 		allocator   = allocator,
-		name        = name,
+		name        = packages[len(packages) - 1].compiled,
 		loop_labels = make(map[^ast.For_Stmt]Loop_Labels, allocator),
 		equals      = make(map[^checker.Type]bool, allocator),
 		texts       = make(map[^checker.Type]bool, allocator),
@@ -93,65 +94,103 @@ emit_package :: proc(files: []^ast.File, info: ^checker.Info, name: string, allo
 	}
 
 	write_header(&e)
-	for t in info.structs {
-		write_struct(&e, t)
-		strings.write_byte(&e.b, '\n')
+	il_text := e.b
+
+	// Each package's procs come first, since they decide which helpers the
+	// program needs. A struct's helpers go on its package's class, and the
+	// rest on the root's.
+	Text :: struct {
+		types, class: strings.Builder,
 	}
-	for t in info.distincts {
-		write_wrapper(&e, t)
-		strings.write_byte(&e.b, '\n')
-	}
-	write_class_open(&e)
-	write_globals(&e)
-	first := len(info.init_order) == 0
-	for file in files {
-		for decl in file.decls {
-			d, is_proc := decl.(^ast.Proc_Decl)
-			if !is_proc || d.receiver != nil {
-				continue // methods are written with their struct
-			}
-			if !first {
+	texts := make([]Text, len(packages), allocator)
+	for pkg, i in packages {
+		e.b = strings.builder_make(allocator)
+		for t in info.structs {
+			if checker.package_of(info, t.pos) == pkg {
+				write_struct(&e, t)
 				strings.write_byte(&e.b, '\n')
 			}
-			first = false
-			write_method(&e, d)
 		}
+		for t in info.distincts {
+			if checker.package_of(info, t.pos) == pkg {
+				write_wrapper(&e, t)
+				strings.write_byte(&e.b, '\n')
+			}
+		}
+		texts[i].types = e.b
+
+		e.b = strings.builder_make(allocator)
+		write_class_open(&e, pkg)
+		first := !write_globals(&e, pkg)
+		for file in pkg.files {
+			for decl in file.decls {
+				d, is_proc := decl.(^ast.Proc_Decl)
+				if !is_proc || d.receiver != nil {
+					continue // methods are written with their struct
+				}
+				if !first {
+					strings.write_byte(&e.b, '\n')
+				}
+				first = false
+				write_method(&e, d)
+			}
+		}
+		strings.write_byte(&e.b, '\n')
+		texts[i].class = e.b
 	}
-	strings.write_byte(&e.b, '\n')
-	// Comparing a struct compares the structs inside it too. Written before
-	// the other helpers, which they may use.
+
+	// Comparing a struct compares the structs inside it too. Likewise,
+	// printing a struct prints the structs inside it, and printing a `^T`
+	// prints the struct it points at.
 	close_over_fields(&e.equals)
-	for t in info.structs {
-		if e.equals[t] {
-			write_equals(&e, t)
-			strings.write_byte(&e.b, '\n')
-		}
-	}
-	// Likewise, printing a struct prints the structs inside it, and
-	// printing a `^T` prints the struct it points at.
 	for t in e.ref_texts {
 		e.texts[t] = true
 	}
 	close_over_fields(&e.texts)
-	for t in info.structs {
-		if e.texts[t] {
-			write_text_method(&e, t)
-			strings.write_byte(&e.b, '\n')
+	for pkg, i in packages {
+		e.b = texts[i].class
+		for t in info.structs {
+			if e.equals[t] && checker.package_of(info, t.pos) == pkg {
+				write_equals(&e, t)
+				strings.write_byte(&e.b, '\n')
+			}
 		}
-		if e.ref_texts[t] {
-			write_ref_text_method(&e, t)
-			strings.write_byte(&e.b, '\n')
+		for t in info.structs {
+			if checker.package_of(info, t.pos) != pkg {
+				continue
+			}
+			if e.texts[t] {
+				write_text_method(&e, t)
+				strings.write_byte(&e.b, '\n')
+			}
+			if e.ref_texts[t] {
+				write_ref_text_method(&e, t)
+				strings.write_byte(&e.b, '\n')
+			}
 		}
+		texts[i].class = e.b
 	}
-	for h in Helper {
-		if h in e.helpers {
-			write_helper(&e, h)
+
+	// The root comes last, so by now every helper in use is known.
+	for text, i in texts {
+		e.b = text.class
+		if i == len(texts) - 1 {
+			for h in Helper {
+				if h in e.helpers {
+					write_helper(&e, h)
+					strings.write_byte(&e.b, '\n')
+				}
+			}
+			write_entry(&e, packages)
+		}
+		strings.write_string(&e.b, "}\n")
+		if i < len(texts) - 1 {
 			strings.write_byte(&e.b, '\n')
 		}
+		strings.write_string(&il_text, strings.to_string(text.types))
+		strings.write_string(&il_text, strings.to_string(e.b))
 	}
-	write_entry(&e)
-	strings.write_string(&e.b, "}\n")
-	return strings.to_string(e.b)
+	return strings.to_string(il_text)
 }
 
 // close_over_fields adds to a set of structs every struct inside them,
@@ -207,51 +246,101 @@ write_header :: proc(e: ^Emitter) {
 	strings.write_string(&e.b, ".dll'\n\n")
 }
 
-// write_class_open opens the program's class, which holds its procs.
-write_class_open :: proc(e: ^Emitter) {
+// class_name is a package's class in IL, which holds its procs and globals:
+// `'Game'.'Combat'` for `combat`, or `'Game'` for the root. Its types are in
+// the namespace of the same name.
+class_name :: proc(e: ^Emitter, pkg: ^ast.Package) -> string {
+	quoted, _ := strings.replace_all(pkg.compiled, ".", "'.'", e.allocator)
+	return fmt.aprintf("'%s'", quoted, allocator = e.allocator)
+}
+
+// class_at is the class of the package a declaration at `pos` belongs to.
+class_at :: proc(e: ^Emitter, pos: lexer.Pos) -> string {
+	return class_name(e, checker.package_of(e.info, pos))
+}
+
+// type_name is a struct's or distinct type's full name in IL:
+// `'Game'.'Combat'.'Player'`.
+type_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	return fmt.aprintf("%s.'%s'", class_at(e, t.pos), t.declared, allocator = e.allocator)
+}
+
+// printed_name is a struct's name as fmt.Println shows it: a struct from any
+// package but the root starts with the package's name (NIDO_DESIGN.md,
+// "Printing").
+printed_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	pkg := checker.package_of(e.info, t.pos)
+	if pkg.path == "" {
+		return t.declared
+	}
+	return strings.concatenate({pkg.name, ".", t.declared}, e.allocator)
+}
+
+// write_class_open opens a package's class.
+write_class_open :: proc(e: ^Emitter, pkg: ^ast.Package) {
 	strings.write_string(&e.b, ".class public abstract sealed auto ansi ")
-	write_name(e, e.name)
+	strings.write_string(&e.b, class_name(e, pkg))
 	strings.write_string(&e.b, "\n  extends [System.Runtime]System.Object\n{\n")
 }
 
-// write_globals writes each global variable as a static field, and `__init`,
-// which gives them their values in the order the checker worked out. It is
+// write_globals writes each of a package's global variables as a static
+// field, and `__init`, if any has a value, which gives them their values in the order the checker worked out. It is
 // an ordinary method that the entry point calls, not a static constructor,
 // which .NET would run at a time of its own choosing.
-write_globals :: proc(e: ^Emitter) {
+// It reports whether it wrote `__init`.
+write_globals :: proc(e: ^Emitter, pkg: ^ast.Package) -> bool {
+	any_global := false
 	for g in e.info.globals {
+		if g.pkg != pkg {
+			continue
+		}
+		any_global = true
 		fmt.sbprintf(&e.b, "  .field %s static %s ", "public" if is_public(g.name) else "assembly", il_type(e, g.type))
 		write_name(e, g.name)
 		strings.write_byte(&e.b, '\n')
 	}
-	if len(e.info.globals) > 0 {
+	if any_global {
 		strings.write_byte(&e.b, '\n')
 	}
-	if len(e.info.init_order) == 0 {
-		return
+	if !has_init(e, pkg) {
+		return false
 	}
 	name := ast.Ident{name = "__init"}
 	body := ast.Block{stmts = make([dynamic]ast.Stmt, e.allocator)}
 	for d in e.info.init_order {
-		append(&body.stmts, d)
+		if checker.package_of(e.info, d.pos) == pkg {
+			append(&body.stmts, d)
+		}
 	}
 	init := ast.Proc_Decl{name = &name, body = &body}
 	write_method(e, &init)
+	return true
+}
+
+// has_init reports whether a package has an `__init`: some global of its has
+// a value.
+has_init :: proc(e: ^Emitter, pkg: ^ast.Package) -> bool {
+	for d in e.info.init_order {
+		if checker.package_of(e.info, d.pos) == pkg {
+			return true
+		}
+	}
+	return false
 }
 
 // global_ref names a global for `ldsfld` and the like: its type, then its
 // class and name, as in `int32 'Arena'::'Hits'`.
 global_ref :: proc(e: ^Emitter, g: ^checker.Entity) -> string {
-	return fmt.aprintf("%s '%s'::'%s'", il_type(e, g.type), e.name, g.name, allocator = e.allocator)
+	return fmt.aprintf("%s %s::'%s'", il_type(e, g.type), class_name(e, g.pkg), g.name, allocator = e.allocator)
 }
 
-// write_struct writes a struct as a .NET value type in the program's
-// namespace: `Date` in the program `Bank` is `Bank.Date`. Public names are
+// write_struct writes a struct as a .NET value type in its package's
+// namespace: `Date` in the root of the program `Bank` is `Bank.Date`. Public names are
 // `public`, and the rest are internal to the assembly. A struct with no
 // fields still takes one byte, as .NET requires.
 write_struct :: proc(e: ^Emitter, t: ^checker.Type) {
-	fmt.sbprintf(&e.b, ".class %s sequential ansi sealed beforefieldinit ", "public" if is_public(t.name) else "private")
-	write_type_name(e, t)
+	fmt.sbprintf(&e.b, ".class %s sequential ansi sealed beforefieldinit ", "public" if is_public(t.declared) else "private")
+	strings.write_string(&e.b, type_name(e, t))
 	strings.write_string(&e.b, "\n  extends [System.Runtime]System.ValueType\n{\n")
 	if len(t.fields) == 0 {
 		strings.write_string(&e.b, "  .pack 0\n  .size 1\n")
@@ -274,8 +363,8 @@ write_struct :: proc(e: ^Emitter, t: ^checker.Type) {
 write_wrapper :: proc(e: ^Emitter, t: ^checker.Type) {
 	ty := il_type(e, t)
 	inner := il_kind_type(e, t)
-	fmt.sbprintf(&e.b, ".class %s sequential ansi sealed beforefieldinit ", "public" if is_public(t.name) else "private")
-	write_type_name(e, t)
+	fmt.sbprintf(&e.b, ".class %s sequential ansi sealed beforefieldinit ", "public" if is_public(t.declared) else "private")
+	strings.write_string(&e.b, type_name(e, t))
 	strings.write_string(&e.b, "\n  extends [System.Runtime]System.ValueType\n{\n")
 	fmt.sbprintf(&e.b, "  .field assembly %s 'value'\n\n", inner)
 	fmt.sbprintf(&e.b, "  .method public hidebysig specialname rtspecialname instance void .ctor(%s v) cil managed\n  {{\n", inner)
@@ -313,13 +402,6 @@ write_base :: proc(e: ^Emitter, expr: ast.Expr) {
 	}
 	write_expr(e, expr)
 	unwrap(e, t)
-}
-
-// write_type_name writes a struct's full name: `'Bank'.'Date'`.
-write_type_name :: proc(e: ^Emitter, t: ^checker.Type) {
-	write_name(e, e.name)
-	strings.write_byte(&e.b, '.')
-	write_name(e, t.name)
 }
 
 // write_method writes one proc as a static method, or a method as an
@@ -403,12 +485,12 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	strings.write_string(&e.b, "  }\n")
 }
 
-// write_entry writes the program's real entry point, which calls Main inside
-// the crash catch-all: if anything throws, the error and its stack trace go
+// write_entry writes the program's real entry point, which sets up each
+// package's globals, dependencies first, and calls Main, inside the crash catch-all: if anything throws, the error and its stack trace go
 // to stderr and the program exits with code 2 (NIDO_DESIGN.md, "Error
 // handling"). Catching the exception also makes .NET run any `finally`
 // blocks on the way up.
-write_entry :: proc(e: ^Emitter) {
+write_entry :: proc(e: ^Emitter, packages: []^ast.Package) {
 	strings.write_string(&e.b, `  .method private static void '__entry'() cil managed
   {
     .entrypoint
@@ -417,10 +499,10 @@ write_entry :: proc(e: ^Emitter) {
     .try
     {
 `)
-	if len(e.info.init_order) > 0 {
-		strings.write_string(&e.b, "      call void ")
-		write_name(e, e.name)
-		strings.write_string(&e.b, "::'__init'()\n")
+	for pkg in packages {
+		if has_init(e, pkg) {
+			fmt.sbprintf(&e.b, "      call void %s::'__init'()\n", class_name(e, pkg))
+		}
 	}
 	strings.write_string(&e.b, "      call void ")
 	write_name(e, e.name)
@@ -449,7 +531,7 @@ write_entry :: proc(e: ^Emitter) {
 // il_type is a Nido type's name in IL.
 il_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	if checker.is_wrapped(t) {
-		return fmt.aprintf("valuetype '%s'.'%s'", e.name, t.name, allocator = e.allocator)
+		return fmt.aprintf("valuetype %s", type_name(e, t), allocator = e.allocator)
 	}
 	return il_kind_type(e, t)
 }
@@ -471,7 +553,7 @@ il_kind_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	case .F64:    return "float64"
 	case .Bool:   return "bool"
 	case .String: return "string"
-	case .Struct: return fmt.aprintf("valuetype '%s'.'%s'", e.name, t.name, allocator = e.allocator)
+	case .Struct: return fmt.aprintf("valuetype %s", type_name(e, t), allocator = e.allocator)
 	case .Pointer: return "object" // a boxed struct (NIDO_DESIGN.md, ".NET interop")
 	}
 	panic("emitter: a type with no IL name")
@@ -713,9 +795,7 @@ write_assign :: proc(e: ^Emitter, s: ^ast.Assign_Stmt, d: ^ast.Proc_Decl) {
 write_compound :: proc(e: ^Emitter, s: ^ast.Assign_Stmt) {
 	kind := checker.compound_base(s.op.kind)
 	value := s.values[0]
-	#partial switch n in s.targets[0] {
-	case ^ast.Ident:
-		entity := e.info.uses[n]
+	if entity := checker.entity_of(e.info, s.targets[0]); entity != nil {
 		if through_address(entity) {
 			// The address is used twice: to read the value, then to store
 			// the result.
@@ -729,12 +809,15 @@ write_compound :: proc(e: ^Emitter, s: ^ast.Assign_Stmt) {
 			opf(e, -2, "stobj %s", il_type(e, entity.type))
 			return
 		}
-		write_expr(e, n)
+		write_expr(e, s.targets[0])
 		unwrap(e, entity.type)
 		write_base(e, value)
 		write_binary_op(e, kind, entity.type, value)
 		wrap(e, entity.type)
 		write_store(e, entity)
+		return
+	}
+	#partial switch n in s.targets[0] {
 	case ^ast.Selector_Expr:
 		// The struct's address is used twice: to read the field, then to
 		// store the result.
@@ -752,11 +835,10 @@ write_compound :: proc(e: ^Emitter, s: ^ast.Assign_Stmt) {
 
 // target_of is where an assignment to `target` stores its value.
 target_of :: proc(e: ^Emitter, target: ast.Expr) -> Target {
+	if entity := checker.entity_of(e.info, target); entity != nil {
+		return entity
+	}
 	#partial switch n in target {
-	case ^ast.Ident:
-		if entity := e.info.uses[n]; entity != nil {
-			return entity
-		}
 	case ^ast.Selector_Expr:
 		return n
 	case ^ast.Deref_Expr:
@@ -1008,7 +1090,7 @@ write_range_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	write_label(e, labels.done)
 }
 
-// write_call writes a call statement: a proc in this file or fmt.Println.
+// write_call writes a call: a proc in the program or fmt.Println.
 write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	switch target in e.info.calls[call] {
 	case ^ast.Proc_Decl:
@@ -1023,9 +1105,8 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 		strings.write_string(&b, "call ")
 		strings.write_string(&b, il_type(e, result) if result != nil else "void")
 		strings.write_byte(&b, ' ')
-		strings.write_byte(&b, '\'')
-		strings.write_string(&b, e.name)
-		strings.write_string(&b, "'::'")
+		strings.write_string(&b, class_at(e, target.pos))
+		strings.write_string(&b, "::'")
 		strings.write_string(&b, target.name.name)
 		strings.write_string(&b, "'(")
 		for param, i in params {
@@ -1224,7 +1305,7 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 	case .Pointer:
 		if !inside {
 			e.ref_texts[t.elem] = true
-			opf(e, 0, "call string '%s'::'__text_ref_%s'(object)", e.name, t.elem.name)
+			opf(e, 0, "call string %s::'__text_ref_%s'(object)", class_at(e, t.elem.pos), t.elem.declared)
 			return
 		}
 		// Inside another value, a reference isn't followed, so values that
@@ -1235,7 +1316,7 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 		opf(e, 0, "br L%d", done)
 		write_label(e, some)
 		e.stack -= 1 // this path arrives without the "nil"
-		opf(e, +1, "ldstr %s", il_string_literal(fmt.aprintf("new %s{{...}}", t.elem.name, allocator = e.allocator), e.allocator))
+		opf(e, +1, "ldstr %s", il_string_literal(fmt.aprintf("new %s{{...}}", printed_name(e, t.elem), allocator = e.allocator), e.allocator))
 		write_label(e, done)
 	}
 }
@@ -1243,7 +1324,7 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 // text_name is a struct's generated printing method, as a call names it:
 // `'Bank'::'__text_Date'(valuetype 'Bank'.'Date')`.
 text_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
-	return fmt.aprintf("'%s'::'__text_%s'(%s)", e.name, t.name, il_type(e, t), allocator = e.allocator)
+	return fmt.aprintf("%s::'__text_%s'(%s)", class_at(e, t.pos), t.declared, il_type(e, t), allocator = e.allocator)
 }
 
 // write_text_method writes a struct's printing method, which gives the
@@ -1258,7 +1339,7 @@ write_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 	ty := il_type(e, t)
 
 	if len(t.fields) == 0 {
-		opf(e, +1, "ldstr %s", il_string_literal(fmt.aprintf("%s{{}}", t.name, allocator = e.allocator), e.allocator))
+		opf(e, +1, "ldstr %s", il_string_literal(fmt.aprintf("%s{{}}", printed_name(e, t), allocator = e.allocator), e.allocator))
 	} else {
 		opf(e, +1, "ldc.i4 %d", 2 * len(t.fields) + 1)
 		op(e, "newarr [System.Runtime]System.String", 0)
@@ -1269,7 +1350,7 @@ write_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 			part^ += 1
 		}
 		for f, i in t.fields {
-			label := fmt.aprintf("%s{{%s = ", t.name, f.name, allocator = e.allocator) if i == 0 else fmt.aprintf(", %s = ", f.name, allocator = e.allocator)
+			label := fmt.aprintf("%s{{%s = ", printed_name(e, t), f.name, allocator = e.allocator) if i == 0 else fmt.aprintf(", %s = ", f.name, allocator = e.allocator)
 			begin(e, &part)
 			opf(e, +1, "ldstr %s", il_string_literal(label, e.allocator))
 			op(e, "stelem.ref", -3)
@@ -1286,7 +1367,7 @@ write_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 	}
 	op(e, "ret", -1)
 
-	fmt.sbprintf(&e.b, "  .method assembly static string '__text_%s'(%s v) cil managed\n  {{\n", t.name, ty)
+	fmt.sbprintf(&e.b, "  .method assembly static string '__text_%s'(%s v) cil managed\n  {{\n", t.declared, ty)
 	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
 	strings.write_string(&e.b, strings.to_string(e.body))
 	strings.write_string(&e.b, "  }\n")
@@ -1296,7 +1377,7 @@ write_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 // `new ` and the struct it points at, `new Player{Name = "Sam", …}`.
 write_ref_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 	ty := il_type(e, t)
-	fmt.sbprintf(&e.b, "  .method assembly static string '__text_ref_%s'(object v) cil managed\n  {{\n    .maxstack 8\n", t.name)
+	fmt.sbprintf(&e.b, "  .method assembly static string '__text_ref_%s'(object v) cil managed\n  {{\n    .maxstack 8\n", t.declared)
 	strings.write_string(&e.b, "    ldarg.0\n    brtrue L0\n    ldstr \"nil\"\n    ret\n")
 	fmt.sbprintf(&e.b, "  L0:\n    ldstr \"new \"\n    ldarg.0\n    unbox.any %s\n    call string %s\n", ty, text_name(e, t))
 	strings.write_string(&e.b, "    call string [System.Runtime]System.String::Concat(string, string)\n    ret\n  }\n")
@@ -1323,9 +1404,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		write_constant(e, value, t)
 		return
 	}
-	#partial switch n in expr {
-	case ^ast.Ident:
-		entity := e.info.uses[n]
+	if entity := checker.entity_of(e.info, expr); entity != nil {
 		if through_address(entity) {
 			// `self` and `&` parameters are addresses; the value is copied
 			// out.
@@ -1338,7 +1417,9 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			return
 		}
 		opf(e, +1, "%s %d", "ldarg" if entity.param else "ldloc", entity.local)
-
+		return
+	}
+	#partial switch n in expr {
 	case ^ast.Basic_Lit:
 		// `zero` or `nil` for a `^T` is a null reference.
 		if t.kind == .Pointer {
@@ -1477,10 +1558,10 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 // or the value a reference points at (`p^`, `p.hp`), which has an address of
 // its own.
 addressable :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
+	if entity := checker.entity_of(e.info, expr); entity != nil {
+		return entity.kind == .Variable
+	}
 	#partial switch n in expr {
-	case ^ast.Ident:
-		entity := e.info.uses[n]
-		return entity != nil && entity.kind == .Variable
 	case ^ast.Selector_Expr:
 		return is_reference(e, n.expr) || addressable(e, n.expr)
 	case ^ast.Deref_Expr:
@@ -1511,15 +1592,16 @@ write_struct_address :: proc(e: ^Emitter, expr: ast.Expr) {
 // write_address pushes the address of a variable or of a field inside one,
 // which must be addressable.
 write_address :: proc(e: ^Emitter, expr: ast.Expr) {
-	#partial switch n in expr {
-	case ^ast.Ident:
-		entity := e.info.uses[n]
+	if entity := checker.entity_of(e.info, expr); entity != nil {
 		switch {
 		case through_address(entity): write_variable_address(e, entity) // already an address
 		case entity.global:  opf(e, +1, "ldsflda %s", global_ref(e, entity))
 		case entity.param:   opf(e, +1, "ldarga %d", entity.local)
 		case:                opf(e, +1, "ldloca %d", entity.local)
 		}
+		return
+	}
+	#partial switch n in expr {
 	case ^ast.Selector_Expr:
 		write_struct_address(e, n.expr)
 		opf(e, 0, "ldflda %s", field_ref(e, n))
@@ -1924,7 +2006,7 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 // `'Bank'::'__eq_Date'(valuetype 'Bank'.'Date', valuetype 'Bank'.'Date')`.
 equals_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	ty := il_type(e, t)
-	return fmt.aprintf("'%s'::'__eq_%s'(%s, %s)", e.name, t.name, ty, ty, allocator = e.allocator)
+	return fmt.aprintf("%s::'__eq_%s'(%s, %s)", class_at(e, t.pos), t.declared, ty, ty, allocator = e.allocator)
 }
 
 // write_equals writes a struct's equality method, which `==` and `!=` call.
@@ -1935,7 +2017,7 @@ equals_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 write_equals :: proc(e: ^Emitter, t: ^checker.Type) {
 	b := &e.b
 	ty := il_type(e, t)
-	fmt.sbprintf(b, "  .method assembly static bool '__eq_%s'(%s a, %s b) cil managed\n  {{\n    .maxstack 8\n", t.name, ty, ty)
+	fmt.sbprintf(b, "  .method assembly static bool '__eq_%s'(%s a, %s b) cil managed\n  {{\n    .maxstack 8\n", t.declared, ty, ty)
 	for f in t.fields {
 		ref := fmt.aprintf("%s %s::'%s'", il_type(e, f.type), ty, f.name, allocator = e.allocator)
 		if checker.is_wrapped(f.type) {

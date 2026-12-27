@@ -15,7 +15,10 @@ check_src :: proc(t: ^testing.T, src: string, loc := #caller_location) -> (^ast.
 	for e in parse_errors {
 		testing.expectf(t, false, "src %q: parse error at %d:%d: %s", src, e.pos.line, e.pos.column, e.message, loc = loc)
 	}
-	info, errors := check_package({file})
+	pkg := new(ast.Package)
+	pkg^ = {compiled = "Hello", files = make([]^ast.File, 1)}
+	pkg.files[0] = file
+	info, errors := check_program({pkg})
 	return file, info, errors
 }
 
@@ -101,7 +104,7 @@ duplicate_procs :: proc(t: ^testing.T) {
 unsupported_imports :: proc(t: ^testing.T) {
 	expect_error(t, "import con \"dotnet:System.Console\"\nMain :: proc()\n;", 1, 1)
 	expect_error(t, "import \"combat\"\nMain :: proc()\n;", 1, 1)
-	expect_message(t, "import \"core:strings\"\nMain :: proc()\n;", 1, 1, "only `core:fmt` can be imported in this version of Nido")
+	expect_message(t, "import \"core:strings\"\nMain :: proc()\n;", 1, 1, "only `core:fmt` and the project's own folders can be imported in this version of Nido")
 }
 
 // --- Statements (moved from the emitter's tests) ----------------------------
@@ -481,7 +484,7 @@ value_errors :: proc(t: ^testing.T) {
 	expect_message(t, "import \"core:fmt\"\nMain :: proc()\n\tfmt.Println(Greet())\n;\nGreet :: proc()\n;", 3, 14, "expected a value, got a call that returns nothing")
 	expect_message(t, with_fmt("fmt.Println(fmt.Println())"), 3, 14, "expected a value, got a call that returns nothing")
 	// fmt.Println itself isn't a value.
-	expect_message(t, with_fmt("fmt.Println(fmt.Println)"), 3, 14, "expected a value, got `fmt.Println`")
+	expect_message(t, with_fmt("fmt.Println(fmt.Println)"), 3, 14, "expected a value, got the proc `fmt.Println`")
 	// u8 strings aren't supported yet.
 	expect_message(t, with_fmt(`fmt.Println(u8"x")`), 3, 14, "`u8` strings are not supported in this version of Nido")
 }

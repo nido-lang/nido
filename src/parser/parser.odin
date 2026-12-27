@@ -51,6 +51,7 @@ parse_file :: proc(src: string, file_number := 0, allocator := context.allocator
 	p.tok = p.tokens[0]
 
 	file = parse_source_file(&p)
+	file.number = file_number
 	return
 }
 
@@ -398,7 +399,7 @@ at_declaration :: proc(p: ^Parser) -> bool {
 	return false
 }
 
-// Type = identifier | "^" Type | "&" Type .  (More type forms arrive with later milestones.)
+// Type = TypeName | "^" Type | "&" Type .  (More type forms arrive with later milestones.)
 parse_type :: proc(p: ^Parser) -> ast.Expr {
 	if p.tok.kind == .And {
 		// `&T`: the checker allows it only as a parameter's type.
@@ -425,7 +426,27 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 		error_here(p, fmt.aprintf("expected a type, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
-	return parse_ident(p)
+	return parse_type_name(p)
+}
+
+// TypeName = identifier [ "." identifier ] .
+// The second form is a type from another package: `combat.Player`. The
+// current token must be a name. Returns nil after reporting an error.
+parse_type_name :: proc(p: ^Parser) -> ast.Expr {
+	name := parse_ident(p)
+	if p.tok.kind != .Period {
+		return name
+	}
+	next(p) // .
+	if p.tok.kind != .Ident {
+		error_here(p, fmt.aprintf("expected a type name after `%s.`, got %s", name.name, describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	sel := new_node(p, ast.Selector_Expr)
+	sel.pos = name.pos
+	sel.expr = name
+	sel.field = parse_ident(p)
+	return sel
 }
 
 // MethodDecl = identifier "." identifier "::" ( "proc" | "func" ) … , as ProcDecl.
@@ -1305,7 +1326,7 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 	}
 }
 
-// NewExpr = "new" [ identifier ] LiteralValue .
+// NewExpr = "new" ( "(" Type ")" | [ TypeName ] LiteralValue ) .
 // Without a type (`new {…}`), the checker gives the literal one.
 parse_new_expr :: proc(p: ^Parser) -> ^ast.New_Expr {
 	n := new_node(p, ast.New_Expr)
@@ -1349,9 +1370,12 @@ parse_new_expr :: proc(p: ^Parser) -> ^ast.New_Expr {
 		error_here(p, fmt.aprintf("expected a type, `(` or `{{` after `new`, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
-	type := parse_ident(p)
+	type := parse_type_name(p)
+	if type == nil {
+		return nil
+	}
 	if p.tok.kind != .Open_Brace {
-		error_here(p, fmt.aprintf("expected `{{` after `new %s`, got %s", type.name, describe(p, p.tok), allocator = p.allocator))
+		error_here(p, fmt.aprintf("expected `{{` after `new %s`, got %s", type_text(p, type), describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
 	n.lit = parse_literal_value(p, type)
@@ -1367,6 +1391,7 @@ type_text :: proc(p: ^Parser, e: ast.Expr) -> string {
 	case ^ast.Ident:        return n.name
 	case ^ast.Pointer_Type: return fmt.aprintf("^%s", type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.Ref_Type:     return fmt.aprintf("&%s", type_text(p, n.elem), allocator = p.allocator)
+	case ^ast.Selector_Expr: return fmt.aprintf("%s.%s", type_text(p, n.expr), n.field.name, allocator = p.allocator)
 	}
 	return "…"
 }

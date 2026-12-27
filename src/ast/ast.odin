@@ -12,8 +12,17 @@ import "../lexer"
 Pos :: lexer.Pos
 
 File :: struct {
+	number:  int, // as in the `file` of its positions
 	imports: [dynamic]^Import,
 	decls:   [dynamic]Decl,
+}
+
+// A package: the files of one folder, which share their top level.
+Package :: struct {
+	path:     string, // as imports name it, such as "combat/effects"; "" for the root
+	name:     string, // the folder's name, which code uses: "effects"
+	compiled: string, // its class and namespace in .NET: "Game.Combat.Effects"; the root's is the program's name
+	files:    []^File,
 }
 
 // import [alias] "path"
@@ -27,7 +36,7 @@ Import :: struct {
 
 Decl :: union {
 	^Proc_Decl,
-	^Var_Decl, // only `const` is supported at the top level so far
+	^Var_Decl,
 	^Struct_Decl,
 	^Alias_Decl,
 }
