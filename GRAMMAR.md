@@ -275,7 +275,7 @@ Imports come before all other declarations, and apply only to their own file (NI
 ImportDecl   = "import" [ identifier ] string_lit .
 ```
 
-The optional identifier is an alias (`import netutils "net/utils"`). The string is an import path such as `"core:fmt"`, `"dotnet:System.Text"`, `"lib:physics"` or a project path such as `"combat"`.
+The optional identifier is an alias (`import netutils "net/utils"`). The string is an import path such as `"core:fmt"`, `"dotnet:System.Text"`, `"github:tausy/mylib"` or a project path such as `"combat"`.
 
 ### Declarations
 
@@ -379,7 +379,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 - The checker recognizes `fmt.Println` directly, and the emitter turns it into a call to `System.Console.WriteLine`. Once `core:fmt` exists it is an ordinary package.
 - The root package must declare `Main`; without it, building is an error.
-- Only `core:fmt` and the project's own folders can be imported; `lib:`, `dotnet:` and other `core:` paths are errors at the `import`.
+- Only `core:fmt` and the project's own folders can be imported; `github:`, `dotnet:` and other `core:` paths are errors at the `import`.
 - Because a line starting with `.` continues the line before (see "Newlines"), a block's first line can't start with `.`: it would join the proc's header line. No statement can start with `.`, so this only affects invalid code, but the error then points at the header.
 
 ## Planned sections

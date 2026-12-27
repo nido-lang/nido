@@ -2302,7 +2302,7 @@ problems_with_imports :: proc(t: ^testing.T) {
 		"/main.nido:8:8: error: `__x` can't be the name of a package: names that start with `__` are reserved",
 	})
 	// Collections come later.
-	expect_problems(t, {{"main.nido", "import \"lib:x\"\nMain :: proc()\n;\n"}}, {
+	expect_problems(t, {{"main.nido", "import \"github:tausy/mylib\"\nMain :: proc()\n;\n"}}, {
 		"/main.nido:1:1: error: only `core:fmt` and the project's own folders can be imported in this version of Nido",
 	})
 	// Cycles, at the import that closes them, along with syntax errors.

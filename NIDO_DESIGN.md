@@ -44,7 +44,7 @@ Every block ends with `;`, and statements end at the newline.
 - **Literals:** `"a string"`, `'A'` (a `rune`), escapes such as `'\n'` and `"C:\\Windows"`, and raw strings in backticks with no escapes (`` `C:\Windows\notepad.exe` ``), which may span lines. A whole-number literal defaults to `int` (32-bit) and a decimal literal to `f64` when nothing else decides the type.
 - **Parameters** that share a type can be grouped: `proc(x, y: int)`.
 - **`proc` is kept** as a keyword; a keyword-free form was considered and dropped.
-- **Imports** use Odin-style collections: `import "core:fmt"`, `import "dotnet:System.Text"`, `import "lib:physics"`. Your own packages are imported by path from the project root: `import "combat"` (see Packages).
+- **Imports** use Odin-style collections: `import "core:fmt"`, `import "dotnet:System.Text"`, `import "github:tausy/mylib"`. Your own packages are imported by path from the project root: `import "combat"` (see Packages).
 
 ```odin
 count :: proc(start, end: int)
@@ -159,21 +159,18 @@ A package is a folder: its types live in a .NET namespace named after its path, 
 - **No package line.** The folder name is the package name, with no way to override it, so the import path, the compiled name and the name used in code always agree. Two imported packages with the same name are told apart with an import alias, as in Odin: `import netutils "net/utils"`, then `netutils.Send()`.
 - **No `package main`.** A Main proc in the root package makes a runnable program: a .dll plus .runtimeconfig.json, run with dotnet (a native launcher can be added later). It must be `Main :: proc()`, with no parameters and no results; from milestone 9b it may also be `Main :: proc() -> Error`, and a returned error is printed to stderr and exits with code 1. Building without `Main` is an error for now: nothing outside Nido can use a Nido .dll (interop is one-way and Nido libraries are shared as source), and nothing would run its packages' `__init()`s. A library .dll may come later, with exports. `nido check` type-checks code without needing `Main`, so library authors can verify their library compiles.
 - **One assembly.** Every package compiles into the program's single assembly, in line with the build model under Compiler architecture.
-- **Folder names must be valid identifiers.** A folder such as `my-utils` or `2d` is a compile error. This includes library folders under `lib/`, whose names are typed in code.
+- **Folder names must be valid identifiers.** A folder such as `my-utils` or `2d` is a compile error. A library's repository may have another name, such as `my-physics`, but then its import needs an alias (see "Libraries").
 - **The project folder is the exception.** Its name only appears in compiled names and stack traces, never in code, so it is converted automatically: dashes and spaces are removed and each word is capitalized (`nido-game` → `NidoGame`). If the result still isn't valid (`2d-shooter` starts with a digit), it is an error asking you to rename the folder.
 - **A package is every `.nido` file directly in its folder,** taken in any order. The files share one scope: a name declared in one can be used in the others, and declaring it twice is an error wherever the two are. Subfolders are packages of their own.
 - **Imports belong to the file that declares them** (agreed 2026-12-27), as in Go and Odin: each file imports what it uses, and an alias applies only in its own file.
 - **Public globals can be assigned from other packages,** as in Go: `combat.MaxHp = 200`, `combat.Hits += 1`, and `&combat.Origin` lends one (agreed 2026-12-27). A `::` global can't be assigned anywhere, so a package that wants a global others can only read declares it with `::`, or keeps it private behind a proc.
-- **The project root is the folder given to `nido`** (`nido run examples/arena`), and the files directly in it are the root package (agreed 2026-12-27). There is no project file to search for.
+- **The project root is the folder given to `nido`** (`nido run examples/arena`), and the files directly in it are the root package (agreed 2026-12-27). There is no project file to search for; a project that uses libraries has a `nido.deps` in that same folder.
 - **Two folders can't compile to the same name.** Only the first letter's case differs between `ui` and `Ui`, and both would be `Game.Ui`, so importing both is an error.
 - **An import's name must be free:** it is an error if another import in the same file, or a top-level name in the package, has the same name (agreed 2026-12-27). A local variable may shadow it, as any top-level name.
 - **Private fields stay private in literals.** Outside its package, a struct with private fields can't be filled in by position, and a private field can't be named; `combat.Player{Name = "Sam"}` and `combat.Player{}` are fine, and leave the private fields zero. As in Go (agreed 2026-12-27).
 - **Import paths are relative to the project root**, as in Go: `import "ui"` always means `<root>/ui/` and `import "combat/effects"` always means `<root>/combat/effects/`, wherever the importing file is. The path matches the namespace (`"combat/effects"` ↔ `Game.Combat.Effects`), and moving a file never changes its imports. Other code comes in through collections (`core:`, `dotnet:`).
 - **Import cycles are a compile error**, reported at the import that closes the cycle: "import cycle: `combat` -> `ui` -> `combat`". Move the shared part into a third package. This guarantees a clear dependencies-first order for `__init()`. .NET bindings are the exception: they may import each other in a cycle (see ".NET bindings").
-- **Third-party Nido libraries** are copied (or added as a git submodule) into `<root>/lib/` and imported through the `lib:` collection: `import "lib:physics"`, `import "lib:physics/world"`. They are committed with the project, so builds always reproduce. (Odin's `vendor:` means libraries bundled with the compiler, so that name is avoided.)
-  - A library's own imports are relative to its own root: inside `physics`, `import "math"` means `lib/physics/math/`, so a library works the same in every project.
-  - A library's compiled names start with its name: `physics/world` → `Physics.World`. Two libraries with the same name are a compile error.
-  - Named collections set in a project file or on the command line (Odin's `-collection:name=path`) may come later, and a package manager with URL imports much later.
+- **Libraries come from GitHub:** `import "github:tausy/mylib"` (see "Libraries").
 
 | Nido | CIL |
 | --- | --- |
@@ -221,6 +218,35 @@ Main :: proc()
 	p.Heal(20)
 ;
 ```
+
+### Libraries
+
+Agreed 2026-12-27, for milestone 9d. It replaces the earlier `lib:` collection, where libraries were copied into the project. A library is a Git repository of Nido source, imported by where it lives:
+
+```odin
+import "github:tausy/mylib"            // github.com/tausy/mylib
+import "github:tausy/mylib/world"      // the folder `world` in that repository
+import phys "github:tausy/my-physics"  // a name with a dash needs an alias
+```
+
+- **The import path names no version.** The last part is the name used in code. When it isn't a valid identifier, as in `my-physics`, the import must have an alias. Folders inside a library follow the same rules as a project's own.
+- **A library has its own root:** its files import its folders by path from the repository's top folder, so inside `mylib`, `import "world"` means `github:tausy/mylib/world`. A library works the same in every project.
+- **`nido.deps`, in the project's root folder, records the version and exact commit of every library,** including the ones only other libraries import. `nido get` writes it, and it is committed with the project, so every build uses the same code even if a version tag is moved. The code itself is kept in a folder outside the project, shared by every project. A repository that is deleted can't be downloaded again on a new computer.
+
+  ```
+  github:sam/physics  v2.0  51be09d
+  github:kim/render   v1.1  c07d2e4
+  github:ana/vec      v1.4  9a44f10
+  ```
+- **Only `nido get` downloads.** A build never uses the network, and a missing library is an error: "`github:tausy/mylib` is not in `nido.deps`", or "`github:tausy/mylib` is in `nido.deps`, but is not downloaded".
+  - `nido get github:tausy/mylib` adds a library, or moves it to its newest version; `nido get github:tausy/mylib@v1.2` picks a version.
+  - `nido get` downloads everything in `nido.deps`, at the commits listed, as after cloning a project.
+  - It runs `git`, so private repositories work with the login `git` already has. Building doesn't need `git`.
+- **A program has one version of each library,** since two would give two types with the same name that don't mix. When libraries ask for different versions of another, in their own `nido.deps`, `nido get` takes the newest one asked for, and says so: "`github:ana/vec`: v1.4 (`github:sam/physics` asks for v1.2)".
+  - **The exception:** when the versions' first numbers differ (v1.4 and v2.0), or they can't be compared (a commit with no version tag), `nido get` stops and lists who asks for what. Naming a version in the project (`nido get github:ana/vec@v2.0`) decides it, and always wins.
+- **Compiled names are the whole import path:** `github:tausy/mylib/world` is `Github.Tausy.Mylib.World` in .NET, and `github:tausy/my-physics` is `Github.Tausy.MyPhysics`, with dashes removed as in the project folder's name. So libraries with the same name from different owners don't clash. Two packages that still get the same compiled name are an error, as for a project's own.
+- **Other hosts** (`codeberg:`, `gitlab:`) may come later, in the same form.
+- **To settle when the milestone starts:** where the shared folder is, how a library is removed from `nido.deps`, and how paths that differ only in case are treated, since GitHub ignores it.
 
 ## Naming and visibility
 
