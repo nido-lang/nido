@@ -1414,7 +1414,7 @@ distinct_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("m := Mine{}\n\tp: Player = m", DISTINCT), 4, 14, "expected a `Player`, got a `Mine`")
 	expect_message(t, with_procs("m := Mine{}\n\tfmt.Println(m == Player{})", DISTINCT), 4, 19, "expected a `Mine` on the right of `==`, got a `Player`")
 	// Conversions.
-	expect_message(t, with_procs("x := Name(5)", DISTINCT), 3, 12, "expected a string or a rune to convert to `Name`, got an `int`")
+	expect_message(t, with_procs("x := Name(5)", DISTINCT), 3, 12, "expected a string, a rune or a `[]rune` to convert to `Name`, got an `int`")
 	expect_message(t, with_procs("x := HP(\"5\")", DISTINCT), 3, 10, "expected a number to convert to `HP`, got a `string`")
 	expect_message(t, with_procs("x := Mine(5)", DISTINCT), 3, 12, "expected a `Player` to convert to `Mine`, got an `int`")
 	expect_message(t, with_procs("x := Mine(Pos{})", DISTINCT + "Pos :: struct\n;\n"), 3, 12, "expected a `Player` to convert to `Mine`, got a `Pos`")
@@ -1550,7 +1550,7 @@ runes :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("r := rune(\"a\")", ""), 3, 12, "expected an integer to convert to `rune`, got a `string`")
 	expect_message(t, with_procs("r := rune(65.0)", ""), 3, 12, "expected an integer to convert to `rune`, got an `f64`")
 	expect_message(t, with_procs("d := f64('a')", ""), 3, 11, "expected a number to convert to `f64`, got a `rune`")
-	expect_message(t, with_procs("s := string(65)", ""), 3, 14, "expected a string or a rune to convert to `string`, got an `int`")
+	expect_message(t, with_procs("s := string(65)", ""), 3, 14, "expected a string, a rune or a `[]rune` to convert to `string`, got an `int`")
 
 	expect_message(t, with_procs("for r in 'a'..='z'\n\t;", ""), 3, 11, "expected an integer at the start of the range, got a `rune`")
 	expect_message(t, with_procs("", "Letter as distinct rune\n"), 5, 20, "expected a number type, `string` or a struct after `distinct`, got the type `rune`")
@@ -1610,4 +1610,23 @@ slice_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = f(s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\nf :: func(n: []int) -> int\n\tn[0] = 1\n\treturn 1\n;\n"), 17, 2, "`n[0]` can't be changed in a `func`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = f()", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\nf :: func() -> int => G[0]\nG :: []int{1}\n"), 16, 23, "a `func` can only read immutable global data, got `G`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\tf(s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\nf :: proc(n: []i64)\n;\n"), 5, 4, "expected a `[]i64`, got a `[]int`")
+}
+
+@(test)
+slicing_errors :: proc(t: ^testing.T) {
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = s[-1:]", ""), 5, 8, "expected a start of 0 or more, got -1")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = s[:-1]", ""), 5, 9, "expected an end of 0 or more, got -1")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = s[2:1]", ""), 5, 8, "expected a start from 0 to 1, got 2")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = s[\"a\":]", ""), 5, 8, "expected an integer start, got a `string`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = s[:1.5]", ""), 5, 9, "expected an integer end, got an `f64`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = \"abc\"[1:]", ""), 5, 6, "expected a slice before `[`, got a `string`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\ts[:1] = s", ""), 5, 2, "expected a variable on the left of `=`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\tf(&s[:1])", "f :: proc(s: &[]int)\n\ts = zero\n;\n"), 5, 5, "expected a variable after `&`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = g(s)", "g :: func(s: []int) -> int\n\ts[1:][0] = 1\n\treturn 1\n;\n"), 8, 2, "`s[1:][0]` can't be changed in a `func`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = []i64(s)", ""), 5, 12, "expected a `[]i64` to convert to `[]i64`, got a `[]int`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = []rune(5)", ""), 5, 13, "expected a string or a `[]rune` to convert to `[]rune`, got an `int`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = string(s)", ""), 5, 13, "expected a string, a rune or a `[]rune` to convert to `string`, got a `[]int`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = []Nope(s)", ""), 5, 8, "`Nope` is not declared")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = []int(s, s)", ""), 5, 6, "a conversion to `[]int` takes exactly one value")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t[]int(s)", ""), 5, 2, "expected a proc to call, got a type")
 }

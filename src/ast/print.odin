@@ -322,6 +322,19 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		strings.write_string(b, "([] ")
 		write_expr(b, e.elem)
 		strings.write_byte(b, ')')
+	case ^Slice_Expr:
+		// (slice expr low high), with _ for one left out
+		strings.write_string(b, "(slice ")
+		write_expr(b, e.expr)
+		for bound in ([]Expr{e.low, e.high}) {
+			strings.write_byte(b, ' ')
+			if bound == nil {
+				strings.write_byte(b, '_')
+			} else {
+				write_expr(b, bound)
+			}
+		}
+		strings.write_byte(b, ')')
 	case ^Index_Expr:
 		// (index expr i)
 		strings.write_string(b, "(index ")

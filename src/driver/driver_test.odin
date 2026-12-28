@@ -2957,6 +2957,11 @@ slice_panics :: proc(t: ^testing.T) {
 		{"s := []int{1}\n\ti: u64 = 18000000000000000000\n\ts[i] = 1", "expected an index from 0 to 0, got 18000000000000000000"},
 		{"s: []int\n\ts[0] = 1", "got index 0, but the slice is empty"},
 		{"n := -1\n\t_ = make([]int, n)", "expected a size from 0 to 2147483647, got -1"},
+		{"s := []int{1, 2}\n\ti := 3\n\t_ = s[:i]", "expected an end from 0 to 2, got 3"},
+		{"s := []int{1, 2}\n\ti := 3\n\t_ = s[i:]", "expected a start from 0 to 2, got 3"},
+		{"s := []int{1, 2}\n\ti := 2\n\t_ = s[i:i - 1]", "expected a start from 0 to 1, got 2"},
+		{"s := []int{1, 2}\n\ti := -1\n\t_ = s[:i]", "expected an end from 0 to 2, got -1"},
+		{"s := []int{1, 2}\n\ti: u64 = 18000000000000000000\n\t_ = s[i:]", "expected a start from 0 to 2, got 18000000000000000000"},
 	}) {
 		_, stderr, code, ok := run_program(t, strings.concatenate({"Main :: proc()\n\t", c.body, "\n;\n"}, context.temp_allocator))
 		if ok {
@@ -2970,4 +2975,89 @@ assigning_several_works_out_places_first :: proc(t: ^testing.T) {
 	// `p.X` is the old `p`'s, and `s[i]` is at the old `i`.
 	defer free_all(context.temp_allocator)
 	expect_output(t, {{"main.nido", "import \"core:fmt\"\nPos :: struct\n\tX: int\n;\nMain :: proc()\n\tp := new Pos{1}\n\told := p\n\tp, p.X = new Pos{2}, 9\n\tfmt.Println(old.X, p.X)\n\ts := []int{0, 0}\n\ti := 0\n\ti, s[i], s[i + 1] = 1, 5, 6\n\tfmt.Println(i, s[0], s[1])\n;\n"}}, "9 2\n1 5 6\n")
+}
+
+@(test)
+build_and_run_slicing_and_copies :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:fmt"
+Name as distinct string
+Ints as []int
+Pos :: struct
+	X: int
+;
+Tree :: struct
+	kids: []Tree
+	n: int
+;
+size :: func(s: []int) => len(s)
+fresh :: proc(n: int) => make([]int, n)
+last :: func(s: []int) -> int => s[len(s) - 1]
+sum :: func(s: []int) -> int
+	if s == zero do return 0
+	return s[0] + sum(s[1:])
+;
+reversed :: func(text: string) -> string
+	r := []rune(text)
+	return string(r[1:]) + string(r[0])
+;
+say :: proc(n: int) -> int
+	fmt.Println("say", n)
+	return n
+;
+Main :: proc()
+	s := []int{1, 2, 3, 4, 5}
+	mid := s[1:4]
+	mid[0] = 20
+	fmt.Println(s[1], len(mid), mid[2], len(s[:2]), len(s[2:]), len(s[:]), sum(s))
+	inner := mid[1:][1:2]
+	inner[0] += 100
+	fmt.Println(s[3], len(inner), s[3:3] == zero, s[5:] == zero, last(s[:2]), size(s), len(fresh(3)))
+	c := []int(s)
+	d := Ints(mid)
+	c[0], d[0] = 7, 8
+	fmt.Println(s[0], s[1], c[0], d[0], len(d))
+	e: []int
+	fmt.Println(len(e[:]), len(e[0:0]), []int(e) == zero, len([]int(s[2:4])), []int(s[2:4])[1])
+	r := []rune("Café 😀!")
+	fmt.Println(len(r), r[3], r[5], len("😀"), string(r), string(r[4:6]), string(r[:0]) == "")
+	r[3] = 'e'
+	t := string(r)
+	fmt.Println(t, t == "Cafe 😀!", reversed("né"))
+	n := Name(r[:4])
+	fmt.Println(n, len([]rune(n)), []rune("") == zero)
+	z: string
+	fmt.Println(len([]rune(z)))
+	u: u64 = 2
+	b: u8 = 1
+	fmt.Println(len(s[b:u]))
+	fmt.Println(len(s[say(1):say(3)]))
+	ps := []^Pos{new {1}}
+	qs := []^Pos(ps)
+	qs[0].X = 9
+	fmt.Println(ps[0].X)
+	v := []Pos{{1}, {2}}
+	w := []Pos(v[1:])
+	w[0].X = 5
+	fmt.Println(v[1].X, w[0].X)
+	k: Tree = {{{zero, 1}, {zero, 2}}, 0}
+	k.kids = k.kids[1:]
+	fmt.Println(k.kids[0].n, len([]Tree(k.kids)))
+;
+`}}, `20 3 4 2 3 5 33
+104 1 true true 20 5 3
+1 20 7 8 3
+0 0 true 2 104
+7 é 😀 2 Café 😀!  😀 true
+Cafe 😀! true én
+Cafe 4 true
+0
+1
+say 1
+say 3
+2
+9
+2 5
+2 1
+`)
 }

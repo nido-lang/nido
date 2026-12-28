@@ -86,6 +86,7 @@ Helper :: enum u8 {
 	Quote,                              // a string in quotes, with escapes, inside a printed struct
 	Rune,                               // a number as the rune it stands for, which must be a real character
 	Next_Rune,                          // the character at a place in a string, which moves past it
+	Runes, Runes_Text,                  // a string's characters as a `[]rune`, and the string they make
 	Rune_Value, Rune_Text, Rune_Quote,  // a rune as a number, as text, and in quotes inside a printed struct
 }
 
@@ -1618,6 +1619,27 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		write_address(e, n)
 		opf(e, 0, "ldobj %s", il_type(e, t))
 
+	case ^ast.Slice_Expr:
+		write_expr(e, n.expr)
+		flags := 0
+		if n.low != nil {
+			if suffix, _ := write_position(e, n.low); suffix != "" {
+				flags |= 1
+			}
+		} else {
+			op(e, "ldc.i8 0", +1)
+		}
+		if n.high != nil {
+			if suffix, _ := write_position(e, n.high); suffix != "" {
+				flags |= 2
+			}
+		} else {
+			op(e, "ldc.i8 0", +1)
+			flags |= 4
+		}
+		opf(e, +1, "ldc.i4 %d", flags)
+		opf(e, -3, "call valuetype '__Slice'<!0> %s::'slice'(valuetype '__Slice'<!0>, int64, int64, int32)", il_type(e, t))
+
 	case ^ast.Selector_Expr:
 		// A field is read through its struct's address when it has one, so
 		// the struct isn't copied first; otherwise from the value itself.
@@ -2074,6 +2096,19 @@ write_string_comparison :: proc(e: ^Emitter, n: ^ast.Binary_Expr) {
 // another. A decimal converted to an integer drops its fraction. It also
 // converts runes to integers and strings, and integers to runes.
 write_conversion :: proc(e: ^Emitter, from, to: ^checker.Type) {
+	if to.kind == .Slice {
+		if from.kind == .String {
+			call_helper(e, .Runes)
+			e.helpers += {.Str, .Next_Rune} // which it calls
+		} else {
+			opf(e, 0, "call valuetype '__Slice'<!0> %s::'copy'(valuetype '__Slice'<!0>)", il_type(e, to))
+		}
+		return
+	}
+	if from.kind == .Slice {
+		call_helper(e, .Runes_Text)
+		return
+	}
 	if from == to {
 		return
 	}
@@ -2187,10 +2222,14 @@ write_zero :: proc(e: ^Emitter, t: ^checker.Type) {
 // type, so the memory of one can be used as the other (see field_type).
 UNTYPED_SLICE :: "valuetype '__Untyped_Slice'"
 
+RUNES :: "valuetype '__Slice'<" + RUNE + ">" // a `[]rune`
+
 // SLICE is the .NET type of every slice: `len` elements of an array, from
 // `start` on. A zeroed one, with no array, is an empty slice. An index or a
 // size arrives as 64 bits, and compared without a sign, a negative one is too
 // big as well; the `_u64` methods only differ in how they show the number.
+// `slice` says the same with flags: 1 for a `u64` start, 2 for a `u64` end,
+// and 4 for no end, which is the slice's own.
 SLICE :: `.class private sequential ansi sealed beforefieldinit '__Slice'<T>
   extends [System.Runtime]System.ValueType
 {
@@ -2311,6 +2350,114 @@ SLICE :: `.class private sequential ansi sealed beforefieldinit '__Slice'<T>
     ret
   }
 
+  .method assembly static valuetype '__Slice'<!0> 'slice'(valuetype '__Slice'<!0> s, int64 low, int64 high, int32 how) cil managed
+  {
+    .maxstack 8
+    ldarg.3
+    ldc.i4 4
+    and
+    brfalse L0
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'len'
+    conv.i8
+    starg 2
+    br L1
+  L0:
+    ldarg.2
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'len'
+    conv.i8
+    ble.un L1
+    ldstr "expected an end from 0 to "
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'len'
+    conv.i8
+    ldarg.2
+    ldarg.3
+    ldc.i4 2
+    and
+    call void valuetype '__Slice'<!0>::'bad_bound'(string, int64, int64, int32)
+  L1:
+    ldarg.1
+    ldarg.2
+    ble.un L2
+    ldstr "expected a start from 0 to "
+    ldarg.2
+    ldarg.1
+    ldarg.3
+    ldc.i4 1
+    and
+    call void valuetype '__Slice'<!0>::'bad_bound'(string, int64, int64, int32)
+  L2:
+    ldarga 0
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'start'
+    ldarg.1
+    conv.i4
+    add
+    stfld int32 valuetype '__Slice'<!0>::'start'
+    ldarga 0
+    ldarg.2
+    ldarg.1
+    sub
+    conv.i4
+    stfld int32 valuetype '__Slice'<!0>::'len'
+    ldarg.0
+    ret
+  }
+
+  .method assembly static valuetype '__Slice'<!0> 'copy'(valuetype '__Slice'<!0> s) cil managed
+  {
+    .maxstack 8
+    .locals init (!0[] a, valuetype '__Slice'<!0> empty)
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'len'
+    brtrue L0
+    ldloc 1
+    ret
+  L0:
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'len'
+    newarr !0
+    stloc 0
+    ldarg.0
+    ldfld !0[] valuetype '__Slice'<!0>::'array'
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'start'
+    ldloc 0
+    ldc.i4 0
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'len'
+    call void [System.Runtime]System.Array::Copy(class [System.Runtime]System.Array, int32, class [System.Runtime]System.Array, int32, int32)
+    ldloc 0
+    call valuetype '__Slice'<!0> valuetype '__Slice'<!0>::'of'(!0[])
+    ret
+  }
+
+  .method assembly static void 'bad_bound'(string expected, int64 most, int64 got, int32 is_u64) cil managed
+  {
+    .maxstack 8
+    ldarg.0
+    ldarga 1
+    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()
+    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)
+    ldstr ", got "
+    ldarg.3
+    brtrue L0
+    ldarga 2
+    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()
+    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)
+    br L1
+  L0:
+    ldarga 2
+    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()
+    call instance string [System.Runtime]System.UInt64::ToString(class [System.Runtime]System.IFormatProvider)
+  L1:
+    call string [System.Runtime]System.String::Concat(string, string, string, string)
+    newobj instance void [System.Runtime]System.IndexOutOfRangeException::.ctor(string)
+    throw
+  }
+
   .method assembly static void 'bad_index'(string i, int32 len) cil managed
   {
     .maxstack 8
@@ -2383,6 +2530,8 @@ helper_info :: proc(h: Helper) -> Helper_Info {
 	case .Quote:    return {"__quote", "string '%s'::'__quote'(string)", 1}
 	case .Rune:       return {"__rune", RUNE + " '%s'::'__rune'(int64)", 1}
 	case .Next_Rune:  return {"__next_rune", RUNE + " '%s'::'__next_rune'(string, int32&)", 2}
+	case .Runes:      return {"__runes", RUNES + " '%s'::'__runes'(string)", 1}
+	case .Runes_Text: return {"__runes_text", "string '%s'::'__runes_text'(" + RUNES + ")", 1}
 	case .Rune_Value: return {"__rune_value", "int32 '%s'::'__rune_value'(" + RUNE + ")", 1}
 	case .Rune_Text:  return {"__rune_text", "string '%s'::'__rune_text'(" + RUNE + ")", 1}
 	case .Rune_Quote: return {"__rune_quote", "string '%s'::'__rune_quote'(" + RUNE + ")", 1}
@@ -2492,6 +2641,40 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		strings.write_string(b, "    ldarg.0\n    ldarg.1\n    ldind.i4\n    ldloca 0\n    call bool " + RUNE + "::TryGetRuneAt(string, int32, " + RUNE + "&)\n    brtrue L0\n")
 		strings.write_string(b, "    call " + RUNE + " " + RUNE + "::get_ReplacementChar()\n    stloc 0\n")
 		strings.write_string(b, "  L0:\n    ldarg.1\n    ldarg.1\n    ldind.i4\n    ldloca 0\n    call instance int32 " + RUNE + "::get_Utf16SequenceLength()\n    add\n    stind.i4\n    ldloc 0\n    ret\n  }\n")
+
+	case .Runes:
+		// Counted first, then read into an array of that size.
+		str := fmt.aprintf(helper_info(.Str).signature, e.name, allocator = e.allocator)
+		next := fmt.aprintf(helper_info(.Next_Rune).signature, e.name, allocator = e.allocator)
+		strings.write_string(b, "  .method assembly static " + RUNES + " '__runes'(string s) cil managed\n  {\n    .maxstack 8\n")
+		strings.write_string(b, "    .locals init (int32 next, int32 count, " + RUNE + "[] a)\n")
+		fmt.sbprintf(b, "    ldarg.0\n    call %s\n    starg 0\n", str)
+		LENGTH :: "    ldarg.0\n    callvirt instance int32 [System.Runtime]System.String::get_Length()\n"
+		strings.write_string(b, "  L0:\n    ldloc 0\n" + LENGTH + "    bge L1\n")
+		fmt.sbprintf(b, "    ldarg.0\n    ldloca 0\n    call %s\n    pop\n", next)
+		strings.write_string(b, "    ldloc 1\n    ldc.i4 1\n    add\n    stloc 1\n    br L0\n")
+		strings.write_string(b, "  L1:\n    ldloc 1\n    newarr " + RUNE + "\n    stloc 2\n    ldc.i4 0\n    stloc 0\n    ldc.i4 0\n    stloc 1\n")
+		strings.write_string(b, "  L2:\n    ldloc 0\n" + LENGTH + "    bge L3\n    ldloc 2\n    ldloc 1\n")
+		fmt.sbprintf(b, "    ldarg.0\n    ldloca 0\n    call %s\n    stelem %s\n", next, RUNE)
+		strings.write_string(b, "    ldloc 1\n    ldc.i4 1\n    add\n    stloc 1\n    br L2\n")
+		strings.write_string(b, "  L3:\n    ldloc 2\n    call valuetype '__Slice'<!0> " + RUNES + "::'of'(!0[])\n    ret\n  }\n")
+
+	case .Runes_Text:
+		// A character past 0xFFFF takes two of UTF-16's units, so there is
+		// room for two each.
+		VALUE :: "    ldarg.0\n    ldfld !0[] " + RUNES + "::'array'\n    ldarg.0\n    ldfld int32 " + RUNES + "::'start'\n    ldloc 0\n    add\n    ldelema " + RUNE + "\n    call instance int32 " + RUNE + "::get_Value()\n"
+		LEN :: "    ldarg.0\n    ldfld int32 " + RUNES + "::'len'\n"
+		NEXT_UNIT :: "    ldloc 1\n    ldc.i4 1\n    add\n    stloc 1\n"
+		strings.write_string(b, "  .method assembly static string '__runes_text'(" + RUNES + " r) cil managed\n  {\n    .maxstack 8\n")
+		strings.write_string(b, "    .locals init (int32 i, int32 n, int32 v, char[] units)\n")
+		strings.write_string(b, LEN + "    ldc.i4 2\n    mul.ovf\n    newarr [System.Runtime]System.Char\n    stloc 3\n")
+		strings.write_string(b, "  L0:\n    ldloc 0\n" + LEN + "    bge L3\n" + VALUE + "    stloc 2\n")
+		strings.write_string(b, "    ldloc 2\n    ldc.i4 0x10000\n    blt L1\n")
+		strings.write_string(b, "    ldloc 3\n    ldloc 1\n    ldloc 2\n    ldc.i4 0x10000\n    sub\n    ldc.i4 10\n    shr\n    ldc.i4 0xD800\n    add\n    stelem.i2\n" + NEXT_UNIT)
+		strings.write_string(b, "    ldloc 3\n    ldloc 1\n    ldloc 2\n    ldc.i4 0x3FF\n    and\n    ldc.i4 0xDC00\n    add\n    stelem.i2\n    br L2\n")
+		strings.write_string(b, "  L1:\n    ldloc 3\n    ldloc 1\n    ldloc 2\n    stelem.i2\n")
+		strings.write_string(b, "  L2:\n" + NEXT_UNIT + "    ldloc 0\n    ldc.i4 1\n    add\n    stloc 0\n    br L0\n")
+		strings.write_string(b, "  L3:\n    ldloc 3\n    ldc.i4 0\n    ldloc 1\n    newobj instance void [System.Runtime]System.String::.ctor(char[], int32, int32)\n    ret\n  }\n")
 
 	case .Rune_Value:
 		strings.write_string(b, "  .method assembly static int32 '__rune_value'(" + RUNE + " r) cil managed\n  {\n    .maxstack 8\n")

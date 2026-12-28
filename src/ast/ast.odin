@@ -198,12 +198,22 @@ Expr :: union {
 	^Ref_Type,
 	^Slice_Type,
 	^Index_Expr,
+	^Slice_Expr,
 }
 
 // []Type, a slice.
 Slice_Type :: struct {
 	pos:  Pos, // `[`
 	elem: Expr,
+}
+
+// expr[low:high], a slice of some of the elements. Without `low` it starts at
+// the first, and without `high` it ends after the last.
+Slice_Expr :: struct {
+	pos:       Pos, // start of `expr`
+	expr:      Expr,
+	low, high: Expr, // nil if left out
+	open:      Pos,  // `[`
 }
 
 // expr[index], an element of a slice.
@@ -326,6 +336,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Ref_Type:      return n.pos
 	case ^Slice_Type:    return n.pos
 	case ^Index_Expr:    return n.pos
+	case ^Slice_Expr:    return n.pos
 	}
 	return {}
 }

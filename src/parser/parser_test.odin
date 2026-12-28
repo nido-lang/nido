@@ -975,3 +975,12 @@ slices :: proc(t: ^testing.T) {
 	expect_message(t, "x: [3]int", 1, 4, "fixed arrays are not supported in this version of Nido")
 	expect_message(t, "x: [*]int", 1, 4, "lists are not supported in this version of Nido")
 }
+
+@(test)
+slicing :: proc(t: ^testing.T) {
+	// Trees: (slice value low high), with _ for one left out.
+	expect_ast(t, "a := s[1:3]\nb := s[1:]\nc := s[:n + 1]\nd := s[:][0]", "(file (var a = (slice s 1 3)) (var b = (slice s 1 _)) (var c = (slice s _ (+ n 1))) (var d = (index (slice s _ _) 0)))")
+	expect_ast(t, "a := s[\n\t1\n\t:\n\t3\n]\nb := s[x ? 1 : 2:3]\nc := []rune(s)", "(file (var a = (slice s 1 3)) (var b = (slice s (? x 1 2) 3)) (var c = (call ([] rune) s)))")
+	expect_message(t, in_main("x := s[1:2:3]"), 2, 12, "expected `]`, got `:`")
+	expect_message(t, in_main("x := s[1:"), 3, 1, "expected an expression, got `;`")
+}

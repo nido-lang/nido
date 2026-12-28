@@ -1295,7 +1295,7 @@ parse_unary_expr :: proc(p: ^Parser) -> ast.Expr {
 	return parse_primary_expr(p)
 }
 
-// PrimaryExpr = Operand { Selector | Index | Arguments | LiteralValue } .
+// PrimaryExpr = Operand { Selector | Index | Slice | Arguments | LiteralValue } .
 // Operand     = identifier | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "(" Expr ")" .
 // Selector    = "." identifier .
 parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
@@ -1384,24 +1384,44 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 }
 
 // Index = "[" Expr "]" .
+// Slice = "[" [ Expr ] ":" [ Expr ] "]" .
 // Newlines inside the brackets are skipped, as in a call.
-parse_index :: proc(p: ^Parser, expr: ast.Expr) -> ^ast.Index_Expr {
-	n := new_node(p, ast.Index_Expr)
-	n.pos = ast.expr_pos(expr)
-	n.expr = expr
-	n.open = p.tok.pos
+parse_index :: proc(p: ^Parser, expr: ast.Expr) -> ast.Expr {
+	open := p.tok.pos
 	p.bracket_depth += 1
 	defer p.bracket_depth -= 1
 	next(p) // [
 	skip_newlines(p)
-	n.index = parse_expr(p)
-	if n.index == nil {
-		return nil
+	low, high: ast.Expr
+	if p.tok.kind != .Colon {
+		low = parse_expr(p)
+		if low == nil {
+			return nil
+		}
+		skip_newlines(p)
 	}
-	skip_newlines(p)
+	is_slice := p.tok.kind == .Colon
+	if is_slice {
+		next(p) // :
+		skip_newlines(p)
+		if p.tok.kind != .Close_Bracket {
+			high = parse_expr(p)
+			if high == nil {
+				return nil
+			}
+			skip_newlines(p)
+		}
+	}
 	if !expect(p, .Close_Bracket, "`]`") {
 		return nil
 	}
+	if is_slice {
+		n := new_node(p, ast.Slice_Expr)
+		n^ = {pos = ast.expr_pos(expr), expr = expr, low = low, high = high, open = open}
+		return n
+	}
+	n := new_node(p, ast.Index_Expr)
+	n^ = {pos = ast.expr_pos(expr), expr = expr, index = low, open = open}
 	return n
 }
 

@@ -357,8 +357,9 @@ UnaryExpr    = PrimaryExpr | unary_op UnaryExpr .
 binary_op    = "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">="
              | "+" | "-" | "|" | "~" | "*" | "/" | "%" | "<<" | ">>" | "&" | "&~" .
 unary_op     = "-" | "+" | "!" | "~" | "&" .
-PrimaryExpr  = Operand { Selector | Index | Arguments | LiteralValue | "^" } .
+PrimaryExpr  = Operand { Selector | Index | Slice | Arguments | LiteralValue | "^" } .
 Index        = "[" Expr "]" .
+Slice        = "[" [ Expr ] ":" [ Expr ] "]" .
 Operand      = identifier | "self" | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" "]" Type | "(" Expr ")" .
 NewExpr      = "new" ( "(" Type ")" | [ TypeName ] LiteralValue ) .
 Selector     = "." identifier .
@@ -389,7 +390,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 7a, slices and text** (rune literals in expressions, loops over strings, and slices with their literals and indexing are done, above): the type `[*]T` and its literals; slicing (`s[1:3]`, `s[1:]`, `s[:]`); conversions (`[]rune(s)`); `new` before a list literal or with a list type in its parentheses; `..x` in a call's arguments; `for v, i in x` over slices and lists, and `for &v, i in x`. After `[`, a `*` followed by `]` can only be a list type, since `*` is never a prefix operator.
+- **Milestone 7a, slices and text** (rune literals in expressions, loops over strings, and slices with their literals, indexing, slicing and conversions are done, above): the type `[*]T`, its literals and conversions to it; `new` before a list literal or with a list type in its parentheses; `..x` in a call's arguments; `for v, i in x` over slices and lists, and `for &v, i in x`. After `[`, a `*` followed by `]` can only be a list type, since `*` is never a prefix operator.
 - **Milestone 7b, fixed arrays:** fixed-array types and literals, and `u8"…"` strings.
 - **Milestone 7c, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
 - **Milestone 8, .NET bindings:** `foreign "Assembly"` blocks; `class`, `struct` and `enum` declarations inside them; the `static`, `readonly` and `new` modifiers before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10. The forms are in NIDO_DESIGN.md, ".NET bindings".

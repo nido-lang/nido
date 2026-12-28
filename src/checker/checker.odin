@@ -532,6 +532,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Ref_Type:      return n
 	case ^ast.Slice_Type:    return n
 	case ^ast.Index_Expr:    return n
+	case ^ast.Slice_Expr:    return n
 	}
 	return nil
 }
@@ -1661,7 +1662,7 @@ check_arrow_value :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		target, is_proc := c.info.calls[call].(^ast.Proc_Decl)
 		if !is_proc {
-			return nil // fmt.Println
+			return c.info.types[call] // nil for fmt.Println
 		}
 		t := result_of(c, target)
 		if t != nil {
@@ -1674,6 +1675,9 @@ check_arrow_value :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 
 // is_conversion reports whether a call is a conversion, such as `f64(x)`.
 is_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
+	if _, is_slice := call.callee.(^ast.Slice_Type); is_slice {
+		return true
+	}
 	entity, _ := find_name(c, call.callee)
 	return entity != nil && entity.kind == .Type
 }
@@ -2469,6 +2473,17 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 	return .Not_Variable, ""
 }
 
+// position_text writes a position in brackets for selector_text: a name or a
+// number, or "…" for anything longer.
+position_text :: proc(e: ast.Expr) -> string {
+	#partial switch n in e {
+	case ^ast.Ident:     return n.name
+	case ^ast.Basic_Lit: return n.text
+	case nil:            return ""
+	}
+	return "…"
+}
+
 // selector_text writes a chain of names such as `a.Opened.Day`, for error
 // messages.
 selector_text :: proc(c: ^Checker, e: ast.Expr) -> string {
@@ -2480,12 +2495,9 @@ selector_text :: proc(c: ^Checker, e: ast.Expr) -> string {
 	case ^ast.Deref_Expr:
 		return strings.concatenate({selector_text(c, n.expr), "^"}, c.allocator)
 	case ^ast.Index_Expr:
-		index := "…"
-		#partial switch i in n.index {
-		case ^ast.Ident:     index = i.name
-		case ^ast.Basic_Lit: index = i.text
-		}
-		return strings.concatenate({selector_text(c, n.expr), "[", index, "]"}, c.allocator)
+		return strings.concatenate({selector_text(c, n.expr), "[", position_text(n.index), "]"}, c.allocator)
+	case ^ast.Slice_Expr:
+		return strings.concatenate({selector_text(c, n.expr), "[", position_text(n.low), ":", position_text(n.high), "]"}, c.allocator)
 	}
 	return "…"
 }
@@ -2542,6 +2554,10 @@ compound_base :: proc(kind: lexer.Token_Kind) -> lexer.Token_Kind {
 check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 	e, is_name := resolve_name(c, call.callee)
 	if !is_name {
+		if _, is_slice := call.callee.(^ast.Slice_Type); is_slice {
+			error_at(c, call.pos, "expected a proc to call, got a type")
+			return false
+		}
 		if callee, is_sel := call.callee.(^ast.Selector_Expr); is_sel {
 			return check_method_call(c, call, callee)
 		}
@@ -2674,6 +2690,39 @@ check_index :: proc(c: ^Checker, n: ^ast.Index_Expr) -> ^Type {
 		return t_invalid
 	}
 	return t.elem
+}
+
+// check_slicing checks `s[low:high]`, and returns its type: the slice's own.
+check_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> ^Type {
+	t := check_value(c, n.expr)
+	lt := check_value(c, n.low) if n.low != nil else t_int
+	ht := check_value(c, n.high) if n.high != nil else t_int
+	if t == t_invalid || lt == t_invalid || ht == t_invalid {
+		return t_invalid
+	}
+	if t == t_zero {
+		report_no_type(c, n.expr)
+		return t_invalid
+	}
+	if t.kind != .Slice {
+		errorf(c, ast.expr_pos(n.expr), "expected a slice before `[`, got %s", a_type(c, t))
+		return t_invalid
+	}
+	if n.low != nil && !check_position(c, n.low, lt, "an integer start", i128(max(u64)), "expected a start of 0 or more, got %d") {
+		return t_invalid
+	}
+	if n.high != nil && !check_position(c, n.high, ht, "an integer end", i128(max(u64)), "expected an end of 0 or more, got %d") {
+		return t_invalid
+	}
+	if n.low != nil && n.high != nil {
+		low, low_known := value_of(c.info, n.low)
+		high, high_known := value_of(c.info, n.high)
+		if low_known && high_known && low.(i128) > high.(i128) {
+			errorf(c, ast.expr_pos(n.low), "expected a start from 0 to %d, got %d", high.(i128), low.(i128))
+			return t_invalid
+		}
+	}
+	return t
 }
 
 // prints_slice reports whether printing a value would print a slice.
@@ -3187,6 +3236,16 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 
 	case ^ast.Call_Expr:
 		// A call to a type, such as `f64(x)`, is a conversion.
+		if _, is_slice := n.callee.(^ast.Slice_Type); is_slice {
+			to := resolve_type(c, n.callee)
+			if to == t_invalid {
+				for arg in n.args {
+					check_value(c, arg)
+				}
+				return t_invalid
+			}
+			return check_conversion(c, n, to.name, to)
+		}
 		if is_conversion(c, n) {
 			entity, _ := resolve_name(c, n.callee)
 			if entity == nil {
@@ -3244,6 +3303,9 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 
 	case ^ast.Index_Expr:
 		return check_index(c, n)
+
+	case ^ast.Slice_Expr:
+		return check_slicing(c, n)
 
 	case ^ast.Pointer_Type, ^ast.Ref_Type, ^ast.Slice_Type:
 		error_at(c, ast.expr_pos(n), "expected a value, got a type")
@@ -3515,6 +3577,11 @@ check_literal :: proc(c: ^Checker, lit: ^ast.Basic_Lit) -> ^Type {
 	return t_invalid
 }
 
+// is_runes reports whether a type is `[]rune`.
+is_runes :: proc(t: ^Type) -> bool {
+	return t.kind == .Slice && t.elem.kind == .Rune
+}
+
 // check_conversion checks a conversion such as `f64(x)`, `int(d)`, `rune(n)`
 // or `string(r)`, and works out the value if it converts a constant. A
 // decimal converted to an integer drops its fraction, rounding toward zero.
@@ -3536,8 +3603,8 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 	// same one, by `distinct`, at any depth.
 	switch {
 	case to.kind == .String:
-		if from.kind != .String && from.kind != .Rune {
-			errorf(c, ast.expr_pos(arg), "expected a string or a rune to convert to `%s`, got %s", name, a_type(c, from))
+		if from.kind != .String && from.kind != .Rune && !is_runes(from) {
+			errorf(c, ast.expr_pos(arg), "expected a string, a rune or a `[]rune` to convert to `%s`, got %s", name, a_type(c, from))
 			return t_invalid
 		}
 		if v, is_constant := value_of(c.info, arg); is_constant {
@@ -3561,6 +3628,14 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 				return t_invalid
 			}
 			c.info.values[call] = rune(converted.(i128))
+		}
+		c.info.calls[call] = to
+		return to
+	case to.kind == .Slice:
+		// A copy of the elements, or a string's characters.
+		if !identical(from, to) && !(is_runes(to) && from.kind == .String) {
+			errorf(c, ast.expr_pos(arg), "expected %s%s to convert to `%s`, got %s", "a string or " if is_runes(to) else "", a_type(c, to), name, a_type(c, from))
+			return t_invalid
 		}
 		c.info.calls[call] = to
 		return to
