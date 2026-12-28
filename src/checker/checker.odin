@@ -397,8 +397,6 @@ resolve_name :: proc(c: ^Checker, e: ast.Expr) -> (entity: ^Entity, is_name: boo
 			return nil, false
 		}
 		switch {
-		case entity == nil && pkg == c.fmt_pkg:
-			error_at(c, n.pos, "only `Println` from core:fmt is supported in this version of Nido")
 		case entity == nil:
 			errorf(c, n.pos, "`%s` is not declared", selector_text(c, n))
 		case !is_public(n.field.name):
@@ -465,7 +463,8 @@ Call_Target :: union {
 }
 
 Builtin :: enum u8 {
-	Println, // fmt.Println
+	Println,
+	Print,
 	Len,
 	Make,
 	Append,
@@ -587,7 +586,6 @@ Checker :: struct {
 
 	packages:   []^ast.Package,  // the whole program, dependencies first
 	scopes:     map[^ast.Package]^Scope, // the top level of each package checked so far
-	fmt_pkg:    ^ast.Package,    // core:fmt, which is built in
 	pkg:        ^ast.Package,    // the package being checked
 	imports:    map[File_Name]^Entity, // the packages each file imports, by the name it uses
 	can_be_unused: [dynamic]^Entity, // the local variables and imports, reported if they are never used
@@ -690,20 +688,11 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		name:    string,
 		builtin: Builtin,
 	}
-	for b in ([]Builtin_Proc{{"len", .Len}, {"make", .Make}, {"append", .Append}, {"pop", .Pop}, {"delete", .Delete}, {"clear", .Clear}}) {
+	for b in ([]Builtin_Proc{{"println", .Println}, {"print", .Print}, {"len", .Len}, {"make", .Make}, {"append", .Append}, {"pop", .Pop}, {"delete", .Delete}, {"clear", .Clear}}) {
 		e := new_entity(&c, .Proc, b.name, {}, nil)
 		e.builtin = b.builtin
 		declare(&c, c.universe, e)
 	}
-
-	// core:fmt, whose one proc is built in.
-	c.fmt_pkg = new(ast.Package, allocator)
-	c.fmt_pkg^ = {path = "core:fmt", name = "fmt"}
-	c.scopes[c.fmt_pkg] = new_scope(&c, nil)
-	println := new_entity(&c, .Proc, "Println", {}, nil)
-	println.pkg = c.fmt_pkg
-	println.builtin = .Println
-	declare(&c, c.scopes[c.fmt_pkg], println)
 
 	for pkg in packages {
 		for file in pkg.files {
@@ -913,16 +902,13 @@ check_imports :: proc(c: ^Checker, file: ^ast.File) {
 	for imp in file.imports {
 		path, ok := lexer.unquote_string(imp.path.text, c.allocator)
 		imported: ^ast.Package
-		if ok && path == c.fmt_pkg.path {
-			imported = c.fmt_pkg
-		}
 		for pkg in c.packages {
 			if ok && path != "" && pkg.path == path {
 				imported = pkg
 			}
 		}
 		if imported == nil {
-			error_at(c, imp.pos, "only `core:fmt` and the project's own folders can be imported in this version of Nido")
+			error_at(c, imp.pos, "only the project's own folders can be imported in this version of Nido")
 			continue
 		}
 
@@ -1673,7 +1659,7 @@ check_arrow_value :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		target, is_proc := c.info.calls[call].(^ast.Proc_Decl)
 		if !is_proc {
-			return c.info.types[call] // nil for fmt.Println
+			return c.info.types[call] // nil for `println`
 		}
 		t := result_of(c, target)
 		if t != nil {
@@ -2795,7 +2781,7 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		if callee, is_sel := call.callee.(^ast.Selector_Expr); is_sel {
 			return check_method_call(c, call, callee)
 		}
-		error_at(c, call.pos, "only calls to procs and to fmt.Println are supported in this version of Nido")
+		error_at(c, call.pos, "only procs can be called")
 		return false
 	}
 	if e == nil {
@@ -2806,11 +2792,12 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		return false
 	}
 	builtin, is_builtin := e.builtin.?
-	if in_func(c) && (is_builtin && builtin == .Println || !is_builtin && !e.proc_decl.is_func) {
+	prints := is_builtin && (builtin == .Println || builtin == .Print)
+	if in_func(c) && (prints || !is_builtin && !e.proc_decl.is_func) {
 		errorf(c, call.pos, "`%s` is a `proc`, and a `func` can only call `func`s", selector_text(c, call.callee))
 		return false
 	}
-	if is_builtin && builtin != .Println {
+	if is_builtin && !prints {
 		t, ok := check_builtin(c, call, builtin)
 		if !ok {
 			return false
@@ -2821,7 +2808,11 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		}
 		return true
 	}
-	if is_builtin {
+	if prints {
+		if builtin == .Print && len(call.args) == 0 {
+			errorf(c, call.close, "expected at least 1 argument to `%s`, got none", selector_text(c, call.callee))
+			return false
+		}
 		ok := true
 		for arg in call.args {
 			t := use_value(c, arg, check_value(c, arg))
@@ -2837,7 +2828,7 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 	return check_arguments(c, call, e.proc_decl)
 }
 
-// check_builtin checks a call to a built-in proc other than fmt.Println, and
+// check_builtin checks a call to a built-in proc other than those that print, and
 // returns the type of its result, or nil if it has none.
 check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (type: ^Type, ok: bool) {
 	name := selector_text(c, call.callee)
@@ -3305,7 +3296,7 @@ number_or_none :: proc(c: ^Checker, n: int) -> string {
 // --- Expressions ------------------------------------------------------------
 
 // use_value gives a checked value of type `t` its final type where it is
-// used on its own, such as an argument to fmt.Println: an untyped integer
+// used on its own, such as an argument to `println`: an untyped integer
 // becomes an `int`, and an untyped decimal an `f64`.
 use_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> ^Type {
 	#partial switch t.kind {
@@ -3542,7 +3533,7 @@ check_value_or_tuple :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 }
 
 // call_name names what a call calls, for error messages: `divmod` or
-// `fmt.Println`.
+// `println`.
 call_name :: proc(c: ^Checker, e: ast.Expr) -> string {
 	call, is_call := e.(^ast.Call_Expr)
 	if !is_call {

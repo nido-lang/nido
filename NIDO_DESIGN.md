@@ -9,7 +9,7 @@ Design as of Dec 15, 2026. Author: Tausy.
 - **The compiler is written in Odin.** It reads no .NET metadata: .NET is reached only through bindings that ship with Nido (see ".NET bindings"). There is no runtime library.
 - **Everything below is decided** unless it appears under "Possible future features" or "Open questions." Don't reintroduce rejected options: braces for blocks, `Result` types or exceptions for Nido errors, `using`, tagged unions (deferred), C#-facing exports (deferred), a retargetable backend, or calling .NET members that no binding declares (reading .NET metadata was replaced by bindings on 2026-12-27).
 - **Companion docs:** [GRAMMAR.md](GRAMMAR.md) is the formal grammar (full lexical grammar, syntax growing per milestone); [COMPILER_DESIGN.md](COMPILER_DESIGN.md) is how the compiler is split and built.
-- **Status:** milestones 1 to 6 and 7a are done: the pipeline runs end to end (loader, lexer, parser, checker, emitter, `ilasm`, `dotnet`) for values of every built-in type, operators, conversions, variables, constants, `zero`, `if` and every `for` form with `break`, `again` and labels, setup declarations, procs and `func`s with parameters and results (several, named or not), `=>` bodies, declarations with several names, `_`, structs as plain values (fields, literals, `==`, methods with `self`, and literals that take their type from their surroundings), references (`^T`, `new`, `nil`, `p^`), `&` parameters, aliases and distinct types (`as`), global variables, programs of several files and packages, warnings, runes, slices (`[]T`) and lists (`[*]T`) with loops over them and over strings, and `fmt.Println`. What it can do, its temporary shortcuts and the next stages are in [COMPILER_DESIGN.md](COMPILER_DESIGN.md); [README.md](README.md) covers building and using it, and [examples/](examples/) holds tested example programs. Next comes milestone 7b, fixed arrays and more on strings; .NET bindings follow in milestone 8, once sequences and enums exist.
+- **Status:** milestones 1 to 6 and 7a are done: the pipeline runs end to end (loader, lexer, parser, checker, emitter, `ilasm`, `dotnet`) for values of every built-in type, operators, conversions, variables, constants, `zero`, `if` and every `for` form with `break`, `again` and labels, setup declarations, procs and `func`s with parameters and results (several, named or not), `=>` bodies, declarations with several names, `_`, structs as plain values (fields, literals, `==`, methods with `self`, and literals that take their type from their surroundings), references (`^T`, `new`, `nil`, `p^`), `&` parameters, aliases and distinct types (`as`), global variables, programs of several files and packages, warnings, runes, slices (`[]T`) and lists (`[*]T`) with loops over them and over strings, and `println`. What it can do, its temporary shortcuts and the next stages are in [COMPILER_DESIGN.md](COMPILER_DESIGN.md); [README.md](README.md) covers building and using it, and [examples/](examples/) holds tested example programs. Next comes milestone 7b, fixed arrays and more on strings; .NET bindings follow in milestone 8, once sequences and enums exist.
 
 ## Overview
 
@@ -36,20 +36,20 @@ Every block ends with `;`, and statements end at the newline.
 - **`else` closes the `if` part** on its own; the whole `if`/`else` ends with one `;`. Chains work the same way: `if a ... else if b ... else ... ;` ends with a single `;`.
 - **Struct fields** take no commas, since each field ends at its newline.
 - **Struct literals** keep braces, because they are values, not blocks: `Point{1, 2}`. Empty braces give the zero value: `Point{}`.
-- **`zero` is a keyword** for the zero value of whatever type is expected: all fields zeroed, numbers `0`, strings `""`, and `nil` for `^T`, .NET classes and interfaces. Like `nil`, it has **no type of its own**: it works anywhere its surroundings give it one, such as `p: Player = zero`, `x = zero`, `if name == zero`, `x + zero`, `ok ? zero : 5` and `return zero, err`. Where nothing gives it a type it is a compile error: `foo := zero`, `foo :: zero`, `const bar := zero`, `fmt.Println(zero)`, `zero + zero` and `1 + zero` (an untyped constant gives no type either). It is a value, not a type, so `foo as zero` is an error too. `zero` can't be used as a name; ported Go code that uses it as a variable must rename it. (`null` was rejected because elsewhere it means "no object," which Nido calls `nil`.)
-- **One-line `if`/`for`** use `do`: `if x > 0 do fmt.Println("positive")`. A one-line `do` takes exactly one statement and has no `else`; anything more uses a block.
+- **`zero` is a keyword** for the zero value of whatever type is expected: all fields zeroed, numbers `0`, strings `""`, and `nil` for `^T`, .NET classes and interfaces. Like `nil`, it has **no type of its own**: it works anywhere its surroundings give it one, such as `p: Player = zero`, `x = zero`, `if name == zero`, `x + zero`, `ok ? zero : 5` and `return zero, err`. Where nothing gives it a type it is a compile error: `foo := zero`, `foo :: zero`, `const bar := zero`, `println(zero)`, `zero + zero` and `1 + zero` (an untyped constant gives no type either). It is a value, not a type, so `foo as zero` is an error too. `zero` can't be used as a name; ported Go code that uses it as a variable must rename it. (`null` was rejected because elsewhere it means "no object," which Nido calls `nil`.)
+- **One-line `if`/`for`** use `do`: `if x > 0 do println("positive")`. A one-line `do` takes exactly one statement and has no `else`; anything more uses a block.
 - **Conditional expression:** `cond ? a : b`, e.g. `Max :: func(a, b: int) -> int => a > b ? a : b`. It is the only expression form of `if`.
 - **Loops** stay Odin-style: `for i in start..=end` (includes `end`), `for i in start..<end` (stops before it), `for value, index in items`. See "Loops" below for the full set.
 - **Comments:** `// to end of line` and `/* block */`. Block comments nest, as in Odin, so code that already contains comments can be commented out safely.
 - **Literals:** `"a string"`, `'A'` (a `rune`), escapes such as `'\n'` and `"C:\\Windows"`, and raw strings in backticks with no escapes (`` `C:\Windows\notepad.exe` ``), which may span lines. A whole-number literal defaults to `int` (32-bit) and a decimal literal to `f64` when nothing else decides the type.
 - **Parameters** that share a type can be grouped: `proc(x, y: int)`.
 - **`proc` is kept** as a keyword; a keyword-free form was considered and dropped.
-- **Imports** use Odin-style collections: `import "core:fmt"`, `import "dotnet:System.Text"`, `import "github:tausy/mylib"`. Your own packages are imported by path from the project root: `import "combat"` (see Packages).
+- **Imports** use Odin-style collections: `import "core:strings"`, `import "dotnet:System.Text"`, `import "github:tausy/mylib"`. Your own packages are imported by path from the project root: `import "combat"` (see Packages).
 
 ```odin
 count :: proc(start, end: int)
 	for i in start..=end
-		fmt.Println(i)
+		println(i)
 	;
 ;
 ```
@@ -90,9 +90,9 @@ for                            // forever, until `break`
 
   ```odin
   if x := get_count(), x > 10
-  	fmt.Println("x greater than 10")
+  	println("x greater than 10")
   else
-  	fmt.Println("x not greater than 10")
+  	println("x not greater than 10")
   ;
   // x doesn't exist here
 
@@ -101,7 +101,7 @@ for                            // forever, until `break`
   ;
   ```
 
-  The setup must be a declaration (`:=` or `::`, or typed, as in `x: int = f()`; not `const`), possibly with several names once those exist; then the last expression is the condition: `if q, r := divmod(a, b), r == 0`. Its names are visible in the condition and in every branch, including `else if` and `else`, and end at the statement's `;`. An `else if` can have its own setup, as in Go, whose names are visible from there to the end of the chain. It works with `if` and every `for` form that has a condition or a range (`for n :: len(s), i in 0..<n`), and later `switch`, including the one-line forms: `if x := f(), x > 10 do fmt.Println(x)`. Proposed by Tausy, first as `x := f() do if x > 10`, then in this form, which reads more like Go's.
+  The setup must be a declaration (`:=` or `::`, or typed, as in `x: int = f()`; not `const`), possibly with several names once those exist; then the last expression is the condition: `if q, r := divmod(a, b), r == 0`. Its names are visible in the condition and in every branch, including `else if` and `else`, and end at the statement's `;`. An `else if` can have its own setup, as in Go, whose names are visible from there to the end of the chain. It works with `if` and every `for` form that has a condition or a range (`for n :: len(s), i in 0..<n`), and later `switch`, including the one-line forms: `if x := f(), x > 10 do println(x)`. Proposed by Tausy, first as `x := f() do if x > 10`, then in this form, which reads more like Go's.
 
 **Line continuation.** A newline ends the statement, except that a line continues onto the next when it ends with an operator or comma (`+`, `&&`, `=`, `,` …), while brackets (`(`, `[`, `{`) are still open, or when the next line starts with `.` (for .NET's chained style, `query` / `.Where(...)` / `.OrderBy(...)`) or with `->` or `=>` (for a proc header broken before its result type or expression body). Otherwise `x := a` followed by a line `+ b` is an error, not a silent split.
 
@@ -110,15 +110,15 @@ for                            // forever, until `break`
 ```odin
 switch day
 case "sat", "sun":
-	fmt.Println("weekend")
+	println("weekend")
 else:
-	fmt.Println("workday")
+	println("workday")
 ;
 
 switch
-case hp <= 0:  fmt.Println("dead")
-case hp < 20:  fmt.Println("hurt")
-else:          fmt.Println("fine")
+case hp <= 0:  println("dead")
+case hp < 20:  println("hurt")
+else:          println("fine")
 ;
 ```
 
@@ -284,7 +284,7 @@ Keeping both was confirmed on 2026-12-28, in the plan review after milestone 7a.
 - **Declared at the top level only,** one field per line, with grouped fields allowed: `Year, Month, Day: int`. An empty struct is allowed. A field can be another struct.
 - **A struct can't contain itself,** directly or through other structs' fields, since a plain value would have no end: "`Node` contains itself: `Node` -> `Link` -> `Node`". A link to another value of the same type needs `^T`.
 - **Literals follow Go's rules.** `Date{2026, 12, 22}` gives every field, in order. `Date{Year = 2026}` names fields, and the ones left out are zero. One literal can't mix the two forms or name a field twice. A literal can span several lines, with a trailing comma allowed. `Date{}` is the zero value.
-- **The type can be left off where it is already fixed,** following the same rule as `zero`: `{2026, 12, 22}` takes the type its surroundings expect. That is a declared type (`d: Date = {}`), the variable or field it is stored in (`a.opened = {Year = 2027}`), a parameter (`show({1, 2, 3})`), a result (`=> {owner = owner, opened = opened}`, `return {year, 12, 25}`), a field of another literal (`Account{opened = {2026, 12, 22}}`), and the other side of `==`, `!=` or `? :`. Where nothing gives it a type it is a compile error: `x := {1, 2}`, `fmt.Println({1, 2})`, `{1} == {1}`. Go allows this only inside another literal; Odin allows it wherever a type is expected, as Nido does.
+- **The type can be left off where it is already fixed,** following the same rule as `zero`: `{2026, 12, 22}` takes the type its surroundings expect. That is a declared type (`d: Date = {}`), the variable or field it is stored in (`a.opened = {Year = 2027}`), a parameter (`show({1, 2, 3})`), a result (`=> {owner = owner, opened = opened}`, `return {year, 12, 25}`), a field of another literal (`Account{opened = {2026, 12, 22}}`), and the other side of `==`, `!=` or `? :`. Where nothing gives it a type it is a compile error: `x := {1, 2}`, `println({1, 2})`, `{1} == {1}`. Go allows this only inside another literal; Odin allows it wherever a type is expected, as Nido does.
 - **What can change:** a field of a variable, and of `self` in a `proc` method, can be assigned, at any depth: `a.opened.Day = 1`. A field of a `::` value, a parameter, a call result, or `self` in a `func` can't, and a `proc` method can't be called on them either. `func` methods can be called on anything. In a `proc` method `self` can also be assigned as a whole (`self = {}`), which changes the value the method was called on, like assigning a `&` parameter (milestone 5b); in a `func` it can't.
 - **`==` and `!=` compare field by field,** in declaration order. Every struct whose fields can all be compared can be compared, which is every struct without a slice in it, at any depth. `p == zero` checks for the zero value.
 - **Copies:** assigning, passing and returning a struct copies the whole value, with any lists in it (but see "Slices and lists" for passing).
@@ -397,6 +397,8 @@ mid := out[1:3]           // a []rune sharing out's elements
 - **A map is a value, as a list is** (agreed 2026-12-28, in the plan review after milestone 7a; it was first a handle, as in Go and C#). `b := ages` copies it, and `new map[string]int{…}` makes one to share. Only a slice, whose purpose is to look at someone else's elements, always shares. C#'s way, where lists and maps are references by nature, was rejected: copying a struct would share the lists and maps in it, an unset one would need `nil`, a `func` could change only those it made and couldn't read `::` globals holding one, and `::` would no longer protect the contents. .NET's `Dictionary` is a class, so the compiler adds the copying, as it does for lists.
 - **Maps are built in, with Go's syntax**, compiled to .NET's `Dictionary`: `ages := map[string]int{"tausy" = 30}`, `ages["sam"] = 25`, a missing key gives zero, `a, ok := ages["sam"]`, `delete(&ages, "sam")`, `for name, age in ages`. A map without a value is empty and ready to use. `ages["x"].hp = 5` on a map of structs is an error, as in Go (see "A struct from a .NET call is a copy"). The compiler generates fast equality and hashing for Nido structs so they work as keys.
 - **Fixed arrays `[N]T`** are plain values, like structs: `a := b` copies every element, `::` freezes them, and `==` compares elements. They are stored inline, with no separate heap object, using .NET's inline arrays (.NET 8+). Indexing is bounds-checked, and a constant out-of-range index is a compile error. `&a[2]` and `a[2].Heal(5)` work on the real element. **Slicing a fixed array (`a[:]`) is a compile error**, because a slice points into a heap array and could only be a copy, which Go code wouldn't expect; the conversion `[]int(a)` makes the copy explicitly.
+- **A fixed array literal gives every element or none** (agreed 2026-12-28), as a struct literal without names does: `[5]int{1, 2}` is an error, "expected 5 elements, got 2", where Go would make the rest zero. `a: [5]int`, `[5]int{}` and `zero` are all zeros, and `a == zero` asks whether every element is.
+- **`[?]T` counts the elements for you,** as in Odin (agreed 2026-12-28, for milestone 7b): `days := [?]string{"Mon", "Tue", "Wed"}` is a `[3]string`. It can only be written in front of a literal, also after `new`, since nothing else has elements to count: a variable, a field, a parameter or a result needs the number, as in `days: [3]string`. In an array of arrays only the outer count can be left out (`[?][3]rune{…}`), since the inner arrays must all have the same size.
 
 **Type names: `as`**
 
@@ -480,13 +482,13 @@ Callback as proc(cmd: string) -> int
 - **A proc with results must end in a `return`**, or in a statement that can't finish normally: an `if`/`else` whose every branch ends that way, or a `for` with no condition and no `break` out of it. Otherwise it is an error ("missing `return` at the end of `f`"). This is Go's rule, so ported code needs no change.
 - **A `proc`'s results may be ignored:** calling it as a statement is fine. **Ignoring a `func`'s results is an error**, since a `func` has no side effects and the call could do nothing.
 - **`_` discards a value:** `q, _ := divmod(a, b)`, `_ = f()`, `for _ in 0..<n`. It can be assigned to but never read, and is never declared, so `a, _ := f()` still needs `a` to be new.
-- **A proc or func with no parameters and an `=>` body may leave out the `()`:** `Account.Owner :: func -> string => self.owner`, `Log :: proc => fmt.Println("hi")`. `func() -> string` means the same and is still allowed; the short form is the one used in examples. **A block body always has the `()`**, `Main :: proc()`, since a bare `proc` or `func` ending a line reads oddly; without them the parser reports that the body must start with `=>`. The same goes for proc and func literals (milestone 10): `button.OnClick(proc => count += 1)`, but `button.OnClick(proc()` followed by a block. Signatures with no body, such as interface members (`Area :: func -> f64`), may leave them out. A call always has its parentheses (`a.Owner()`).
+- **A proc or func with no parameters and an `=>` body may leave out the `()`:** `Account.Owner :: func -> string => self.owner`, `Log :: proc => println("hi")`. `func() -> string` means the same and is still allowed; the short form is the one used in examples. **A block body always has the `()`**, `Main :: proc()`, since a bare `proc` or `func` ending a line reads oddly; without them the parser reports that the body must start with `=>`. The same goes for proc and func literals (milestone 10): `button.OnClick(proc => count += 1)`, but `button.OnClick(proc()` followed by a block. Signatures with no body, such as interface members (`Area :: func -> f64`), may leave them out. A call always has its parentheses (`a.Owner()`).
 
 **One-line bodies**
 
 - `=>` introduces an expression body that is returned implicitly: `add :: func(x, y: int) => x + y`.
 - `->` always means "return type." `do` stays for one-line `if`/`for` only.
-- With no return type, the expression just runs: `Log :: proc(s: string) => fmt.Println(s)`.
+- With no return type, the expression just runs: `Log :: proc(s: string) => println(s)`.
 
 **Return type inference**
 
@@ -513,7 +515,7 @@ Callback as proc(cmd: string) -> int
 **`defer`** (Go's rules; decided 2026-12-22, replacing the earlier Odin-style design)
 
 - **`defer` takes a call, and runs it when the proc returns**, however it returns: by `return`, by reaching its end, or by a panic on the way up. Deferred calls run in reverse order, last deferred first: `f := open(…)` / `defer f.Close()`.
-- **The call's arguments are worked out when the `defer` line runs**, and the call itself happens later: after `x := 1`, `defer fmt.Println(x)` and `x = 2`, it prints `1`. So is what is being called, such as the `f` in `f.Close()`.
+- **The call's arguments are worked out when the `defer` line runs**, and the call itself happens later: after `x := 1`, `defer println(x)` and `x = 2`, it prints `1`. So is what is being called, such as the `f` in `f.Close()`.
 - **A `defer` in a loop or a branch** adds a call each time it runs; all of them wait until the proc returns. Cleanup per pass of a loop goes in a proc of its own.
 - **Deferred calls run after the results are set**, so in a proc with named results a deferred call can still change them, as in Go: `defer annotate(&err)` (once `&` exists) or a deferred closure (milestone 10).
 - **Compiles to one `try`/`finally` around the proc's body**: each `defer` saves its arguments in hidden locals and marks itself as pending, and the `finally` runs the pending calls in reverse; a `defer` that can run more than once (in a loop) keeps a list instead. A proc with no `defer` has no `try`.
@@ -579,7 +581,7 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 - **A `rune` is always a real character.** A result that isn't one (below 0, above 0x10FFFF, or in the gap reserved for UTF-16) is a panic, or a compile error where the compiler can tell. .NET's `Rune` has the same rule.
 - **Text to and from runes is a conversion, which copies:** `string(out)` from a slice or list of runes, `string('a')`, and `[]rune(s)` or `[*]rune(s)`. `string(65)` is an error, not `"A"`, and so is `"abc" + 'd'`.
 - **A string can be read by position** (agreed 2026-12-28, for milestone 7b; an error until then). Positions count UTF-16 units, as `len(s)` does, so nothing is counted from the start, and most characters take one and an emoji two. `s[i]` is the whole character that starts there, a `rune`, and `s[1:3]`, `s[1:]` and `s[:3]` are strings. A position inside a character is a panic, never half a character as in C#. A string never changes, so `s[0] = 'b'` and `&s[0]` are errors. `for i in 0..<len(s) do s[i]` thus panics on an emoji: `for r in s` is the way to go through every character.
-- **Values go inside a string with `$"…"`,** as in C# (agreed 2026-12-28, for milestone 7b): `label := $"{name} has {hp} hp"`. Each `{…}` holds an expression, whose value becomes the text `fmt.Println` prints for it, with no spaces added around it. A `{` or `}` of its own is written `{{` or `}}`; ordinary strings don't change. It works in a `func`, since it changes nothing outside it. Options for a value, such as two decimals (`{price:.2}`), are settled in 9a and checked by the compiler. Go and Odin have `Sprintf("%s has %d hp", …)` instead, which keeps the values apart from their places and needs a code for each type.
+- **Values go inside a string with `$"…"`,** as in C# (agreed 2026-12-28, for milestone 7b): `label := $"{name} has {hp} hp"`. Each `{…}` holds an expression, whose value becomes the text `println` prints for it, with no spaces added around it. A `{` or `}` of its own is written `{{` or `}}`; ordinary strings don't change. It works in a `func`, since it changes nothing outside it. Options for a value, such as two decimals (`{price:.2}`), are settled in 9a and checked by the compiler. Go and Odin have `Sprintf("%s has %d hp", …)` instead, which keeps the values apart from their places and needs a code for each type.
 - **There is one string type.** Rust's `String` and `&str` tell apart text that is owned and text that is borrowed, which a garbage collector makes unnecessary. For positions that count characters, use `[]rune(s)`; for bytes, `[]u8`.
 - **`len(s)`** counts UTF-16 units, and the docs say so plainly. `len` is the official way to get a length, for strings, slices, maps and fixed arrays alike; it works inside `func`s and treats the hidden `null` string as empty. A string's .NET members, such as `Length` and `ToUpper`, are called through the .NET type once the `System` binding declares them (`System.String.ToUpper(s)`; see ".NET bindings"); `Length` is a .NET property, so it can't be used in a `func`. There is no lowercase `.length`.
 - **Byte-level work** uses `[]u8` with a `utf8` package built on .NET's UTF-8 encoder, and `u8"..."` literals for UTF-8 byte data.
@@ -588,9 +590,11 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 - **`+` joins strings** (`"Hello, " + name`), as in Go. `==` and `!=` compare strings exactly, character by character; `<`, `<=`, `>` and `>=` order them by character code (CIL `String.CompareOrdinal`), never by the user's language settings.
 - **A string is never `nil`.** `string` is a plain value, so `s == nil` is a compile error; check for empty with `s == ""`, `s == zero` or `len(s) == 0`. Underneath, a .NET string can be `null`: zeroed memory (`Player{}`, new arrays, `new Player{}`) leaves string fields `null`, and .NET methods such as `Console.ReadLine()` can return it. Nido treats that hidden `null` exactly as `""`: `len` gives 0, `==` treats them as equal, and concatenation, rune loops and printing all work. Calls to .NET string methods (`System.String.ToUpper(s)`) swap in `""` first. Strings passed to .NET are passed as is.
 
-## Printing (`core:fmt`)
+## Printing
 
-`fmt.Println(a, b, ...)` prints its arguments separated by spaces, followed by a new line, as in Go. Each value prints the same way on every computer, whatever its language settings:
+**`println` and `print` are built in, with nothing to import** (agreed 2026-12-28; they replace `fmt.Println` and the planned `core:fmt`). `print` does what `println` does, without the new line at the end, and needs at least one argument. A `func` can't call them, since printing changes something outside it.
+
+`println(a, b, ...)` prints its arguments separated by spaces, followed by a new line, as in Go. Each value prints the same way on every computer, whatever its language settings:
 
 - **`bool`:** `true` or `false`. (.NET on its own prints `True` and `False`.)
 - **Integers:** in decimal, with a leading `-` for negative values.
@@ -601,7 +605,7 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 - **Structs:** the way the value would be written, with field names and strings in quotes: `Account{owner = "Tausy", opened = Date{Year = 2026, Month = 12, Day = 22}, balance = 7550, count = 3}`. A string field is written as a Nido literal: `"`, `\`, a new line, a carriage return and a tab as `\"`, `\\`, `\n`, `\r` and `\t`, any other control character as `\xHH`, and everything else as it is (`"é"` stays `"é"`). An empty struct prints as `Empty{}`. A struct from any package but the root starts with its package's name (the folder's, not an import alias), wherever it is printed and at any depth: `combat.Player{Name = "Sam", hp = 70, pos = combat.Pos{X = 0, Y = 0}}`, and `effects.Burn{…}` for a struct in `combat/effects`. Private fields are printed too, since printing is mostly for debugging (agreed 2026-12-27).
 - **`^T`:** the struct it points to, written as it would be made: `new Player{Name = "Boss", hp = 499, pos = Pos{X = 0, Y = 0}, target = nil}`. A nil reference prints as `nil`. A `^T` inside another value prints as `new Player{...}`, without its fields, so values that refer to each other can't print forever (Go prints an address there, which .NET doesn't have). Agreed for milestone 5b.
 
-`fmt.Print` arrives with the real `core:fmt` package. There is no `Printf` or `Sprintf`: `$"…"` does their job (see "Strings"), which keeps the standard library smaller (2026-12-28).
+There is no `Printf` or `Sprintf`: `$"…"` does their job (see "Strings"), which keeps the standard library smaller (2026-12-28).
 
 ## Error handling
 
@@ -614,7 +618,7 @@ Error :: interface
 
 age, err := ParseAge(input)
 if err != nil
-	fmt.Println("error:", err.Message())
+	println("error:", err.Message())
 	return
 ;
 ```
@@ -739,14 +743,13 @@ foreign "System.Runtime"
 ```
 
 ```odin
-import "core:fmt"
 import "dotnet:System"
 import "dotnet:System.Text"
 
 Main :: proc()
 	System.Console.Title = "Demo"
 	n: i32
-	if System.Int32.TryParse("42", &n) do fmt.Println(n + 1)
+	if System.Int32.TryParse("42", &n) do println(n + 1)
 
 	b := Text.StringBuilder.New(256)
 	b.Append("Hello")
@@ -785,8 +788,6 @@ Main :: proc()
 ## Full example
 
 ```odin
-import "core:fmt"
-
 Shape :: interface
 	Area :: func -> f64
 ;
@@ -814,13 +815,13 @@ Main :: proc()
 	s: Shape = c
 
 	if s.Area() > 1
-		fmt.Println("big")
+		println("big")
 	else
-		fmt.Println("small")
+		println("small")
 	;
 
 	for i in 1..=3
-		fmt.Println(add(i, 10))
+		println(add(i, 10))
 	;
 ;
 ```

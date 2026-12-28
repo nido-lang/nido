@@ -40,7 +40,7 @@ make_project :: proc(t: ^testing.T, folder: string, files: []File) -> (dir, pare
 	return
 }
 
-HELLO :: "import \"core:fmt\"\n\nMain :: proc()\n\tfmt.Println(\"Hello!\")\n;\n"
+HELLO :: "Main :: proc()\n\tprintln(\"Hello!\")\n;\n"
 
 // --- Step 1: helpers --------------------------------------------------------
 
@@ -276,25 +276,23 @@ run_files :: proc(t: ^testing.T, files: []File, loc := #caller_location) -> (std
 @(test)
 build_and_run_variables :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
+	src := `Main :: proc()
 	a := 17
 	b := 5
-	fmt.Println(a + b, a - b, a * b, a / b, a % b)
-	fmt.Println(a > b, a == b, !(a < b) && b != 0)
-	fmt.Println(-a, ~a, a << 2, -a >> 1, a & 3, a | 8, a ~ 1, a &~ 1)
+	println(a + b, a - b, a * b, a / b, a % b)
+	println(a > b, a == b, !(a < b) && b != 0)
+	println(-a, ~a, a << 2, -a >> 1, a & 3, a | 8, a ~ 1, a &~ 1)
 	c := a
 	c += 1
 	c *= 2
-	fmt.Println(c)
+	println(c)
 	s := "x"
 	empty: string
 	flag: bool
 	n: int
-	fmt.Println(s, empty, flag, n)
+	println(s, empty, flag, n)
 	z := 0
-	fmt.Println(z != 0 && 10 / z > 1, z == 0 || 10 / z > 1)
+	println(z != 0 && 10 / z > 1, z == 0 || 10 / z > 1)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -309,44 +307,42 @@ Main :: proc()
 @(test)
 build_and_run_number_types :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
+	src := `Main :: proc()
 	// Small and unsigned integers wrap around.
 	a: u8 = 250
 	a += 10
 	b: i8 = 127
 	b += 1
-	fmt.Println(a, b)
+	println(a, b)
 	// The smallest int divided by -1 wraps instead of crashing.
 	c: i32 = -2147483648
 	d := -1
-	fmt.Println(c / d, c % d)
+	println(c / d, c % d)
 	e: u32 = 4_000_000_000
-	fmt.Println(e > 1, e / 3)
+	println(e > 1, e / 3)
 	f: i64 = 3_000_000_000
 	g: u64 = 0xFFFF_FFFF_FFFF_FFFF
-	fmt.Println(f * 2, g, g / 2)
+	println(f * 2, g, g / 2)
 	// Decimals print in their shortest exact form.
 	h := 12.5
 	q := 4
 	x := 0.1
 	y := 0.2
 	three := 3
-	fmt.Println(h * f64(q), x + y, f64(three))
+	println(h * f64(q), x + y, f64(three))
 	z := 0.0
-	fmt.Println(1.0 / z, -1.0 / z, z / z)
+	println(1.0 / z, -1.0 / z, z / z)
 	k := -2.7
 	s: f32 = 0.1
 	big := 1e20
 	tiny := 0.00001
-	fmt.Println(int(k), s, big, tiny)
+	println(int(k), s, big, tiny)
 	// Shift counts of 32 or more follow Go's rule.
 	n := 40
 	one := 1
 	neg := -8
 	u: u32 = 0xFFFF_FFFF
-	fmt.Println(one << n, neg >> n, u >> n, one << 3)
+	println(one << n, neg >> n, u >> n, one << 3)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -361,25 +357,23 @@ Main :: proc()
 @(test)
 build_and_run_strings_conditionals_and_zero :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
+	src := `Main :: proc()
 	name := "Nido"
 	empty: string
-	fmt.Println("Hello, " + name + "!")
-	fmt.Println(empty == "", empty == zero, name < "Odin", name > "Nid", "b" >= "a", name != "nido")
+	println("Hello, " + name + "!")
+	println(empty == "", empty == zero, name < "Odin", name > "Nid", "b" >= "a", name != "nido")
 	s := "a"
 	s += "b"
 	s += s
-	fmt.Println(s)
+	println(s)
 	a := 17
 	b := 5
-	fmt.Println(a > b ? a : b, a < b ? "less" : "more")
+	println(a > b ? a : b, a < b ? "less" : "more")
 	z := 0
-	fmt.Println(z == 0 ? 0 : 10 / z)
+	println(z == 0 ? 0 : 10 / z)
 	x: int = zero
 	x = zero
-	fmt.Println(x, zero == x)
+	println(x, zero == x)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -394,34 +388,32 @@ Main :: proc()
 @(test)
 build_and_run_if_statements :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
+	src := `Main :: proc()
 	x := 7
 	if x > 10
-		fmt.Println("big")
+		println("big")
 	else if x > 5
-		fmt.Println("medium")
+		println("medium")
 	else
-		fmt.Println("small")
+		println("small")
 	;
-	if x % 2 == 1 do fmt.Println("odd")
-	if x == 0 do fmt.Println("zero")
+	if x % 2 == 1 do println("odd")
+	if x == 0 do println("zero")
 	// Shadowing in a block leaves the outer x alone.
 	if true
 		x := "inner"
-		fmt.Println(x)
+		println(x)
 		if x == "inner"
 			x := 3
-			fmt.Println(x * 2)
+			println(x * 2)
 		;
 	;
-	fmt.Println(x)
+	println(x)
 	label := ""
 	if x > 5 && x < 10
 		label = "in range"
 	;
-	fmt.Println(label)
+	println(label)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -436,16 +428,14 @@ Main :: proc()
 @(test)
 build_and_run_loops :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
+	src := `Main :: proc()
 	n := 27
 	steps := 0
 	for n != 1
 		n = n % 2 == 0 ? n / 2 : 3 * n + 1
 		steps += 1
 	;
-	fmt.Println("Collatz steps for 27:", steps)
+	println("Collatz steps for 27:", steps)
 
 	count := 0
 	for
@@ -453,7 +443,7 @@ Main :: proc()
 		if count % 2 == 0 do again
 		if count > 7 do break
 	;
-	fmt.Println("count", count)
+	println("count", count)
 
 	// break and again with labels, on nested loops.
 	a := 0
@@ -463,7 +453,7 @@ Main :: proc()
 		for b < 20
 			b += 1
 			if a * a + b * b == 13 * 13
-				fmt.Println("found", a, b)
+				println("found", a, b)
 				break outer
 			;
 			if b > 15 do again outer
@@ -471,8 +461,8 @@ Main :: proc()
 	;
 	x := 0
 	for x < 3 do x += 1
-	fmt.Println(x)
-	for false do fmt.Println("never")
+	println(x)
+	for false do println("never")
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -487,29 +477,27 @@ Main :: proc()
 @(test)
 build_and_run_range_loops :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
-	for i in 1..=3 do fmt.Println(i)
-	for i in 0..<10 step 4 do fmt.Println("by four", i)
-	for i in 10..=0 step -3 do fmt.Println("down", i)
-	for i in 0..=10 step 3 do fmt.Println("three", i)
-	for i in 10..<0 do fmt.Println("never")
+	src := `Main :: proc()
+	for i in 1..=3 do println(i)
+	for i in 0..<10 step 4 do println("by four", i)
+	for i in 10..=0 step -3 do println("down", i)
+	for i in 0..=10 step 3 do println("three", i)
+	for i in 10..<0 do println("never")
 	// No wrapping around at the type's limits.
 	b: u8 = 253
-	for i in b..=255 do fmt.Println("u8", i)
+	for i in b..=255 do println("u8", i)
 	hi: u8 = 2
-	for i in hi..=0 step -1 do fmt.Println("u8 down", i)
+	for i in hi..=0 step -1 do println("u8 down", i)
 	big: i32 = 2147483646
-	for i in big..=2147483647 do fmt.Println("int", i)
+	for i in big..=2147483647 do println("int", i)
 	sum := 0
 	for i in 1..=100 do sum += i
-	fmt.Println("sum", sum)
+	println("sum", sum)
 	// again goes to the next step; break leaves.
 	for i in 0..<6
 		if i % 2 == 0 do again
 		if i > 4 do break
-		fmt.Println("odd", i)
+		println("odd", i)
 	;
 	// The bounds are worked out once.
 	n := 3
@@ -518,11 +506,11 @@ Main :: proc()
 		n = 10
 		passes += 1
 	;
-	fmt.Println("passes", passes)
+	println("passes", passes)
 	search: for a in 1..<20
 		for b in a..<20
 			if a * a + b * b == 13 * 13
-				fmt.Println("found", a, b)
+				println("found", a, b)
 				break search
 			;
 		;
@@ -542,27 +530,25 @@ Main :: proc()
 @(test)
 build_and_run_setup_declarations :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
+	src := `Main :: proc()
 	count := 12
 	if x := count * 2, x > 10
-		fmt.Println("x greater than 10:", x)
+		println("x greater than 10:", x)
 	else
-		fmt.Println("x not greater than 10")
+		println("x not greater than 10")
 	;
 	x := "x is free again"
-	fmt.Println(x)
+	println(x)
 	for i := 1, i < 100
 		i *= 3
 	;
-	fmt.Println("done")
-	if n := 3, n > 2 do fmt.Println("one line", n)
-	for limit :: 4, k in 0..<limit do fmt.Println("k", k)
+	println("done")
+	if n := 3, n > 2 do println("one line", n)
+	for limit :: 4, k in 0..<limit do println("k", k)
 	if false
-		fmt.Println("never")
+		println("never")
 	else if y := count - 2, y == 10
-		fmt.Println("else if setup", y)
+		println("else if setup", y)
 	;
 ;
 `
@@ -578,9 +564,7 @@ Main :: proc()
 @(test)
 build_and_run_parameters :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
+	src := `Main :: proc()
 	show("sum", 2, 3)
 	count_down(3)
 	small: u8 = 250
@@ -589,24 +573,24 @@ Main :: proc()
 ;
 
 show :: proc(label: string, a, b: int)
-	fmt.Println(label, a + b)
+	println(label, a + b)
 ;
 
 count_down :: proc(n: int)
 	if n == 0
-		fmt.Println("liftoff")
+		println("liftoff")
 	else
-		fmt.Println(n)
+		println(n)
 		count_down(n - 1)
 	;
 ;
 
 add_u8 :: proc(a, b: u8)
-	fmt.Println("u8 sum", a + b)
+	println("u8 sum", a + b)
 ;
 
 describe :: proc(f: f64, ok: bool, s: string)
-	fmt.Println(f, ok, s)
+	println(f, ok, s)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -621,13 +605,11 @@ describe :: proc(f: f64, ok: bool, s: string)
 @(test)
 build_and_run_results :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
-	fmt.Println("fact", fact(10))
-	fmt.Println("sign", sign(-4), sign(0), sign(9))
-	fmt.Println("first", first_over(20))
-	fmt.Println("half", half(7), small(), name() == "")
+	src := `Main :: proc()
+	println("fact", fact(10))
+	println("sign", sign(-4), sign(0), sign(9))
+	println("first", first_over(20))
+	println("half", half(7), small(), name() == "")
 	twice(5)
 	early(1)
 	early(-1)
@@ -669,13 +651,13 @@ name :: proc() -> string
 ;
 
 twice :: proc(n: int) -> int
-	fmt.Println("twice called")
+	println("twice called")
 	return n * 2
 ;
 
 early :: proc(n: int)
 	if n < 0 do return
-	fmt.Println("not early", n)
+	println("not early", n)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -690,14 +672,12 @@ early :: proc(n: int)
 @(test)
 build_and_run_expression_bodies :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
+	src := `Main :: proc()
 	Log("start")
 	show("square", square(12))
 	show("quad", quad(3))
-	fmt.Println("fib", Fib(10), "max", Max(3, 8), "half", half(5))
-	fmt.Println(greet("Ada"), is_big(50), Small())
+	println("fib", Fib(10), "max", Max(3, 8), "half", half(5))
+	println(greet("Ada"), is_big(50), Small())
 ;
 
 square :: proc(x: int) => x * x
@@ -708,8 +688,8 @@ half :: proc(n: int) => f64(n) / 2
 greet :: proc(name: string) => "hello " + name
 is_big :: proc(n: int) => n > 10
 Small :: proc() -> u8 => 255
-Log :: proc(s: string) => fmt.Println("log:", s)
-show :: proc(label: string, n: int) => fmt.Println(label, n)
+Log :: proc(s: string) => println("log:", s)
+show :: proc(label: string, n: int) => println(label, n)
 `
 	stdout, stderr, code, ok := run_program(t, src)
 	if !ok {
@@ -723,13 +703,11 @@ show :: proc(label: string, n: int) => fmt.Println(label, n)
 @(test)
 build_and_run_funcs :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-const Base := 10
+	src := `const Base := 10
 
 Main :: proc()
-	fmt.Println("gcd", gcd(48, 18), "digits", digits(12345), "sum", sum_to(100))
-	fmt.Println("clamp", clamp(-5, 0, Base), clamp(50, 0, Base), clamp(7, 0, Base))
+	println("gcd", gcd(48, 18), "digits", digits(12345), "sum", sum_to(100))
+	println("clamp", clamp(-5, 0, Base), clamp(50, 0, Base), clamp(7, 0, Base))
 ;
 
 gcd :: func(a, b: int) -> int => b == 0 ? a : gcd(b, a % b)
@@ -765,28 +743,26 @@ max_of :: func(a, b: int) => a > b ? a : b
 @(test)
 build_and_run_several_names :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
+	src := `Main :: proc()
 	a, b := 0, 1
 	for _ in 0..<10
 		a, b = b, a + b
 	;
-	fmt.Println("fib", a, b)
+	println("fib", a, b)
 	x, y, z := 1, "two", 3.5
-	fmt.Println(x, y, z)
+	println(x, y, z)
 	x, w := x + 10, x
-	fmt.Println(x, w)
+	println(x, w)
 	p, q: u8 = 250, 10
 	p, q = p + q, p - q
-	fmt.Println(p, q)
+	println(p, q)
 	_, last := 1, 2
 	_ = last
-	if lo, hi := 3, 7, lo < hi do fmt.Println("in order", lo, hi)
+	if lo, hi := 3, 7, lo < hi do println("in order", lo, hi)
 	for i, j := 0, 5, i < j
 		i += 1
 		j -= 1
-		fmt.Println(i, j)
+		println(i, j)
 	;
 ;
 `
@@ -802,25 +778,23 @@ Main :: proc()
 @(test)
 build_and_run_several_results :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
+	src := `Main :: proc()
 	q, r := divmod(17, 5)
-	fmt.Println("divmod", q, r)
+	println("divmod", q, r)
 	q, _ = divmod(-7, 2)
-	fmt.Println("q", q)
+	println("q", q)
 	lo, hi := order(9, 4)
-	fmt.Println("order", lo, hi)
+	println("order", lo, hi)
 	n, s, ok := info()
-	fmt.Println(n, s, ok)
+	println(n, s, ok)
 	a, b := pass(20, 6)
-	fmt.Println("pass", a, b)
+	println("pass", a, b)
 	c, d := quick(9, 2)
-	fmt.Println("quick", c, d)
+	println("quick", c, d)
 	divmod(1, 1)
-	if x, y := divmod(9, 3), y == 0 do fmt.Println("divides", x)
+	if x, y := divmod(9, 3), y == 0 do println("divides", x)
 	v1, v2, v3, v4, v5, v6, v7, v8, v9 := nine()
-	fmt.Println(v1, v2, v3, v4, v5, v6, v7, v8, v9)
+	println(v1, v2, v3, v4, v5, v6, v7, v8, v9)
 ;
 
 divmod :: proc(a, b: int) -> (int, int)
@@ -858,16 +832,14 @@ nine :: proc() -> (int, int, int, int, int, int, int, string, bool)
 @(test)
 build_and_run_named_results :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Main :: proc()
+	src := `Main :: proc()
 	q, r := divmod(17, 5)
-	fmt.Println("divmod", q, r)
-	fmt.Println("sum", sum_to(4))
+	println("divmod", q, r)
+	println("sum", sum_to(4))
 	name, ok := find(-1)
-	fmt.Println("missing", name == "", ok)
+	println("missing", name == "", ok)
 	name, ok = find(2)
-	fmt.Println("found", name, ok)
+	println("found", name, ok)
 ;
 
 divmod :: proc(a, b: int) -> (q, r: int)
@@ -900,9 +872,7 @@ find :: proc(id: int) -> (name: string, ok: bool)
 @(test)
 build_and_run_structs :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Date :: struct
+	src := `Date :: struct
 	Year, Month, Day: int
 ;
 
@@ -922,19 +892,19 @@ Main :: proc()
 	b := a
 	b.balance -= 200
 	b.Owner = "Sam"
-	fmt.Println(a.Owner, a.balance, b.Owner, b.balance)
-	fmt.Println(a.Opened.Year, a.Opened.Month, next_year(a.Opened).Year)
+	println(a.Owner, a.balance, b.Owner, b.balance)
+	println(a.Opened.Year, a.Opened.Month, next_year(a.Opened).Year)
 	show(b)
 	a = zero
-	fmt.Println(a.Owner == "", a.balance, a.Opened.Day)
+	println(a.Owner == "", a.balance, a.Opened.Day)
 	d, n := pair()
-	fmt.Println(d.Day, n)
+	println(d.Day, n)
 	d.Month, d.Day = d.Day, 1
-	fmt.Println(d.Month, d.Day)
+	println(d.Month, d.Day)
 	for i in 0..<3
 		e: Date
 		e.Day += i
-		fmt.Println(e.Day)
+		println(e.Day)
 	;
 ;
 
@@ -944,7 +914,7 @@ next_year :: func(d: Date) -> Date
 	return e
 ;
 
-show :: proc(a: Account) => fmt.Println(a.Owner, a.Opened.Day)
+show :: proc(a: Account) => println(a.Owner, a.Opened.Day)
 
 pair :: proc() -> (Date, int)
 	d: Date
@@ -965,9 +935,7 @@ pair :: proc() -> (Date, int)
 @(test)
 build_and_run_struct_literals :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Date :: struct
+	src := `Date :: struct
 	Year, Month, Day: int
 ;
 
@@ -979,21 +947,21 @@ Account :: struct
 
 Main :: proc()
 	a := Account{Owner = "Tausy", Opened = Date{2026, 12, 22}}
-	fmt.Println(a.Owner, a.Opened.Year, a.Opened.Day, a.balance)
+	println(a.Owner, a.Opened.Year, a.Opened.Day, a.balance)
 	b := Account{
 		Owner = "Sam",
 		balance = 100,
 	}
-	fmt.Println(b.Owner, b.Opened.Year, b.balance)
-	fmt.Println(Date{1, 2, 3}.Month, make(7).Day)
+	println(b.Owner, b.Opened.Year, b.balance)
+	println(Date{1, 2, 3}.Month, make(7).Day)
 	n := 1
 	d := Date{n, n + 1, n + 2}
 	n = 10
-	fmt.Println(d.Year, d.Month, d.Day)
+	println(d.Year, d.Month, d.Day)
 	d = Date{Day = d.Year, Year = d.Day}
-	fmt.Println(d.Year, d.Month, d.Day)
+	println(d.Year, d.Month, d.Day)
 	e := Date{}
-	fmt.Println(e.Year)
+	println(e.Year)
 ;
 
 make :: func(day: int) -> Date => Date{Day = day}
@@ -1011,9 +979,7 @@ make :: func(day: int) -> Date => Date{Day = day}
 @(test)
 build_and_run_literals_without_a_type :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Date :: struct
+	src := `Date :: struct
 	Year, Month, Day: int
 ;
 
@@ -1029,18 +995,18 @@ christmas :: func(year: int) -> Date
 	return {year, 12, 25}
 ;
 
-show :: proc(d: Date) => fmt.Println(d)
+show :: proc(d: Date) => println(d)
 
 Main :: proc()
 	a := NewAccount("Tausy", {2026, 12, 22})
-	fmt.Println(a)
+	println(a)
 	a.Opened = {Year = 2027}
 	show(a.Opened)
 	d: Date = {}
 	d = {d.Year + 1, d.Year + 2, d.Year + 3}
-	fmt.Println(d, d == {1, 2, 3}, christmas(2026) != {2026, 12, 25})
+	println(d, d == {1, 2, 3}, christmas(2026) != {2026, 12, 25})
 	b, c: Date = christmas(1), {Day = 9}
-	fmt.Println(b.Year, c.Day, true ? b : {})
+	println(b.Year, c.Day, true ? b : {})
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -1058,9 +1024,7 @@ Main :: proc()
 @(test)
 build_and_run_struct_equality :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Date :: struct
+	src := `Date :: struct
 	Year, Month, Day: int
 ;
 
@@ -1073,14 +1037,14 @@ Entry :: struct
 Main :: proc()
 	a := Entry{"rent", Date{2026, 12, 1}, 950}
 	b := a
-	fmt.Println(a == b, a != b)
+	println(a == b, a != b)
 	b.When.Day = 2
-	fmt.Println(a == b, a.When != b.When, a.Note == b.Note)
+	println(a == b, a.When != b.When, a.Note == b.Note)
 	empty: Entry
 	blank := Entry{Note = ""}
-	fmt.Println(empty == zero, empty == blank, a == zero)
+	println(empty == zero, empty == blank, a == zero)
 	nan := Entry{amount = 0.0 / zero_f64()}
-	fmt.Println(nan == nan)
+	println(nan == nan)
 ;
 
 zero_f64 :: func() -> f64 => 0
@@ -1099,9 +1063,7 @@ zero_f64 :: func() -> f64 => 0
 @(test)
 build_and_run_printing_structs :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Date :: struct
+	src := `Date :: struct
 	Year, Month, Day: int
 ;
 
@@ -1119,14 +1081,14 @@ Empty :: struct
 
 Main :: proc()
 	d := Date{2026, 12, 22}
-	fmt.Println(d)
-	fmt.Println("on", d, "!")
+	println(d)
+	println("on", d, "!")
 	e := Entry{"say \"hi\"\\ é\n\t\x01", d, 9.5, true, 200, -5000000000}
-	fmt.Println(e)
+	println(e)
 	blank: Entry
-	fmt.Println(blank)
+	println(blank)
 	x: Empty
-	fmt.Println(x, Empty{})
+	println(x, Empty{})
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -1147,9 +1109,7 @@ Main :: proc()
 @(test)
 build_and_run_methods :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Account :: struct
+	src := `Account :: struct
 	Owner:   string
 	balance: i64
 	count:   int
@@ -1180,18 +1140,18 @@ Bank :: struct
 Main :: proc()
 	a := Account{Owner = "Tausy"}
 	a.Deposit(10000)
-	fmt.Println(a.Withdraw(2500), a.Withdraw(1000000), a.Balance(), a.count)
+	println(a.Withdraw(2500), a.Withdraw(1000000), a.Balance(), a.count)
 	b := a.Copy()
 	b.Deposit(1)
-	fmt.Println(a.Balance(), b.Balance())
+	println(a.Balance(), b.Balance())
 	a.AddInterest(10)
-	fmt.Println(a.Balance())
-	fmt.Println(open("Sam").IsEmpty(), Account{balance = 5}.IsEmpty())
+	println(a.Balance())
+	println(open("Sam").IsEmpty(), Account{balance = 5}.IsEmpty())
 	k: Bank
 	k.spare.Deposit(7)
-	fmt.Println(k.main.Balance(), k.spare.Balance(), k.spare.count)
+	println(k.main.Balance(), k.spare.Balance(), k.spare.count)
 	frozen :: a
-	fmt.Println(frozen.Balance())
+	println(frozen.Balance())
 ;
 
 open :: proc(owner: string) -> Account => Account{Owner = owner}
@@ -1208,19 +1168,17 @@ open :: proc(owner: string) -> Account => Account{Owner = owner}
 @(test)
 methods_call_helpers :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Point :: struct
+	src := `Point :: struct
 	X, Y: int
 ;
 
-Point.Show :: proc(label: string) => fmt.Println(label, self)
+Point.Show :: proc(label: string) => println(label, self)
 Point.Div :: func(by: int) -> int => self.X / by
 
 Main :: proc()
 	p := Point{12, 23}
 	p.Show("point")
-	fmt.Println(p.Div(5))
+	println(p.Div(5))
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -1237,9 +1195,7 @@ Main :: proc()
 @(test)
 build_and_run_references :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Player :: struct
+	src := `Player :: struct
 	Name:   string
 	target: ^Player
 ;
@@ -1252,24 +1208,24 @@ Main :: proc()
 	a := NewPlayer("Tausy")
 	b := NewPlayer("Tausy")
 	c := a
-	fmt.Println(a == b, a == c, same(a, c), a != nil)
+	println(a == b, a == c, same(a, c), a != nil)
 
 	n: ^Player
-	fmt.Println(n == nil, n == zero, n == a)
+	println(n == nil, n == zero, n == a)
 	n = b
-	fmt.Println(n == b, n != nil)
+	println(n == b, n != nil)
 
 	// A struct holding references compares them by which value they
 	// point at.
 	x := Player{"x", a}
 	y := Player{"x", c}
 	z := Player{"x", b}
-	fmt.Println(x == y, x == z)
+	println(x == y, x == z)
 	x = {target = nil}
-	fmt.Println(x == zero)
+	println(x == zero)
 
 	boss :: new Player{Name = "Boss"}
-	fmt.Println(boss == boss, new Player{} == new Player{}, NewPlayer("x") != nil)
+	println(boss == boss, new Player{} == new Player{}, NewPlayer("x") != nil)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -1284,9 +1240,7 @@ Main :: proc()
 @(test)
 build_and_run_through_references :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Player :: struct
+	src := `Player :: struct
 	Name:   string
 	hp:     int
 	target: ^Player
@@ -1317,26 +1271,26 @@ Main :: proc()
 	b.target = a
 	a.Attack(30)
 	b.Attack(15)
-	fmt.Println(a.hp, b.hp, total(a, b))
+	println(a.hp, b.hp, total(a, b))
 
 	// Two references to the same player share it.
 	same := b
 	same.Hit(10)
 	same.hp += 1
-	fmt.Println(b.hp, a.target.hp, a.target.target.Name)
+	println(b.hp, a.target.hp, a.target.target.Name)
 
 	// ^ copies the player out, and can replace it.
 	snapshot := b^
 	b.Hit(100)
-	fmt.Println(snapshot.hp, b.hp, snapshot.Alive(), b.Alive())
+	println(snapshot.hp, b.hp, snapshot.Alive(), b.Alive())
 	b^ = snapshot
-	fmt.Println(b.hp, b^.hp, b^ == snapshot)
+	println(b.hp, b^.hp, b^ == snapshot)
 
 	// A :: reference always points at the same player, who can still change.
 	boss :: new Player{Name = "Boss", hp = 500}
 	boss.Hit(1)
 	rename(boss, "Big Boss")
-	fmt.Println(boss.Name, boss.hp, new Player{hp = 7}.hp)
+	println(boss.Name, boss.hp, new Player{hp = 7}.hp)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -1351,9 +1305,7 @@ Main :: proc()
 @(test)
 build_and_run_printing_references :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Pos :: struct
+	src := `Pos :: struct
 	X, Y: int
 ;
 
@@ -1367,15 +1319,15 @@ Main :: proc()
 	a := new Player{Name = "A \"the first\""}
 	b := new Player{Name = "B", pos = {1, 2}}
 	nobody: ^Player
-	fmt.Println(a)
-	fmt.Println(nobody, a.target)
+	println(a)
+	println(nobody, a.target)
 	// Two players that refer to each other: inside a value, a reference
 	// isn't followed.
 	a.target = b
 	b.target = a
-	fmt.Println(a)
-	fmt.Println(b^)
-	fmt.Println("count:", 3, b.target.target)
+	println(a)
+	println(b^)
+	println("count:", 3, b.target.target)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -1395,16 +1347,14 @@ count: 3 new Player{Name = "B", pos = Pos{X = 1, Y = 2}, target = new Player{...
 @(test)
 nil_reference_panics :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Player :: struct
+	src := `Player :: struct
 	hp: int
 ;
 
 Main :: proc()
 	p: ^Player
-	fmt.Println("before")
-	fmt.Println(p.hp)
+	println("before")
+	println(p.hp)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -1421,7 +1371,7 @@ division_by_zero_panics :: proc(t: ^testing.T) {
 	// The crash catch-all prints the error to stderr and exits with code 2
 	// (NIDO_DESIGN.md, "Error handling").
 	defer free_all(context.temp_allocator)
-	src := "import \"core:fmt\"\n\nMain :: proc()\n\tz := 0\n\tfmt.Println(\"before\")\n\tfmt.Println(1 / z)\n\tfmt.Println(\"after\")\n;\n"
+	src := "Main :: proc()\n\tz := 0\n\tprintln(\"before\")\n\tprintln(1 / z)\n\tprintln(\"after\")\n;\n"
 	stdout, stderr, code, ok := run_program(t, src)
 	if !ok {
 		return
@@ -1436,9 +1386,7 @@ division_by_zero_panics :: proc(t: ^testing.T) {
 @(test)
 build_and_run_runes :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-const First := 'a'
+	src := `const First := 'a'
 Letter := 'x'
 
 Key :: struct
@@ -1449,22 +1397,22 @@ Key :: struct
 Main :: proc()
 	r := 'k'
 	n := 3
-	fmt.Println(r, r + n, n + r, r - n, r - First, 'c' - 'a')
-	fmt.Println(shift('a', n), shift('Y', n), shift('é', n), shift('y', 26 - n))
+	println(r, r + n, n + r, r - n, r - First, 'c' - 'a')
+	println(shift('a', n), shift('Y', n), shift('é', n), shift('y', 26 - n))
 	r += n
 	r -= 1
 	Letter += 1
-	fmt.Println(r, Letter, 'm', "text", 5)
+	println(r, Letter, 'm', "text", 5)
 	bump(&r)
-	fmt.Println(r, r == 'n', r != 'n', r < 'z', r <= 'n', r > 'z', r >= 'o', First < 'b')
+	println(r, r == 'n', r != 'n', r < 'z', r <= 'n', r > 'z', r >= 'o', First < 'b')
 	k := Key{'q', 2}
 	k.letter += n
-	fmt.Println(k, k == Key{'t', 2}, k == Key{'u', 2}, k == zero)
-	fmt.Println(Key{'\'', 1}, Key{'"', 1}, Key{'\n', 1}, Key{'\\', 1}, Key{'\x01', 1}, Key{'😀', 1})
-	fmt.Println(int(r), u8(r), i64('é'), int('😀'), rune(n + 62), rune(u8(66)), rune(i64(0x1F600)))
-	fmt.Println(string(r) + "!", string('😀'), string(r) == "n", 'a' < r ? 'y' : 'n')
+	println(k, k == Key{'t', 2}, k == Key{'u', 2}, k == zero)
+	println(Key{'\'', 1}, Key{'"', 1}, Key{'\n', 1}, Key{'\\', 1}, Key{'\x01', 1}, Key{'😀', 1})
+	println(int(r), u8(r), i64('é'), int('😀'), rune(n + 62), rune(u8(66)), rune(i64(0x1F600)))
+	println(string(r) + "!", string('😀'), string(r) == "n", 'a' < r ? 'y' : 'n')
 	z: rune
-	fmt.Println(int(z), z == '\0')
+	println(int(z), z == '\0')
 ;
 
 bump :: proc(r: &rune)
@@ -1496,9 +1444,7 @@ n! 😀 true y
 @(test)
 build_and_run_loops_over_strings :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Name as distinct string
+	src := `Name as distinct string
 
 Person :: struct
 	name: string
@@ -1506,31 +1452,31 @@ Person :: struct
 
 Main :: proc()
 	for r, i in "Hi 😀é!"
-		fmt.Println(i, r)
+		println(i, r)
 	;
-	for _ in "" do fmt.Println("never")
+	for _ in "" do println("never")
 	p: Person
-	for _ in p.name do fmt.Println("never")
+	for _ in p.name do println("never")
 
 	s := "abcdef"
 	for r, i in s
 		s = "changed"
 		if r == 'b' do again
 		if i == 4 do break
-		fmt.Println(r, i)
+		println(r, i)
 	;
-	fmt.Println(s, count("a-b-c", '-'), first("é?"), int(first("")))
+	println(s, count("a-b-c", '-'), first("é?"), int(first("")))
 	outer: for a in Name("xy")
 		for b in twice("12")
 			if b == '2' do again outer
-			fmt.Println(string(a) + string(b))
+			println(string(a) + string(b))
 		;
 	;
-	for t := "go", r, i in t do fmt.Println(r, i, t)
+	for t := "go", r, i in t do println(r, i, t)
 ;
 
 twice :: proc(s: string) -> string
-	fmt.Println("once")
+	println("once")
 	return s + s
 ;
 
@@ -1553,8 +1499,7 @@ first :: func(s: string) -> rune
 @(test)
 build_and_run_loops_over_sequences :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	expect_output(t, {{"main.nido", `import "core:fmt"
-Player :: struct
+	expect_output(t, {{"main.nido", `Player :: struct
 	name: string
 	hp: int
 	scores: [*]int
@@ -1570,7 +1515,7 @@ add :: proc(n: &int, by: int)
 	n += by
 ;
 team :: proc() -> [*]string
-	fmt.Println("once")
+	println("once")
 	return {"x", "y"}
 ;
 total :: func(n: Node) -> int
@@ -1595,18 +1540,18 @@ Main :: proc()
 	for x, i in nums
 		if x == 2 do again
 		if i == 4 do break
-		fmt.Println(i, x)
+		println(i, x)
 	;
 	for &x, i in nums
 		if i == 0 do again
 		x *= 10
 		add(&x, i)
 	;
-	for x in nums[1:3] do fmt.Println(x)
-	for name in team() do fmt.Println(name)
-	for _ in [*]int{} do fmt.Println("never")
+	for x in nums[1:3] do println(x)
+	for name in team() do println(name)
+	for _ in [*]int{} do println("never")
 	none: []int
-	for _ in none do fmt.Println("never")
+	for _ in none do println("never")
 
 	players := [*]Player{{"Ana", 5, {1}}, {"Bo", 6, {2, 3}}}
 	for &p, i in players
@@ -1616,27 +1561,27 @@ Main :: proc()
 	;
 	kept: [*]int
 	for p in players
-		fmt.Println(p.name, p.hp, len(p.scores), p.scores[0])
+		println(p.name, p.hp, len(p.scores), p.scores[0])
 		kept = p.scores
 	;
 	kept[0] = 0
-	fmt.Println(players[1].scores[0])
+	println(players[1].scores[0])
 	for &p in players[1:] do p = Player{name = "Cy"}
-	fmt.Println(players[1].name)
+	println(players[1].name)
 
 	shared := new [*]int{1, 2}
 	for &x in shared do x += 1
-	for x in shared do fmt.Println(x)
+	for x in shared do println(x)
 	refs := []^Player{new Player{name = "Di"}}
 	for r in refs do r.hp = 3
-	for &r in refs do fmt.Println(r.name, r.hp)
+	for &r in refs do println(r.name, r.hp)
 	tree := Node{1, {{2, {{3, zero}}}, {4, zero}}}
 	for &n in tree.children do n.id += 10
-	fmt.Println(total(tree), doubled(nums[:2]), find(nums, 54))
+	println(total(tree), doubled(nums[:2]), find(nums, 54))
 	for &x in all do x += 1
 	for g := [*]int{5}, &x, i in g
 		x += i
-		fmt.Println(x, all[0])
+		println(x, all[0])
 	;
 	grid := [][]int{{1, 2}, {3}}
 	outer: for row in grid
@@ -1645,7 +1590,7 @@ Main :: proc()
 			n = 9
 		;
 	;
-	fmt.Println(grid[0][0], grid[0][1], grid[1][0])
+	println(grid[0][0], grid[0][1], grid[1][0])
 ;
 `}}, "0 1\n2 3\n3 4\n21\n32\nonce\nx\ny\nAna 15 2 101\nBo 16 3 102\n102\nCy\n2\n3\nDi 3\n30 44 4\n5 8\n9 2 9\n")
 }
@@ -1654,8 +1599,7 @@ Main :: proc()
 build_and_run_size_changes_in_loops :: proc(t: ^testing.T) {
 	// Leaving the loop after a change is fine, and so is a loop over `[:]`.
 	defer free_all(context.temp_allocator)
-	expect_output(t, {{"main.nido", `import "core:fmt"
-drop :: proc(s: &[*]int, want: int)
+	expect_output(t, {{"main.nido", `drop :: proc(s: &[*]int, want: int)
 	for x, i in s
 		if x == want
 			delete(&s, i)
@@ -1675,7 +1619,7 @@ Main :: proc()
 		if a[i] == 3 do delete(&a, i)
 		i -= 1
 	;
-	fmt.Println(len(a))
+	println(len(a))
 ;
 `}}, "4\n")
 }
@@ -1683,8 +1627,7 @@ Main :: proc()
 @(test)
 build_and_run_printing_sequences :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	expect_output(t, {{"main.nido", `import "core:fmt"
-import "geo"
+	expect_output(t, {{"main.nido", `import "geo"
 Meters as distinct f64
 Empty :: struct
 ;
@@ -1708,36 +1651,36 @@ Owner :: struct
 ;
 Main :: proc()
 	nums := []int{10, 20, 30}
-	fmt.Println(nums)
-	fmt.Println(nums[1:], nums[:0], len(nums))
-	fmt.Println([]string{"red", "say \"hi\""}, []rune("a'é"), []bool{true, false})
-	fmt.Println([]u8{255}, []f64{0.5, 2}, []Meters{1.5}, []u64{18446744073709551615})
+	println(nums)
+	println(nums[1:], nums[:0], len(nums))
+	println([]string{"red", "say \"hi\""}, []rune("a'é"), []bool{true, false})
+	println([]u8{255}, []f64{0.5, 2}, []Meters{1.5}, []u64{18446744073709551615})
 	a: [*]int
-	fmt.Println(a)
+	println(a)
 	append(&a, 1, 2)
-	fmt.Println(a, [*][]int{nums, {}, {1}}, []Empty{zero, zero})
-	fmt.Println(Bag{}, Bag{"b", {"x"}, {'y'}})
-	fmt.Println([*]Bag{{"c", {"x", "y"}, zero}})
-	fmt.Println([]geo.Pos{{1, 2}}, geo.Line{})
+	println(a, [*][]int{nums, {}, {1}}, []Empty{zero, zero})
+	println(Bag{}, Bag{"b", {"x"}, {'y'}})
+	println([*]Bag{{"c", {"x", "y"}, zero}})
+	println([]geo.Pos{{1, 2}}, geo.Line{})
 
 	shared := new [*]int{4, 5}
-	fmt.Println(shared)
-	fmt.Println(shared^, []^[*]int{shared, nil})
+	println(shared)
+	println(shared^, []^[*]int{shared, nil})
 	shared = nil
-	fmt.Println(shared)
-	fmt.Println([]^Bag{new Bag{}, nil}, new Owner{new Bag{}, new [*]int{1}, {zero}})
+	println(shared)
+	println([]^Bag{new Bag{}, nil}, new Owner{new Bag{}, new [*]int{1}, {zero}})
 
-	fmt.Println(Tree{1, {{2, {{3, zero}}}, {4, zero}}})
+	println(Tree{1, {{2, {{3, zero}}}, {4, zero}}})
 	nodes := []Node{{1, zero}, {2, zero}}
 	nodes[0].kids = nodes[1:]
-	fmt.Println(nodes)
+	println(nodes)
 	nodes[1].kids = nodes
-	fmt.Println(nodes)
-	fmt.Println(nodes[1])
+	println(nodes)
+	println(nodes[1])
 	list := [*]Node{{1, zero}}
 	list[0].kids = list[:]
-	fmt.Println(list)
-	fmt.Println(list, list)
+	println(list)
+	println(list, list)
 ;
 `}, {"geo/geo.nido", `
 Pos :: struct
@@ -1769,11 +1712,31 @@ Node{id = 2, kids = [Node{id = 1, kids = [Node{id = 2, kids = [...]}]}, Node{id 
 }
 
 @(test)
+build_and_run_print :: proc(t: ^testing.T) {
+	// `print` prints what `println` does, without a new line at the end.
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `len2 :: func(s: string) -> int => len(s)
+Main :: proc()
+	n := 5
+	print("Name: ")
+	print(n, "x", 2.5)
+	print("a", 1)
+	println()
+	print("")
+	print([]int{1, n})
+	println(" end", len2("ab"))
+	print("last")
+;
+`}}, "Name: 5 x 2.5a 1\n[1, 5] end 2\nlast")
+	// A name of your own hides the built-in one.
+	expect_output(t, {{"main.nido", "Main :: proc() => print(1)\nprint :: proc(n: int)\n\tprintln(\"mine\", n)\n;\n"}}, "mine 1\n")
+}
+
+@(test)
 build_and_run_slices_in_funcs :: proc(t: ^testing.T) {
 	// A `func` changes only memory it made, so the caller's never changes.
 	defer free_all(context.temp_allocator)
-	expect_output(t, {{"main.nido", `import "core:fmt"
-sorted :: func(nums: []int) -> []int
+	expect_output(t, {{"main.nido", `sorted :: func(nums: []int) -> []int
 	s := []int(nums)
 	for i in 1..<len(s)
 		for j in i..=1 step -1
@@ -1802,9 +1765,9 @@ evens :: func(nums: []int) -> [*]int
 ;
 Main :: proc()
 	nums := []int{4, 1, 3, 2}
-	fmt.Println(sorted(nums), nums)
-	fmt.Println(squares(4), squares(0), backwards("héllo"))
-	fmt.Println(evens(nums), nums)
+	println(sorted(nums), nums)
+	println(squares(4), squares(0), backwards("héllo"))
+	println(evens(nums), nums)
 ;
 `}}, "[1, 2, 3, 4] [4, 1, 3, 2]\n[0, 1, 4, 9] [] olléh\n[40, 20] [4, 1, 3, 2]\n")
 }
@@ -1822,7 +1785,7 @@ a_bad_rune_panics :: proc(t: ^testing.T) {
 		{"rune(n - 144704)", "`55296` doesn't fit in `rune`"},
 		{"r + 2147483647", "`2147483744` doesn't fit in `rune`"},
 	}) {
-		src := strings.concatenate({"import \"core:fmt\"\nMain :: proc()\n\tn := 200000\n\tr := 'a'\n\tfmt.Println(n, r)\n\tfmt.Println(", c.value, ")\n;\n"}, context.temp_allocator)
+		src := strings.concatenate({"Main :: proc()\n\tn := 200000\n\tr := 'a'\n\tprintln(n, r)\n\tprintln(", c.value, ")\n;\n"}, context.temp_allocator)
 		_, stderr, code, ok := run_program(t, src)
 		if ok {
 			want := strings.concatenate({"panic: System.OverflowException: ", c.want}, context.temp_allocator)
@@ -1851,11 +1814,10 @@ expect_problems :: proc(t: ^testing.T, files: []File, want: []string, loc := #ca
 build_and_run_several_files :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
-	// Each file uses names declared in the others, whichever comes first, and
-	// imports core:fmt under a name of its own.
+	// Each file uses names declared in the others, whichever comes first.
 	stdout, _, code, ok := run_files(t, {
-		{"a.nido", "import out \"core:fmt\"\n\nShow :: proc(p: Player)\n\tout.Println(p, p.Alive())\n;\n\nconst Start := Half * 2\n"},
-		{"main.nido", "import \"core:fmt\"\n\nMain :: proc()\n\tp := NewPlayer(\"Sam\")\n\tShow(p)\n\tp.Hit(200)\n\tShow(p)\n\tfmt.Println(Start)\n;\n"},
+		{"a.nido", "Show :: proc(p: Player)\n\tprintln(p, p.Alive())\n;\n\nconst Start := Half * 2\n"},
+		{"main.nido", "Main :: proc()\n\tp := NewPlayer(\"Sam\")\n\tShow(p)\n\tp.Hit(200)\n\tShow(p)\n\tprintln(Start)\n;\n"},
 		{"player.nido", "Player :: struct\n\tName: string\n\thp: HP\n;\n\nNewPlayer :: func(name: string) -> Player => {Name = name, hp = Start}\n\nHP as distinct int\n"},
 		{"rules.nido", "const Half := 50\n\nPlayer.Hit :: proc(n: HP)\n\tself.hp -= n\n;\n\nPlayer.Alive :: func -> bool => self.hp > 0\n"},
 	})
@@ -1890,10 +1852,10 @@ problems_in_several_files :: proc(t: ^testing.T) {
 		"/b.nido:1:1: error: `Main` is already declared",
 	})
 	// An import, and its alias, belong to their own file.
-	expect_problems(t, {{"a.nido", "import \"core:fmt\"\n" + MAIN}, {"b.nido", "f :: proc()\n\tfmt.Println(1)\n;\n"}}, {
-		"/b.nido:2:2: error: `fmt` is not declared",
+	expect_problems(t, {{"a.nido", "import \"ui\"\n" + MAIN}, {"b.nido", "f :: proc()\n\tui.Show()\n;\n"}, {"ui/u.nido", "Show :: proc()\n;\n"}}, {
+		"/b.nido:2:2: error: `ui` is not declared",
 	})
-	expect_problems(t, {{"a.nido", "import out \"core:fmt\"\n" + MAIN}, {"b.nido", "import \"core:fmt\"\nf :: proc()\n\tout.Println(1)\n;\n"}}, {
+	expect_problems(t, {{"a.nido", "import out \"ui\"\n" + MAIN}, {"b.nido", "import \"ui\"\nf :: proc()\n\tout.Show()\n;\n"}, {"ui/u.nido", "Show :: proc()\n;\n"}}, {
 		"/b.nido:3:2: error: `out` is not declared",
 	})
 	// `Main` can be in any file, so without one no file is named.
@@ -1907,9 +1869,7 @@ problems_in_several_files :: proc(t: ^testing.T) {
 @(test)
 build_and_run_globals :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-a := setup()
+	src := `a := setup()
 count := 0
 MaxHp := baseHp * 2
 baseHp :: 50
@@ -1961,7 +1921,7 @@ Pos.Up :: proc(n: int)
 norm :: func -> int => start.X + start.Y + baseHp
 
 Main :: proc()
-	fmt.Println(a, count, MaxHp, baseHp, boss, origin, q, r, last, kept, b)
+	println(a, count, MaxHp, baseHp, boss, origin, q, r, last, kept, b)
 	count += 2
 	count, q = q, count
 	move(&origin, 4)
@@ -1971,15 +1931,15 @@ Main :: proc()
 	total /= 2
 	limit += 1
 	name += "!"
-	fmt.Println(count, q, origin, start == origin, boss.hp, total, limit, name, never == "", norm())
+	println(count, q, origin, start == origin, boss.hp, total, limit, name, never == "", norm())
 	origin = start
 	count, z := 1, 2
 	count = 3
-	fmt.Println(origin, count, z)
+	println(origin, count, z)
 	show()
 ;
 
-show :: proc => fmt.Println(count)
+show :: proc => println(count)
 `
 	stdout, _, code, ok := run_program(t, src)
 	if !ok {
@@ -2000,7 +1960,7 @@ build_and_run_globals_across_files :: proc(t: ^testing.T) {
 	// The order depends on what each value uses, not on the files' order.
 	stdout, _, code, ok := run_files(t, {
 		{"a.nido", "Total := Base * 3\n"},
-		{"main.nido", "import \"core:fmt\"\n\nMain :: proc()\n\tfmt.Println(Total, Base)\n;\n"},
+		{"main.nido", "Main :: proc()\n\tprintln(Total, Base)\n;\n"},
 		{"z.nido", "Base := 14\n"},
 	})
 	if ok {
@@ -2113,9 +2073,7 @@ without_carriage_returns :: proc(s: string) -> string {
 @(test)
 build_and_run_lending :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Pos :: struct
+	src := `Pos :: struct
 	X, Y: int
 ;
 
@@ -2164,31 +2122,31 @@ Pos.Total :: func -> int => sum(&self)
 Main :: proc()
 	p := Pos{X = 1, Y = 2}
 	move(&p, 10, 20)
-	fmt.Println(p, sum(&p))
+	println(p, sum(&p))
 
 	b := Box{pos = {X = 5, Y = 5}, n = 95}
 	twice(&b.pos)
 	heal(&b.n, 10)
-	fmt.Println(b)
+	println(b)
 
 	r := new Box{n = 1}
 	move(&r.pos, 3, 4)
 	move(&r^.pos, 1, 1)
 	heal(&r^.n, 2)
-	fmt.Println(r)
+	println(r)
 
 	x, y := 1, 2
 	swap(&x, &y)
-	fmt.Println(x, y)
+	println(x, y)
 
 	by := 7
 	p.Shift(&by)
-	fmt.Println(p, by, p.Total())
+	println(p, by, p.Total())
 
 	p.Flip()
-	fmt.Println(p)
+	println(p)
 	reset(&p)
-	fmt.Println(p)
+	println(p)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -2203,9 +2161,7 @@ Main :: proc()
 @(test)
 build_and_run_zeroed_new :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Player :: struct
+	src := `Player :: struct
 	Name:   string
 	hp:     int
 	target: ^Player
@@ -2219,7 +2175,7 @@ Main :: proc()
 	p.target = blank()
 	p.target.hp = 5
 	q := new(Player)
-	fmt.Println(p, p.target, q == new(Player), p.target.hp, new(Player)^)
+	println(p, p.target, q == new(Player), p.target.hp, new(Player)^)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -2234,9 +2190,7 @@ Main :: proc()
 @(test)
 build_and_run_aliases :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-Score as int
+	src := `Score as int
 Ref as ^Spot
 Spot as Pos
 
@@ -2253,13 +2207,13 @@ double :: func(s: Score) -> Score => s * 2
 Main :: proc()
 	s: Score = 7
 	n: int = s + Bonus
-	fmt.Println(s, n, double(n), Score(2.9))
+	println(s, n, double(n), Score(2.9))
 
 	p := Spot{X = 1, Y = 2}
 	q: Pos = p
 	r: Ref = new(Spot)
 	r.X = p.Sum()
-	fmt.Println(p, q == p, r, r.Sum())
+	println(p, q == p, r, r.Sum())
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -2274,9 +2228,7 @@ Main :: proc()
 @(test)
 build_and_run_distinct_types :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	src := `import "core:fmt"
-
-HP as distinct int
+	src := `HP as distinct int
 Small as distinct u8
 Meters as distinct f64
 Name as distinct string
@@ -2309,34 +2261,34 @@ Main :: proc()
 	hp -= damage
 	hp = hp * 2 + 5
 	n := int(hp) + 1
-	fmt.Println(hp, n, -hp, hp % 7, hp << 1, hp > 0, hp == 145, hp == zero, Max - 1)
+	println(hp, n, -hp, hp % 7, hp << 1, hp > 0, hp == 145, hp == zero, Max - 1)
 
 	s: Small = 250
 	s += 10
 	m := Meters(n) / 2.5
-	fmt.Println(s, m, HP(m), f64(m) * 2)
+	println(s, m, HP(m), f64(m) * 2)
 
 	hp.Heal(3)
 	heal(&hp, 1000)
 	total: HP
 	for i in HP(1)..=4 do total += i
-	fmt.Println(hp, hp.Double(), total)
+	println(hp, hp.Double(), total)
 
 	name: Name = "Sam"
 	name = name + "!"
 	plain := string(name)
-	fmt.Println(name, name == "Sam!", "a" < name, name.Shout(), Name(plain) == name, plain)
+	println(name, name == "Sam!", "a" < name, name.Shout(), Name(plain) == name, plain)
 
 	p := Player{Name = "A", hp = 7, tag = "x"}
 	mine := Mine(p)
 	mine.hp += 1
 	back := Player(mine)
-	fmt.Println(mine, back, mine.Hp(), back == p, Mine(back) == mine)
+	println(mine, back, mine.Hp(), back == p, Mine(back) == mine)
 
 	r := new Mine{Name = "R"}
 	r.hp = r.Hp() + 2
 	a: Armor = 3
-	fmt.Println(r, HP(a) + hp, a)
+	println(r, HP(a) + hp, a)
 ;
 `
 	stdout, stderr, code, ok := run_program(t, src)
@@ -2371,8 +2323,7 @@ build_and_run_packages :: proc(t: ^testing.T) {
 	// Milestone 6's target program (COMPILER_DESIGN.md).
 	defer free_all(context.temp_allocator)
 	expect_output(t, {
-		{"main.nido", `import "core:fmt"
-import "combat"
+		{"main.nido", `import "combat"
 import "score"
 
 Main :: proc()
@@ -2383,9 +2334,9 @@ Main :: proc()
 	tausy.Attack(sam)
 	score.Record(tausy)
 	score.Record(sam)
-	fmt.Println(tausy.Name, tausy.HP(), sam.Name, sam.HP())
-	fmt.Println(combat.MaxHp, combat.Hits, score.Total)
-	fmt.Println(sam^)
+	println(tausy.Name, tausy.HP(), sam.Name, sam.HP())
+	println(combat.MaxHp, combat.Hits, score.Total)
+	println(sam^)
 ;
 `},
 		{"combat/player.nido", `Player :: struct
@@ -2428,8 +2379,7 @@ build_and_run_everything_from_a_package :: proc(t: ^testing.T) {
 	// the same name, and a local variable that hides an import.
 	defer free_all(context.temp_allocator)
 	expect_output(t, {
-		{"main.nido", `import "core:fmt"
-import "combat"
+		{"main.nido", `import "combat"
 import "combat/effects"
 import nu "net/utils"
 import su "str/utils"
@@ -2456,26 +2406,25 @@ Main :: proc()
 	p := new combat.Player{Name = "Sam", Burn = effects.Make(5), Heat = 1.5}
 	q := new(combat.Player)
 	z := combat.Player{}
-	fmt.Println(p, q, z == combat.Origin, combat.Origin)
+	println(p, q, z == combat.Origin, combat.Origin)
 	combat.Origin.Burn.Dmg = 9
 	combat.Origin.Name += "x"
 	combat.Origin.Burn.Tick()
 	combat.Start += 5
 	combat.Start, effects.Count = effects.Count, combat.Start
 	effects.Grow(&combat.Origin.Burn, &combat.Start)
-	fmt.Println(combat.Origin, combat.Start, effects.Count, K, g, h, h.Twice(), Mine(h), f())
+	println(combat.Origin, combat.Start, effects.Count, K, g, h, h.Twice(), Mine(h), f())
 	b, r := effects.Two()
 	b, n := show(p, &b)
-	fmt.Println(b, r, r^, n, effects.Heat(3) * 2, b == effects.Make(1), b != B{})
-	fmt.Println(Player{P = p^, R = p}, nu.T{1}, su.T{2}, Fighter{Name = "F"})
+	println(b, r, r^, n, effects.Heat(3) * 2, b == effects.Make(1), b != B{})
+	println(Player{P = p^, R = p}, nu.T{1}, su.T{2}, Fighter{Name = "F"})
 	combat.Origin = z
-	fmt.Println(combat.Origin == z, effects.Wet{Dmg = 1})
+	println(combat.Origin == z, effects.Wet{Dmg = 1})
 	combat := 5
-	fmt.Println(combat)
+	println(combat)
 ;
 `},
 		{"combat/c.nido", `import fx "combat/effects"
-import "core:fmt"
 Player :: struct
 	Name: string
 	Burn: fx.Burn
@@ -2484,11 +2433,10 @@ Player :: struct
 ;
 Origin: Player
 Start := fx.Log + 10
-Say :: proc() => fmt.Println("combat", fx.Count, Start)
+Say :: proc() => println("combat", fx.Count, Start)
 Burny as fx.Burn
 `},
-		{"combat/effects/e.nido", `import "core:fmt"
-Burn :: struct
+		{"combat/effects/e.nido", `Burn :: struct
 	Dmg: int
 	left: int
 ;
@@ -2499,7 +2447,7 @@ const Base := 7
 Log := log("effects")
 Count: int
 log :: proc(s: string) -> int
-	fmt.Println("init", s)
+	println("init", s)
 	Count += 1
 	return Count
 ;
@@ -2542,7 +2490,7 @@ true effects.Wet{Dmg = 1, left = 0}
 problems_with_names_from_packages :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	expect_problems(t, {
-		{"main.nido", "import \"core:fmt\"\n" +
+		{"main.nido", "" +
 			"import \"combat\"\n" +
 			"import au \"a/utils\"\n" +
 			"import bu \"b/utils\"\n" +
@@ -2569,13 +2517,13 @@ problems_with_names_from_packages :: proc(t: ^testing.T) {
 			";\n" +
 			"Main :: proc()\n" +
 			"\tp := combat.New()\n" +
-			"\tfmt.Println(p.hp, p.next.N, p.hide())\n" +
+			"\tprintln(p.hp, p.next.N, p.hide())\n" +
 			"\tp.hp = 3\n" +
 			"\tp.Heal(\"x\")\n" +
 			"\tp.Heal()\n" +
 			"\tp.Nope()\n" +
-			"\tfmt.Println(combat.Player{\"a\", 1, nil})\n" +
-			"\tfmt.Println(combat.Player{hp = 1})\n" +
+			"\tprintln(combat.Player{\"a\", 1, nil})\n" +
+			"\tprintln(combat.Player{hp = 1})\n" +
 			"\tcombat.Max = 3\n" +
 			"\tcombat.Lim += 3\n" +
 			"\tcombat.secret = 1\n" +
@@ -2583,7 +2531,7 @@ problems_with_names_from_packages :: proc(t: ^testing.T) {
 			"\tcombat.Hit()\n" +
 			"\tcombat.Hit = 3\n" +
 			"\tcombat = 3\n" +
-			"\tfmt.Println(combat, combat.Player, combat.Hit, combat.hidden(3), combat.Zip)\n" +
+			"\tprintln(combat, combat.Player, combat.Hit, combat.hidden(3), combat.Zip)\n" +
 			"\tcombat.Hits = \"s\"\n" +
 			"\tq: Player = p\n" +
 			"\tq = combat.Player{}\n" +
@@ -2594,9 +2542,8 @@ problems_with_names_from_packages :: proc(t: ^testing.T) {
 			"\ttake(&combat.Max)\n" +
 			"\ttake(&combat.Hits)\n" +
 			"\ttake(&combat.Lim)\n" +
-			"\tfmt.Print(1)\n" +
-			"\tfmt.Println = 3\n" +
-			"\tfmt.Println(combat.Bad)\n" +
+			"\tprintln = 3\n" +
+			"\tprintln(combat.Bad)\n" +
 			"\tcombat.Zip(3)\n" +
 			"\tnope.Zip(3)\n" +
 			"\tcombat.Combo.X = 3\n" +
@@ -2635,54 +2582,53 @@ problems_with_names_from_packages :: proc(t: ^testing.T) {
 		{"b/utils/u.nido", "T :: struct\n;\n"},
 	}, {
 		"/combat/c.nido:26:8: error: `foo` is not declared",
-		"/main.nido:8:4: error: `inner` is private to the package `combat`",
-		"/main.nido:9:4: error: `combat.Nope` is not declared",
-		"/main.nido:10:4: error: `nope` is not declared",
-		"/main.nido:11:4: error: expected a package before `.Foo`, got the type `Player`",
-		"/main.nido:12:4: error: expected a type, got the variable `combat.Hits`",
-		"/main.nido:13:4: error: expected a type, got the package `combat`",
-		"/main.nido:14:5: error: expected a type, got the proc `combat.Hit`",
-		"/main.nido:15:10: error: `combat.Foo` is not declared",
-		"/main.nido:16:1: error: the type `Combat` and the package `combat` have the same compiled name, `Prog.Combat`",
-		"/main.nido:18:6: error: expected a struct before `.X`, got an `int`",
-		"/main.nido:19:21: error: a `func` can only read immutable global data, got `combat.Hits`",
-		"/main.nido:20:21: error: `combat.Hit` is a `proc`, and a `func` can only call `func`s",
-		"/main.nido:22:1: error: `Q` is an alias, and methods can't be declared through an alias",
-		"/main.nido:24:1: error: expected a struct type before `.Go`, got the package `combat`",
-		"/main.nido:28:16: error: `hp` is private to the package `combat`",
-		"/main.nido:28:22: error: `next` is private to the package `combat`",
-		"/main.nido:28:32: error: `hide` is private to the package `combat`",
-		"/main.nido:29:4: error: `hp` is private to the package `combat`",
-		"/main.nido:30:9: error: expected an `int`, got a `string`",
-		"/main.nido:31:9: error: expected 1 argument to `combat.Player.Heal`, got none",
-		"/main.nido:32:4: error: `combat.Player` has no field or method `Nope`",
-		"/main.nido:33:28: error: `combat.Player` has private fields, so it can't be filled in by position outside the package `combat`",
-		"/main.nido:34:28: error: `hp` is private to the package `combat`",
-		"/main.nido:35:2: error: `combat.Max` can't be changed: it is declared with `::`",
-		"/main.nido:36:2: error: `combat.Lim` can't be changed: it is a `const`",
-		"/main.nido:37:2: error: `secret` is private to the package `combat`",
-		"/main.nido:38:2: error: `helper` is private to the package `combat`",
-		"/main.nido:39:13: error: expected 1 argument to `combat.Hit`, got none",
-		"/main.nido:40:2: error: expected a variable on the left of `=`, got the proc `combat.Hit`",
-		"/main.nido:41:2: error: expected a variable on the left of `=`, got the package `combat`",
-		"/main.nido:42:14: error: expected a value, got the package `combat`",
-		"/main.nido:42:22: error: expected a value, got the type `combat.Player`",
-		"/main.nido:42:37: error: expected a value, got the proc `combat.Hit`",
-		"/main.nido:42:49: error: `hidden` is private to the package `combat`",
-		"/main.nido:42:67: error: `combat.Zip` is not declared",
-		"/main.nido:43:16: error: expected an `int`, got a `string`",
-		"/main.nido:44:14: error: expected a `Player`, got a `combat.Player`",
-		"/main.nido:46:12: error: expected an `a/utils.T`, got a `b/utils.T`",
-		"/main.nido:47:14: error: expected an `int`, got a `combat.Player`",
-		"/main.nido:47:14: error: expected an `int`, got a `^combat.Player`",
-		"/main.nido:49:13: error: expected 3 values, got the 2 values of `combat.Pair`",
-		"/main.nido:50:8: error: `combat.Max` can't be passed by reference: it is declared with `::`",
-		"/main.nido:52:8: error: `combat.Lim` can't be passed by reference: it is a `const`",
-		"/main.nido:53:2: error: only `Println` from core:fmt is supported in this version of Nido",
-		"/main.nido:54:2: error: expected a variable on the left of `=`, got the proc `fmt.Println`",
-		"/main.nido:56:2: error: `combat.Zip` is not declared",
-		"/main.nido:57:2: error: `nope` is not declared",
-		"/main.nido:58:2: error: `combat.Combo` is not declared",
+		"/main.nido:7:4: error: `inner` is private to the package `combat`",
+		"/main.nido:8:4: error: `combat.Nope` is not declared",
+		"/main.nido:9:4: error: `nope` is not declared",
+		"/main.nido:10:4: error: expected a package before `.Foo`, got the type `Player`",
+		"/main.nido:11:4: error: expected a type, got the variable `combat.Hits`",
+		"/main.nido:12:4: error: expected a type, got the package `combat`",
+		"/main.nido:13:5: error: expected a type, got the proc `combat.Hit`",
+		"/main.nido:14:10: error: `combat.Foo` is not declared",
+		"/main.nido:15:1: error: the type `Combat` and the package `combat` have the same compiled name, `Prog.Combat`",
+		"/main.nido:17:6: error: expected a struct before `.X`, got an `int`",
+		"/main.nido:18:21: error: a `func` can only read immutable global data, got `combat.Hits`",
+		"/main.nido:19:21: error: `combat.Hit` is a `proc`, and a `func` can only call `func`s",
+		"/main.nido:21:1: error: `Q` is an alias, and methods can't be declared through an alias",
+		"/main.nido:23:1: error: expected a struct type before `.Go`, got the package `combat`",
+		"/main.nido:27:12: error: `hp` is private to the package `combat`",
+		"/main.nido:27:18: error: `next` is private to the package `combat`",
+		"/main.nido:27:28: error: `hide` is private to the package `combat`",
+		"/main.nido:28:4: error: `hp` is private to the package `combat`",
+		"/main.nido:29:9: error: expected an `int`, got a `string`",
+		"/main.nido:30:9: error: expected 1 argument to `combat.Player.Heal`, got none",
+		"/main.nido:31:4: error: `combat.Player` has no field or method `Nope`",
+		"/main.nido:32:24: error: `combat.Player` has private fields, so it can't be filled in by position outside the package `combat`",
+		"/main.nido:33:24: error: `hp` is private to the package `combat`",
+		"/main.nido:34:2: error: `combat.Max` can't be changed: it is declared with `::`",
+		"/main.nido:35:2: error: `combat.Lim` can't be changed: it is a `const`",
+		"/main.nido:36:2: error: `secret` is private to the package `combat`",
+		"/main.nido:37:2: error: `helper` is private to the package `combat`",
+		"/main.nido:38:13: error: expected 1 argument to `combat.Hit`, got none",
+		"/main.nido:39:2: error: expected a variable on the left of `=`, got the proc `combat.Hit`",
+		"/main.nido:40:2: error: expected a variable on the left of `=`, got the package `combat`",
+		"/main.nido:41:10: error: expected a value, got the package `combat`",
+		"/main.nido:41:18: error: expected a value, got the type `combat.Player`",
+		"/main.nido:41:33: error: expected a value, got the proc `combat.Hit`",
+		"/main.nido:41:45: error: `hidden` is private to the package `combat`",
+		"/main.nido:41:63: error: `combat.Zip` is not declared",
+		"/main.nido:42:16: error: expected an `int`, got a `string`",
+		"/main.nido:43:14: error: expected a `Player`, got a `combat.Player`",
+		"/main.nido:45:12: error: expected an `a/utils.T`, got a `b/utils.T`",
+		"/main.nido:46:14: error: expected an `int`, got a `combat.Player`",
+		"/main.nido:46:14: error: expected an `int`, got a `^combat.Player`",
+		"/main.nido:48:13: error: expected 3 values, got the 2 values of `combat.Pair`",
+		"/main.nido:49:8: error: `combat.Max` can't be passed by reference: it is declared with `::`",
+		"/main.nido:51:8: error: `combat.Lim` can't be passed by reference: it is a `const`",
+		"/main.nido:52:2: error: expected a variable on the left of `=`, got the proc `println`",
+		"/main.nido:54:2: error: `combat.Zip` is not declared",
+		"/main.nido:55:2: error: `nope` is not declared",
+		"/main.nido:56:2: error: `combat.Combo` is not declared",
 	})
 }
 
@@ -2703,7 +2649,7 @@ problems_with_imports :: proc(t: ^testing.T) {
 	})
 	// Collections come later.
 	expect_problems(t, {{"main.nido", "import \"github:tausy/mylib\"\nMain :: proc()\n;\n"}}, {
-		"/main.nido:1:1: error: only `core:fmt` and the project's own folders can be imported in this version of Nido",
+		"/main.nido:1:1: error: only the project's own folders can be imported in this version of Nido",
 	})
 	// Cycles, at the import that closes them, along with syntax errors.
 	expect_problems(t, {{"main.nido", "import \"ui\"\nMain :: proc()\n;\n"}, {"ui/u.nido", "import \"net\"\nBad :=\n"}, {"net/n.nido", "import \"ui\"\nimport \"net\"\n"}}, {
@@ -2716,7 +2662,7 @@ problems_with_imports :: proc(t: ^testing.T) {
 		"/main.nido:2:8: error: the packages `ui` and `Ui` have the same compiled name, `Prog.Ui`",
 	})
 	// An import's name must be free.
-	expect_problems(t, {{"main.nido", "import \"ui\"\nimport \"ui\"\nimport _ \"ui\"\nimport x \"ui\"\nimport x \"core:fmt\"\nimport \"score\"\nMain :: proc()\n;\n"}, {"b.nido", "score := 1\n"}, {"ui/u.nido", ""}, {"score/s.nido", ""}}, {
+	expect_problems(t, {{"main.nido", "import \"ui\"\nimport \"ui\"\nimport _ \"ui\"\nimport x \"ui\"\nimport x \"ui\"\nimport \"score\"\nMain :: proc()\n;\n"}, {"b.nido", "score := 1\n"}, {"ui/u.nido", ""}, {"score/s.nido", ""}}, {
 		"/main.nido:2:8: error: the import `ui` has the same name as another import in this file",
 		"/main.nido:3:8: error: an import can't be named `_`",
 		"/main.nido:5:8: error: the import `x` has the same name as another import in this file",
@@ -2740,8 +2686,7 @@ build_and_run_printing_across_packages :: proc(t: ^testing.T) {
 	// another package's struct.
 	defer free_all(context.temp_allocator)
 	expect_output(t, {
-		{"main.nido", `import "core:fmt"
-import k "combat"
+		{"main.nido", `import k "combat"
 import "ui"
 
 Hero as distinct k.Player
@@ -2764,16 +2709,16 @@ g: Hero
 Main :: proc()
 	p := k.New("Sam")
 	h := Hero(p)
-	fmt.Println(p, h)
+	println(p, h)
 	ui.Show(p)
 	h.Rename("Max")
-	fmt.Println(h.Loud(), h == Hero(p), h != Hero(p), g == Hero{}, k.Player(h).HP())
-	fmt.Println(Champ(h), Boss(k.AsElite(p)), k.AsElite(p).Rank(), Champ(p) == Champ(Hero(p)))
+	println(h.Loud(), h == Hero(p), h != Hero(p), g == Hero{}, k.Player(h).HP())
+	println(Champ(h), Boss(k.AsElite(p)), k.AsElite(p).Rank(), Champ(p) == Champ(Hero(p)))
 	t := Team{A = h, P = {1, 2}, R = new k.Player{Name = "R"}, Q = new Hero{Name = "Q"}}
-	fmt.Println(t, t.R, t.Q, t.E, Team{})
-	fmt.Println(Place{3, 4}, Place(t.P) == Place{1, 2}, new Place{X = 1})
+	println(t, t.R, t.Q, t.E, Team{})
+	println(Place{3, 4}, Place(t.P) == Place{1, 2}, new Place{X = 1})
 	r: ^k.Pos
-	fmt.Println(r)
+	println(r)
 ;
 `},
 		{"combat/c.nido", `Player :: struct
@@ -2798,10 +2743,9 @@ Elite.Rank :: func -> int => self.hp / 10
 New :: func(n: string) -> Player => {Name = n, hp = 50, lvl = 3}
 AsElite :: func(p: Player) -> Elite => Elite(p)
 `},
-		{"ui/u.nido", `import "core:fmt"
-import c "combat"
+		{"ui/u.nido", `import c "combat"
 Show :: proc(p: c.Player)
-	fmt.Println("ui", p, new c.Pos{1, 2}, c.Empty{})
+	println("ui", p, new c.Pos{1, 2}, c.Empty{})
 ;
 `},
 	}, `combat.Player{Name = "Sam", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3} Hero{Name = "Sam", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3}
@@ -2821,8 +2765,7 @@ build_and_run_distinct_types_across_packages :: proc(t: ^testing.T) {
 	// conversions.
 	defer free_all(context.temp_allocator)
 	expect_output(t, {
-		{"main.nido", `import "core:fmt"
-import "combat"
+		{"main.nido", `import "combat"
 import "combat/fx"
 Crit as distinct combat.Hit
 Crit.Dmg3 :: func -> int => self.Dmg * 3
@@ -2830,10 +2773,10 @@ Tag as distinct combat.Name
 G := Crit(fx.Seven)
 H :: combat.Hit(G)
 Main :: proc()
-	fmt.Println(G, H, G.Dmg3(), H.Dmg2(), fx.Burn(G) == fx.Seven, new Crit{Dmg = 1})
+	println(G, H, G.Dmg3(), H.Dmg2(), fx.Burn(G) == fx.Seven, new Crit{Dmg = 1})
 	c := Crit(combat.Make(4))
 	c.Dmg += 1
-	fmt.Println(c, c == Crit{Dmg = 5}, Tag("x") + "y", combat.Name(Tag("q")))
+	println(c, c == Crit{Dmg = 5}, Tag("x") + "y", combat.Name(Tag("q")))
 ;
 `},
 		{"combat/c.nido", `import "combat/fx"
@@ -2950,22 +2893,25 @@ AsElite :: func(p: Player) -> Elite => Elite(p)
 warnings_do_not_stop_a_build :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	files := []File{
-		{"main.nido", "import \"core:fmt\"\nimport \"combat\"\nimport s \"score\"\n\nMain :: proc()\n\tint := 1\n\tfmt.Println(\"ok\", combat.Max)\n;\n"},
-		{"combat/c.nido", "import \"core:fmt\"\nMax := 5\n"},
+		{"main.nido", "import \"combat\"\nimport s \"score\"\n\nMain :: proc()\n\tint := 1\n\tprintln(\"ok\", combat.Max)\n;\n"},
+		{"combat/c.nido", "import \"score\"\nP :: struct\n\tX: int\n;\nMax := 5\nf :: proc()\n\tscore := P{}\n\tscore.X = 1\n;\n"},
 		{"score/s.nido", ""},
 	}
 	// By package, then position, whichever check they come from.
 	expect_problems(t, files, {
-		"/combat/c.nido:1:8: warning: `fmt` is imported but never used",
-		"/main.nido:3:8: warning: `s` is imported but never used",
-		"/main.nido:6:2: warning: `int` hides the built-in type of the same name",
-		"/main.nido:6:2: warning: `int` is declared but never read",
+		"/combat/c.nido:1:8: warning: `score` is imported but never used",
+		"/main.nido:2:8: warning: `s` is imported but never used",
+		"/main.nido:5:2: warning: `int` hides the built-in type of the same name",
+		"/main.nido:5:2: warning: `int` is declared but never read",
 	})
 	expect_output(t, files, "ok 5\n")
+	expect_problems(t, {{"main.nido", "import int \"score\"\nMain :: proc()\n\tint.F()\n;\n"}, {"score/s.nido", "F :: proc()\n;\n"}}, {
+		"/main.nido:1:8: warning: `int` hides the built-in type of the same name",
+	})
 	// With an error, only what may explain it is reported.
-	expect_problems(t, {{"main.nido", "import \"core:fmt\"\nMain :: proc()\n\tint := 1\n\tx: int = 2\n;\n"}}, {
-		"/main.nido:3:2: warning: `int` hides the built-in type of the same name",
-		"/main.nido:4:5: error: expected a type, got the variable `int`",
+	expect_problems(t, {{"main.nido", "Main :: proc()\n\tint := 1\n\tx: int = 2\n;\n"}}, {
+		"/main.nido:2:2: warning: `int` hides the built-in type of the same name",
+		"/main.nido:3:5: error: expected a type, got the variable `int`",
 	})
 }
 
@@ -2992,7 +2938,7 @@ methods_named_like_a_hidden_field :: proc(t: ^testing.T) {
 	COMBAT :: "Player :: struct\n\tName: string\n\thp: int\n;\nNew :: func() -> Player => {\"Sam\", 7}\nPlayer.HP :: func -> int => self.hp\n"
 	HERO :: "import \"combat\"\nHero as distinct combat.Player\nHero.hp :: func -> int => combat.Player(self).HP() * 10\n"
 	expect_output(t, {
-		{"main.nido", "import \"core:fmt\"\nimport \"combat\"\nMain :: proc()\n\th := Hero(combat.New())\n\tr := new Hero{}\n\tr^ = h\n\tfmt.Println(h.hp(), r.hp(), h, combat.Player(h).HP())\n;\n"},
+		{"main.nido", "import \"combat\"\nMain :: proc()\n\th := Hero(combat.New())\n\tr := new Hero{}\n\tr^ = h\n\tprintln(h.hp(), r.hp(), h, combat.Player(h).HP())\n;\n"},
 		{"hero.nido", HERO},
 		{"combat/c.nido", COMBAT},
 	}, "70 70 Hero{Name = \"Sam\", hp = 7} 7\n")
@@ -3026,9 +2972,7 @@ methods_named_like_a_hidden_field :: proc(t: ^testing.T) {
 @(test)
 build_and_run_slices :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	expect_output(t, {{"main.nido", `import "core:fmt"
-
-Pos :: struct
+	expect_output(t, {{"main.nido", `Pos :: struct
 	X: int
 	Y: int
 ;
@@ -3055,7 +2999,7 @@ sum :: func(s: []int, n: int) -> int
 	return t
 ;
 index :: proc() -> int
-	fmt.Println("index")
+	println("index")
 	return 1
 ;
 pair :: proc() -> (int, int)
@@ -3068,39 +3012,39 @@ Main :: proc()
 	s := []int{1, 2, 3}
 	t := s
 	t[0] = 10
-	fmt.Println(s[0], len(s), sum(s, len(s)))
+	println(s[0], len(s), sum(s, len(s)))
 	s[index()] += 5
-	fmt.Println(s[1])
+	println(s[1])
 	s[0], s[2] = s[2], s[0]
-	fmt.Println(s[0], s[2])
+	println(s[0], s[2])
 	i := 0
 	i, s[i] = 1, 42
-	fmt.Println(i, s[0], s[1])
+	println(i, s[0], s[1])
 	i, s[i] = pair()
-	fmt.Println(i, s[1])
+	println(i, s[1])
 	ps := []Pos{{1, 2}, {X = 3}, zero}
 	ps[1].Move(4)
 	ps[2].Y = 9
 	bump(&ps[2].X)
 	bump(&s[2])
-	fmt.Println(ps[0], ps[1], ps[2], ps[1].Sum(), s[2])
+	println(ps[0], ps[1], ps[2], ps[1].Sum(), s[2])
 	r := []^Pos{new {1, 1}, nil}
 	r[0].X = 5
 	r[0].Move(1)
-	fmt.Println(r[0], r[1], r[1] == nil)
+	println(r[0], r[1], r[1] == nil)
 	e: []string
-	fmt.Println(e == zero, s != zero, zero == s, len(e), len([]int{}), []int{} == zero)
+	println(e == zero, s != zero, zero == s, len(e), len([]int{}), []int{} == zero)
 	w := make([]string, 2)
 	w[1] += "hi"
-	fmt.Println(w[0] == "", w[1], len(w[0]), len("Café"))
+	println(w[0] == "", w[1], len(w[0]), len("Café"))
 	h := make([]HP, 2)
 	h[1] += 3
-	fmt.Println(h[1], h[0] == 0)
+	println(h[1], h[0] == 0)
 	n := Node{1, {{2, zero}, {3, {{4, {}}}}}}
 	n.children[1].children[0].n += 1
-	fmt.Println(n.children[1].children[0].n, len(n.children))
+	println(n.children[1].children[0].n, len(n.children))
 	grid[1][0] = 30
-	fmt.Println(grid[1][0], grid[0][1])
+	println(grid[1][0], grid[0][1])
 	a: Ints = {5}
 	b := make(Ints, 2)
 	rs := []rune{'a', 'b'}
@@ -3109,10 +3053,10 @@ Main :: proc()
 	bs := []u8{250}
 	bs[0] += 10
 	at: u8 = 0
-	fmt.Println(a[0], b[1], rs[0], rs[0] == rs[1], fs[1], bs[at])
+	println(a[0], b[1], rs[0], rs[0] == rs[1], fs[1], bs[at])
 	for j in 0..<2
 		z: []int
-		fmt.Println(len(z))
+		println(len(z))
 		z = make([]int, j + 1)
 	;
 ;
@@ -3140,8 +3084,7 @@ structs_inside_themselves_through_slices :: proc(t: ^testing.T) {
 	// .NET can't load a `Bag` of `Item`s that each hold a `Bag` if their
 	// fields name each other's types through a generic one.
 	defer free_all(context.temp_allocator)
-	expect_output(t, {{"main.nido", `import "core:fmt"
-Bag :: struct
+	expect_output(t, {{"main.nido", `Bag :: struct
 	name: string
 	items: []Item
 ;
@@ -3164,20 +3107,20 @@ Bag.Fill :: proc(n: int)
 Main :: proc()
 	b: Bag = {"b", {{n = 1}}}
 	set(&b.items)
-	fmt.Println(len(b.items), b.items[1].n, b.items[1].bag.name, b.items[1].bag.items[0].n)
+	println(len(b.items), b.items[1].n, b.items[1].bag.name, b.items[1].bag.items[0].n)
 	b.items[0].bag.Fill(3)
 	b.items[0].bag.items[2].n += 5
-	fmt.Println(len(b.items[0].bag.items), b.items[0].bag.items[2].n)
+	println(len(b.items[0].bag.items), b.items[0].bag.items[2].n)
 	c := Case(b)
 	c.items[0].n = 77
-	fmt.Println(b.items[0].n, c.name, c.items == zero, b.items[1].bag.items[0].bag.items == zero)
+	println(b.items[0].n, c.name, c.items == zero, b.items[1].bag.items[0].bag.items == zero)
 	b.items, c.items = c.items, {}
-	fmt.Println(len(b.items), len(c.items))
+	println(len(b.items), len(c.items))
 	d := new Deep{kids = {{{n = 1}, {n = 2}}, {}}, n = 3}
 	d.refs = {d}
 	d.refs[0].refs[0].kids[0][1].n = 50
 	k := d.kids
-	fmt.Println(k[0][1].n, len(k), len(k[1]))
+	println(k[0][1].n, len(k), len(k[1]))
 ;
 `}}, `2 4 in 9
 3 5
@@ -3192,7 +3135,7 @@ slices_across_packages :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	COMBAT :: "Player :: struct\n\tName: string\n\thp: int\n;\nTeam :: func() -> []Player => {{\"Sam\", 7}, {\"Tausy\", 9}}\nHeal :: proc(team: []Player)\n\tteam[1].hp += 1\n;\nPlayer.HP :: func -> int => self.hp\n"
 	expect_output(t, {
-		{"main.nido", "import \"core:fmt\"\nimport \"combat\"\nMain :: proc()\n\tteam := combat.Team()\n\tcombat.Heal(team)\n\tfmt.Println(team[1].Name, team[1].HP(), len([]combat.Player{zero}))\n;\n"},
+		{"main.nido", "import \"combat\"\nMain :: proc()\n\tteam := combat.Team()\n\tcombat.Heal(team)\n\tprintln(team[1].Name, team[1].HP(), len([]combat.Player{zero}))\n;\n"},
 		{"combat/c.nido", COMBAT},
 	}, "Tausy 10 1\n")
 	expect_problems(t, {
@@ -3251,14 +3194,13 @@ slice_panics :: proc(t: ^testing.T) {
 assigning_several_works_out_places_first :: proc(t: ^testing.T) {
 	// `p.X` is the old `p`'s, and `s[i]` is at the old `i`.
 	defer free_all(context.temp_allocator)
-	expect_output(t, {{"main.nido", "import \"core:fmt\"\nPos :: struct\n\tX: int\n;\nMain :: proc()\n\tp := new Pos{1}\n\told := p\n\tp, p.X = new Pos{2}, 9\n\tfmt.Println(old.X, p.X)\n\ts := []int{0, 0}\n\ti := 0\n\ti, s[i], s[i + 1] = 1, 5, 6\n\tfmt.Println(i, s[0], s[1])\n;\n"}}, "9 2\n1 5 6\n")
+	expect_output(t, {{"main.nido", "Pos :: struct\n\tX: int\n;\nMain :: proc()\n\tp := new Pos{1}\n\told := p\n\tp, p.X = new Pos{2}, 9\n\tprintln(old.X, p.X)\n\ts := []int{0, 0}\n\ti := 0\n\ti, s[i], s[i + 1] = 1, 5, 6\n\tprintln(i, s[0], s[1])\n;\n"}}, "9 2\n1 5 6\n")
 }
 
 @(test)
 build_and_run_slicing_and_copies :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	expect_output(t, {{"main.nido", `import "core:fmt"
-Name as distinct string
+	expect_output(t, {{"main.nido", `Name as distinct string
 Ints as []int
 Pos :: struct
 	X: int
@@ -3279,47 +3221,47 @@ reversed :: func(text: string) -> string
 	return string(r[1:]) + string(r[0])
 ;
 say :: proc(n: int) -> int
-	fmt.Println("say", n)
+	println("say", n)
 	return n
 ;
 Main :: proc()
 	s := []int{1, 2, 3, 4, 5}
 	mid := s[1:4]
 	mid[0] = 20
-	fmt.Println(s[1], len(mid), mid[2], len(s[:2]), len(s[2:]), len(s[:]), sum(s))
+	println(s[1], len(mid), mid[2], len(s[:2]), len(s[2:]), len(s[:]), sum(s))
 	inner := mid[1:][1:2]
 	inner[0] += 100
-	fmt.Println(s[3], len(inner), s[3:3] == zero, s[5:] == zero, last(s[:2]), size(s), len(fresh(3)))
+	println(s[3], len(inner), s[3:3] == zero, s[5:] == zero, last(s[:2]), size(s), len(fresh(3)))
 	c := []int(s)
 	d := Ints(mid)
 	c[0], d[0] = 7, 8
-	fmt.Println(s[0], s[1], c[0], d[0], len(d))
+	println(s[0], s[1], c[0], d[0], len(d))
 	e: []int
-	fmt.Println(len(e[:]), len(e[0:0]), []int(e) == zero, len([]int(s[2:4])), []int(s[2:4])[1])
+	println(len(e[:]), len(e[0:0]), []int(e) == zero, len([]int(s[2:4])), []int(s[2:4])[1])
 	r := []rune("Café 😀!")
-	fmt.Println(len(r), r[3], r[5], len("😀"), string(r), string(r[4:6]), string(r[:0]) == "")
+	println(len(r), r[3], r[5], len("😀"), string(r), string(r[4:6]), string(r[:0]) == "")
 	r[3] = 'e'
 	t := string(r)
-	fmt.Println(t, t == "Cafe 😀!", reversed("né"))
+	println(t, t == "Cafe 😀!", reversed("né"))
 	n := Name(r[:4])
-	fmt.Println(n, len([]rune(n)), []rune("") == zero)
+	println(n, len([]rune(n)), []rune("") == zero)
 	z: string
-	fmt.Println(len([]rune(z)))
+	println(len([]rune(z)))
 	u: u64 = 2
 	b: u8 = 1
-	fmt.Println(len(s[b:u]))
-	fmt.Println(len(s[say(1):say(3)]))
+	println(len(s[b:u]))
+	println(len(s[say(1):say(3)]))
 	ps := []^Pos{new {1}}
 	qs := []^Pos(ps)
 	qs[0].X = 9
-	fmt.Println(ps[0].X)
+	println(ps[0].X)
 	v := []Pos{{1}, {2}}
 	w := []Pos(v[1:])
 	w[0].X = 5
-	fmt.Println(v[1].X, w[0].X)
+	println(v[1].X, w[0].X)
 	k: Tree = {{{zero, 1}, {zero, 2}}, 0}
 	k.kids = k.kids[1:]
-	fmt.Println(k.kids[0].n, len([]Tree(k.kids)))
+	println(k.kids[0].n, len([]Tree(k.kids)))
 ;
 `}}, `20 3 4 2 3 5 33
 104 1 true true 20 5 3
@@ -3344,8 +3286,7 @@ say 3
 @(test)
 build_and_run_lists :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	expect_output(t, {{"main.nido", `import "core:fmt"
-Pos :: struct
+	expect_output(t, {{"main.nido", `Pos :: struct
 	X: int
 ;
 Bag :: struct
@@ -3404,48 +3345,48 @@ Start :: [*]int{7, 8}
 
 Main :: proc()
 	a: [*]int
-	fmt.Println(len(a), a == zero)
+	println(len(a), a == zero)
 	for i in 0..<10 do append(&a, i)
 	append(&a, 10, 11)
 	append(&a, ..[]int{12, 13})
 	append(&a, ..a)
-	fmt.Println(len(a), a[13], a[27], pop(&a), len(a))
+	println(len(a), a[13], a[27], pop(&a), len(a))
 	delete(&a, 0)
-	fmt.Println(a[0], len(a), sum(a[:]), sum(a[1:3]), count(a))
+	println(a[0], len(a), sum(a[:]), sum(a[1:3]), count(a))
 	clear(&a)
-	fmt.Println(len(a), a == zero)
+	println(len(a), a == zero)
 
 	// A value: copied when stored.
 	b := [*]int{1, 2, 3}
 	c := b
 	c[0] = 100
 	append(&c, 4)
-	fmt.Println(b[0], c[0], len(b), len(c), b == c, b == [*]int{1, 2, 3}, b != c)
+	println(b[0], c[0], len(b), len(c), b == c, b == [*]int{1, 2, 3}, b != c)
 	s := b[:]
 	s[1] = 20
-	fmt.Println(b[1])
+	println(b[1])
 	x: Bag = {"x", b}
 	b[2] = 30
 	y := x
 	y.Add(9)
 	y.items[0] = 50
-	fmt.Println(x.items[0], x.items[2], len(x.items), y.items[0], len(y.items), x == y, x == Bag{"x", {1, 20, 3}})
+	println(x.items[0], x.items[2], len(x.items), y.items[0], len(y.items), x == y, x == Bag{"x", {1, 20, 3}})
 	z := Case(y)
 	z.items[0] = 1
 	w := y.Items()
 	w[0] = 2
 	v := same(b)
 	v[0] = 3
-	fmt.Println(y.items[0], b[0])
+	println(y.items[0], b[0])
 	m := Main_{y}
 	m.bag.items[0] = 4
-	fmt.Println(y.items[0], m.bag.items[0])
+	println(y.items[0], m.bag.items[0])
 	p, q := twice()
 	p[0] = 2
-	fmt.Println(p[0], q[0], len(named()), named()[0])
+	println(p[0], q[0], len(named()), named()[0])
 	b, c = c, b
 	b[1] = -5
-	fmt.Println(b[0], b[1], c[0], c[1])
+	println(b[0], b[1], c[0], c[1])
 
 	// Lists in lists.
 	g := [*][*]int{{1}, {2, 3}}
@@ -3454,60 +3395,60 @@ Main :: proc()
 	append(&h[0], 5)
 	row := g[1]
 	row[0] = 7
-	fmt.Println(g[1][0], h[1][0], len(g[0]), len(h[0]), g == h, g == [*][*]int{{1}, {2, 3}})
+	println(g[1][0], h[1][0], len(g[0]), len(h[0]), g == h, g == [*][*]int{{1}, {2, 3}})
 	append(&g, row, g[0])
 	append(&g, ..g[:1])
 	row[0] = 8
 	g[0][0] = 11
-	fmt.Println(g[2][0], g[3][0], g[4][0], len(g))
+	println(g[2][0], g[3][0], g[4][0], len(g))
 	sl := [][*]int(g)
 	sl[0][0] = 12
-	fmt.Println(g[0][0], sl[0][0])
+	println(g[0][0], sl[0][0])
 	ps := [*]Bag{x, x}
 	ps[0].Add(1)
 	ps[0].items[0] = 60
 	qs := ps
 	qs[0].items[0] = 61
-	fmt.Println(x.items[0], ps[0].items[0], ps[1].items[0], qs[0].items[0], ps == qs)
+	println(x.items[0], ps[0].items[0], ps[1].items[0], qs[0].items[0], ps == qs)
 
 	// Elements that move while a value is worked out.
 	nodes := [*]Node{zero}
 	nodes[0].next = addNode(&nodes)
 	nodes[0].next += addNode(&nodes)
 	nodes[1], nodes[2].next = Node{5}, addNode(&nodes)
-	fmt.Println(nodes[0].next, nodes[1].next, nodes[2].next, len(nodes))
+	println(nodes[0].next, nodes[1].next, nodes[2].next, len(nodes))
 
 	r := [*]rune("Café")
 	append(&r, '!', '?')
-	fmt.Println(string(r), string(pop(&r)), len(r), r == [*]rune("Café!"))
+	println(string(r), string(pop(&r)), len(r), r == [*]rune("Café!"))
 	names := make(Names, 2)
 	append(&names, "a")
-	fmt.Println(len(names), names == {"", "", "a"}, names[2])
+	println(len(names), names == {"", "", "a"}, names[2])
 	t: Item = {{{{zero, 1}}, {{zero, 2}}}, 0}
 	u := t
 	u.kids[0].item.n = 10
 	append(&u.kids[1].item.kids, zero)
-	fmt.Println(t.kids[0].item.n, u.kids[0].item.n, len(t.kids[1].item.kids), t == u, t == t)
+	println(t.kids[0].item.n, u.kids[0].item.n, len(t.kids[1].item.kids), t == u, t == t)
 	refs := [*]^Pos{new {1}}
 	refs2 := refs
 	refs2[0].X = 9
-	fmt.Println(refs[0].X, refs == refs2)
+	println(refs[0].X, refs == refs2)
 	big := new Bag{"n", b}
 	big.items[0] = 0
 	append(&big.items, 1)
 	copy := big^
 	append(&copy.items, 2)
-	fmt.Println(b[0], len(big.items), len(copy.items))
+	println(b[0], len(big.items), len(copy.items))
 	k := len(b) > 100 ? c : b
 	k[0] = 77
 	st := Start
 	append(&st, 9)
-	fmt.Println(b[0], len(Start), len(st), len(squares(4)), squares(4)[0])
+	println(b[0], len(Start), len(st), len(squares(4)), squares(4)[0])
 	i: u8 = 1
 	delete(&st, i)
 	pop(&st)
 	st = zero
-	fmt.Println(len(st), []int(b)[0], len([*]int(s)), len([]int(squares(3))))
+	println(len(st), []int(b)[0], len([*]int(s)), len([]int(squares(3))))
 ;
 `}}, `0 true
 28 13 13 13 27
@@ -3540,7 +3481,7 @@ lists_in_globals_and_packages :: proc(t: ^testing.T) {
 	// `Saved` and a team taken from `combat` are copies of its lists.
 	defer free_all(context.temp_allocator)
 	expect_output(t, {
-		{"main.nido", "import \"core:fmt\"\nimport \"combat\"\nSaved := combat.Team\nMain :: proc()\n\tcombat.Join(\"Sam\")\n\tappend(&combat.Team, combat.New(\"Tausy\"))\n\tteam := combat.Team\n\tteam[0].Name = \"Max\"\n\tfmt.Println(len(Saved), len(combat.Team), combat.Team[0].Name, team[0].Name, team == combat.Team)\n;\n"},
+		{"main.nido", "import \"combat\"\nSaved := combat.Team\nMain :: proc()\n\tcombat.Join(\"Sam\")\n\tappend(&combat.Team, combat.New(\"Tausy\"))\n\tteam := combat.Team\n\tteam[0].Name = \"Max\"\n\tprintln(len(Saved), len(combat.Team), combat.Team[0].Name, team[0].Name, team == combat.Team)\n;\n"},
 		{"combat/c.nido", "Player :: struct\n\tName: string\n\tpast: [*]Player\n;\nTeam: [*]Player\nNew :: func(name: string) -> Player => {name, zero}\nJoin :: proc(name: string)\n\tappend(&Team, New(name))\n;\n"},
 	}, "0 2 Sam Max false\n")
 }
@@ -3548,8 +3489,7 @@ lists_in_globals_and_packages :: proc(t: ^testing.T) {
 @(test)
 build_and_run_shared_lists :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
-	expect_output(t, {{"main.nido", `import "core:fmt"
-Pos :: struct
+	expect_output(t, {{"main.nido", `Pos :: struct
 	X: int
 ;
 Ints as [*]int
@@ -3591,48 +3531,48 @@ Main :: proc()
 	a[0] = 10
 	a^[1] += 5
 	fill(a)
-	fmt.Println(len(a^), b^[0], b^[1], b^[5], a == b, sum(a))
+	println(len(a^), b^[0], b^[1], b^[5], a == b, sum(a))
 	c := new([*]int)
 	c^ = a^
 	append(c, 6)
-	fmt.Println(len(a^), len(c^), a == c, a^ == c^, c != nil)
+	println(len(a^), len(c^), a == c, a^ == c^, c != nil)
 	d := a^
 	d[0] = 0
-	fmt.Println(a^[0], d[0], pop(a), len(b^))
+	println(a^[0], d[0], pop(a), len(b^))
 	e: ^[*]int
-	fmt.Println(e == nil, e == zero)
+	println(e == nil, e == zero)
 	e = new {7}
 	s := e[:]
 	s[0] = 8
-	fmt.Println(e^[0], len(fresh()^), fresh()^[2], fresh() == fresh())
+	println(e^[0], len(fresh()^), fresh()^[2], fresh() == fresh())
 	f := new Ints{1}
 	f = a
 	delete(f, 0)
-	fmt.Println(len(a^))
+	println(len(a^))
 	g :: new [*]int{1}
 	append(g, 2)
 	clear(g)
-	fmt.Println(len(g^))
+	println(len(g^))
 	t := Team{"red", a, {nil}}
 	u := t
 	append(u.scores, 1)
 	append(&u.kids, new Team{"blue", nil, zero})
-	fmt.Println(t.scores == u.scores, len(t.scores^), len(t.kids), len(u.kids), u.kids[1].scores == nil)
+	println(t.scores == u.scores, len(t.scores^), len(t.kids), len(u.kids), u.kids[1].scores == nil)
 	ps := new [*]Pos{{1}}
 	ps[0].X = grow(ps)
-	fmt.Println(ps^[0].X, len(ps^))
+	println(ps^[0].X, len(ps^))
 	pick(a)[0] += 1
 	append(pick(a), 1)
-	fmt.Println(next)
+	println(next)
 	ls := [*]^[*]int{a, new {5}}
 	ms := ls
 	ms[1]^[0] = 6
-	fmt.Println(ls[1]^[0], ls == ms, string(new([*]rune)^) == "")
+	println(ls[1]^[0], ls == ms, string(new([*]rune)^) == "")
 	tr := Tree{new {{nil, 1}}, 0}
 	append(tr.kids, tr)
-	fmt.Println(tr.kids^[1].kids^[0].n, len(tr.kids^[1].kids^))
-	fmt.Println(Tree{new {}, 3})
-	fmt.Println(new Tree{nil, 4})
+	println(tr.kids^[1].kids^[0].n, len(tr.kids^[1].kids^))
+	println(Tree{new {}, 3})
+	println(new Tree{nil, 4})
 ;
 `}}, `6 10 7 50 true 79
 6 7 false false true
@@ -3656,8 +3596,7 @@ references_passed_to_ref_parameters :: proc(t: ^testing.T) {
 	// A `^T` goes where a `&T` is expected, as it is, and `[` and `len` reach
 	// the list a `^[*]T` refers to, even if it moves in between.
 	defer free_all(context.temp_allocator)
-	expect_output(t, {{"main.nido", `import "core:fmt"
-Pos :: struct
+	expect_output(t, {{"main.nido", `Pos :: struct
 	X: int
 ;
 Node :: struct
@@ -3681,14 +3620,14 @@ Main :: proc()
 	v := Pos{5}
 	move(&v, 1)
 	move(new Pos{}, 1)
-	fmt.Println(p.X, X(p), v.X, X(&v))
+	println(p.X, X(p), v.X, X(&v))
 	nodes := new [*]Node{zero}
 	nodes[0].next = add(nodes)
 	nodes[0].next += add(nodes)
-	fmt.Println(nodes[0].next, len(nodes), len(nodes[1:3]), nodes^[0].next)
+	println(nodes[0].next, len(nodes), len(nodes[1:3]), nodes^[0].next)
 	ps := []^Pos{p}
 	move(ps[0], 10)
-	fmt.Println(p.X)
+	println(p.X)
 	none: ^Pos
 	if p.X > 100 do move(none, 1)
 ;

@@ -1,9 +1,7 @@
-import "core:fmt"
-
 Main :: proc()
     Greet()
 ;
 
 Greet :: proc()
-    fmt.Println("Hello, from Nido!")
+    println("Hello, from Nido!")
 ;

@@ -131,7 +131,7 @@ load_package :: proc(l: ^Loader, path: string, file_paths: []string) {
 }
 
 // load_import loads the package an import names, unless it already is. What
-// is not a folder of the project (`core:fmt`) is left to the checker.
+// is not a folder of the project (`core:strings`) is left to the checker.
 @(private)
 load_import :: proc(l: ^Loader, imp: ^ast.Import) {
 	report :: proc(l: ^Loader, imp: ^ast.Import, format: string, args: ..any) {

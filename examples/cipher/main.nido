@@ -1,9 +1,7 @@
-import "core:fmt"
-
 Main :: proc()
 	secret := encode("Hello, Café!", 3)
-	fmt.Println(secret)
-	fmt.Println(encode(secret, 26 - 3))
+	println(secret)
+	println(encode(secret, 26 - 3))
 ;
 
 // encode moves each letter `by` places along the alphabet.

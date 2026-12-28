@@ -305,7 +305,7 @@ type_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	return fmt.aprintf("%s.'%s'", class_at(e, t.pos), t.declared, allocator = e.allocator)
 }
 
-// printed_name is a struct's name as fmt.Println shows it: a struct from any
+// printed_name is a struct's name as `println` shows it: a struct from any
 // package but the root starts with the package's name (NIDO_DESIGN.md,
 // "Printing").
 printed_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
@@ -650,6 +650,7 @@ flow_ended :: proc(e: ^Emitter) -> bool {
 // --- Statements -------------------------------------------------------------
 
 WRITE_LINE_STRING :: "call void [System.Console]System.Console::WriteLine(string)"
+WRITE_STRING :: "call void [System.Console]System.Console::Write(string)"
 WRITE_LINE_EMPTY :: "call void [System.Console]System.Console::WriteLine()"
 
 write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
@@ -1372,7 +1373,7 @@ write_each_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	write_label(e, labels.done)
 }
 
-// write_call writes a call: a proc in the program or fmt.Println.
+// write_call writes a call: a proc in the program or a built-in one.
 write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	switch target in e.info.calls[call] {
 	case ^ast.Proc_Decl:
@@ -1401,8 +1402,8 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 		op(e, strings.to_string(b), (1 if result != nil else 0) - len(params))
 	case checker.Builtin:
 		switch target {
-		case .Println:
-			write_println(e, call)
+		case .Println, .Print:
+			write_print(e, call, new_line = target == .Println)
 		case .Len:
 			arg := call.args[0]
 			t := checker.type_of(e.info, arg)
@@ -1608,18 +1609,19 @@ write_quoted :: proc(b: ^strings.Builder, name: string) {
 	strings.write_byte(b, '\'')
 }
 
-// write_println writes fmt.Println: its arguments joined with spaces, then a
-// new line, as Go's Println does. When every argument is a constant, the
-// line is joined at compile time; otherwise each argument is turned into
-// text while running and joined with String.Join.
-write_println :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
+// write_print writes `println` or `print`: the arguments joined with spaces,
+// then for `println` a new line. When every argument is a constant, the text
+// is joined at compile time; otherwise each argument is turned into text while
+// running and joined with String.Join.
+write_print :: proc(e: ^Emitter, call: ^ast.Call_Expr, new_line: bool) {
+	write_string := WRITE_LINE_STRING if new_line else WRITE_STRING
 	switch len(call.args) {
 	case 0:
 		op(e, WRITE_LINE_EMPTY, 0)
 		return
 	case 1:
 		write_as_string(e, call.args[0])
-		op(e, WRITE_LINE_STRING, -1)
+		op(e, write_string, -1)
 		return
 	}
 
@@ -1641,7 +1643,7 @@ write_println :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 		}
 		joined := strings.join(parts[:], " ", e.allocator)
 		op(e, strings.concatenate({"ldstr ", il_string_literal(joined, e.allocator)}, e.allocator), +1)
-		op(e, WRITE_LINE_STRING, -1)
+		op(e, write_string, -1)
 		return
 	}
 
@@ -1655,10 +1657,10 @@ write_println :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 		op(e, "stelem.ref", -3)
 	}
 	op(e, "call string [System.Runtime]System.String::Join(string, string[])", -1)
-	op(e, WRITE_LINE_STRING, -1)
+	op(e, write_string, -1)
 }
 
-// write_as_string pushes a value as the text fmt.Println prints for it.
+// write_as_string pushes a value as the text `println` prints for it.
 write_as_string :: proc(e: ^Emitter, arg: ast.Expr) {
 	t := checker.type_of(e.info, arg)
 	if value, is_constant := checker.value_of(e.info, arg); is_constant && !checker.is_float(t) {
@@ -1670,7 +1672,7 @@ write_as_string :: proc(e: ^Emitter, arg: ast.Expr) {
 }
 
 // write_text turns the value of type `t` on the stack into the text
-// fmt.Println prints for it. `inside` is for a value inside a printed
+// `println` prints for it. `inside` is for a value inside a printed
 // struct: a string is written in quotes, and a `^T` isn't followed.
 write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 	unwrap(e, t) // a distinct number or string prints as its value
@@ -1805,7 +1807,7 @@ write_ref_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 	strings.write_string(&e.b, "    call string [System.Runtime]System.String::Concat(string, string)\n    ret\n  }\n")
 }
 
-// constant_text is how fmt.Println prints a constant.
+// constant_text is how `println` prints a constant.
 constant_text :: proc(e: ^Emitter, value: checker.Constant) -> string {
 	switch v in value {
 	case i128:   return fmt.aprintf("%d", v, allocator = e.allocator)

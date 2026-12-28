@@ -49,7 +49,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 
 | # | Adds | Target program |
 | --- | --- | --- |
-| 1 | The pipeline end to end: `Main`, procs without parameters, `fmt.Println` with string literals | Hello world (done) |
+| 1 | The pipeline end to end: `Main`, procs without parameters, `println` with string literals | Hello world (done) |
 | 2 | **A first checker** (part 7): names and types. `int`, `f64`, `bool` and `string` values, variables (`:=`, `=`, `::`, `const`), arithmetic and comparisons, and printing any of these | A calculator (done) |
 | 3 | Control flow: `if`/`else if`/`else`, every `for` form, `break`, `again`, labels | FizzBuzz (done) |
 | 4 | Procs with parameters and return values, `func`, `=>` bodies, multiple returns | Fibonacci, primes (done) |
@@ -60,16 +60,16 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 7b | **Fixed arrays, and more on strings:** `[N]T`, arrays inside arrays, copying and comparing them, passing their elements by reference, and copying one to a slice (`[]int(a)`), and `new [N]T{…}`; reading strings by position (`s[i]`, `s[1:3]`), with `i` in `for r, i in s` changed to match; values inside strings (`$"{name} has {hp} hp"`); `min`, `max`; `u8"…"` strings; deciding about distinct slices | Tic-tac-toe |
 | 7c | Maps and loops over them, enums and `.Name`, `switch` (with setups); maps are values, copied when stored and shared through `new`, as lists are; deciding about distinct maps and `distinct bool` | Word count |
 | 8 | **.NET bindings** (parts 5 and 6), complete: `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, .NET classes, structs and enums, static and instance members, procedure groups for overloads, `New` constructors, properties, constants, `&` for `ref` and `out`, .NET methods that take or return arrays, aliases of .NET types; the first binding, `System` | A number-guessing program (see "Milestone 8: .NET bindings") |
-| 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), default values and named arguments (`Split(line, limit = 2)`), and `core:fmt` as a real Nido package (revisit when decimals switch to exponent form; see "Decisions"); options for values in strings (`{price:.2}`) | Shapes behind an interface |
+| 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), default values and named arguments (`Split(line, limit = 2)`) (revisit when decimals switch to exponent form; see "Decisions"); options for values in strings (`{price:.2}`) | Shapes behind an interface |
 | 9b | Errors as values, `or_return`, `or_else`, `try`, `defer` (Go's rules), `Main :: proc() -> Error`; a small `core:` package for reading and writing files, over a `System.IO` binding | A config file parser |
 | 10 | Proc values, closures and procedure groups; passing a proc to .NET as a delegate, wrapped in the crash catch-all, and .NET members in bindings that take one | Sorting with a callback |
 | 11a | **Generic procs** (NIDO_DESIGN.md, "Generics"): `proc(items: []$T)`, compiled to .NET's own generic methods; settling how a proc requires `==` or `<` of its `T` | Settled when the milestone starts |
 | 11b | **Generic types** (NIDO_DESIGN.md, "Generics"): structs that take types, such as `Stack($T)`, with methods, compiled to .NET's own generic types; the exact syntax is settled when the milestone starts | Settled when the milestone starts |
-| 11c | **The standard library:** the first `core:` packages beyond `fmt` and files, such as text, number parsing and math, written in Nido, over bindings where they need .NET; which packages and what they hold is settled when the milestone starts | Settled when the milestone starts |
+| 11c | **The standard library:** the first `core:` packages beyond files, such as text, number parsing and math, written in Nido, over bindings where they need .NET; which packages and what they hold is settled when the milestone starts | Settled when the milestone starts |
 | 11d | **Libraries from GitHub** (NIDO_DESIGN.md, "Libraries"): `github:` imports, a library's own root, `nido.deps`, and `nido get` with its rules for choosing versions | A small game using two libraries that share a third |
 | 12 | **Concurrency** (NIDO_DESIGN.md, "Open questions"): `core:task`, with groups that wait for their tasks, and locks; settling what happens when a task fails, whether a group that is never waited for is an error, and channels | Counting primes with the range split across tasks |
 
-- **The checker arrives in milestone 2** because the emitter can't write IL for anything past string literals without types: `a + b` is the `add` instruction for numbers but `String.Concat` for strings, `fmt.Println(x)` calls a different `WriteLine` for each type, and .NET requires every local's type up front. It starts small and each later milestone adds its own rules.
+- **The checker arrives in milestone 2** because the emitter can't write IL for anything past string literals without types: `a + b` is the `add` instruction for numbers but `String.Concat` for strings, `println(x)` calls a different `WriteLine` for each type, and .NET requires every local's type up front. It starts small and each later milestone adds its own rules.
 - **Plan review after milestone 4** (2026-12-22): milestones 5 and 9 were each split in two (5a/5b, 9a/9b) to keep milestones a similar size. `core:fmt` moved from milestone 7 to 9a, since writing `Println` in Nido needs `any` and variadic parameters. `defer` settled in 9b, now with Go's rules. Global variables, `rune` and string loops, `min`/`max`/`append` and procedure groups, which were designed but not scheduled, got milestones, and warnings got a step of their own before 5a. That step was then dropped (2026-12-22), along with the planned indentation warning: Nido doesn't look at indentation, so a missing `;` is found through its error, which names the block left open and the line it starts on. Warnings arrive in milestone 6b, which needs one.
 - **Plan review after milestone 5a** (2026-12-22): milestones 6 and 8 were each split in two. 6a is .NET interop without generics; 6b adds .NET generic types and methods, which weren't scheduled before (generic methods are still an open question, below), together with warnings, since the first warning is about type arguments. 8a is sequences (slices, arrays, runes and strings) and 8b is maps, enums and `switch`. Privacy across packages, left out of 5a, is now listed under milestone 7. In 5b, `as` covers built-in types and Nido structs only: aliases of proc types wait for proc types in milestone 10, and of .NET types for milestone 6a. Whether unused variables become an error, a warning or stay allowed is decided in 6b, once warnings exist.
 - **Plan review after milestone 5b** (2026-12-23): milestone 6a was split again, since it held a new part of the toolchain (the metadata helper, its cache and the .NET view) and all of .NET's members. 6a now covers static members only, with overloads and `ref`, `out` and `in` parameters (an `out` parameter becomes an extra result, NIDO_DESIGN.md ".NET interop and CIL mapping"); its target program needs nothing more. 6b adds .NET classes and structs, and the old 6b (generics, warnings, unused variables) is now 6c. Questions left open in 5b got milestones: passing array elements by reference and arrays of references (8a), distinct slices (8a) and maps (8b), `distinct bool` (8b, once enums show whether it is still wanted), and distinct types made from another package's struct, whose private fields are there but can't be used by name, as in Go (7). Two fixes come before 6a: the checker's `collect_method` leaked each struct's method list, which was made with the default allocator, and messages said "a `HP`", reading a name in capitals as a word.
@@ -82,43 +82,41 @@ Each milestone adds one usable slice of the language through every stage, and is
 
 ### Milestone 2: a first checker (done)
 
-Agreed and finished 2026-12-21; the calculator is [examples/calculator](examples/calculator/main.nido). The language decisions it needed are in NIDO_DESIGN.md: printing ("Printing (`core:fmt`)"), integer overflow, division by zero, conversions and constant precision ("Built-in types" and "Declarations"), and string operators ("Strings").
+Agreed and finished 2026-12-21; the calculator is [examples/calculator](examples/calculator/main.nido). The language decisions it needed are in NIDO_DESIGN.md: printing ("Printing"), integer overflow, division by zero, conversions and constant precision ("Built-in types" and "Declarations"), and string operators ("Strings").
 
-**In scope:** a first checker (names, types and the rules for this milestone's features); every number type (`i8`–`u64`, `f32`, `f64`, `int`, `uint`), `bool` and `string`; local variables (`:=`, `=`, `::`, typed declarations) and `const` at the top level and inside procs; arithmetic, bitwise, comparison and logical operators; `x ? a : b`; `zero`; conversions such as `f64(x)`; `fmt.Println` with any of these values; and the generated entry point with the crash catch-all, since integer division by zero can now crash.
+**In scope:** a first checker (names, types and the rules for this milestone's features); every number type (`i8`–`u64`, `f32`, `f64`, `int`, `uint`), `bool` and `string`; local variables (`:=`, `=`, `::`, typed declarations) and `const` at the top level and inside procs; arithmetic, bitwise, comparison and logical operators; `x ? a : b`; `zero`; conversions such as `f64(x)`; `println` with any of these values; and the generated entry point with the crash catch-all, since integer division by zero can now crash.
 
-**Not in scope:** global `:=` and `::` variables, which need `__init()`; `fmt.Print` and formatted printing; deciding whether unused variables are an error.
+**Not in scope:** global `:=` and `::` variables, which need `__init()`; `print` and formatted printing; deciding whether unused variables are an error.
 
 **Target program,** now `examples/calculator`:
 
 ```odin
-import "core:fmt"
-
 const TaxRate := 0.25
 
 Main :: proc()
 	// Numbers and arithmetic
 	a := 17
 	b := 5
-	fmt.Println(a + b, a - b, a * b, a / b, a % b)
+	println(a + b, a - b, a * b, a / b, a % b)
 
 	// Decimals, and converting between number types
 	price := 12.5
 	quantity := 4
 	subtotal := price * f64(quantity)
 	total :: subtotal + subtotal * TaxRate
-	fmt.Println("Total:", total)
+	println("Total:", total)
 
 	// Comparisons and logic
-	fmt.Println(a > b, a == b, !(a < b) && b != 0)
+	println(a > b, a == b, !(a < b) && b != 0)
 	bigger := a > b ? a : b
-	fmt.Println("Bigger:", bigger)
+	println("Bigger:", bigger)
 
 	// Bits, large integers and strings
-	fmt.Println(1 << 4, 0xFF & 0x0F, ~0)
+	println(1 << 4, 0xFF & 0x0F, ~0)
 	big: i64 = 3_000_000_000
-	fmt.Println(big * 2)
+	println(big * 2)
 	name := "Nido"
-	fmt.Println("Hello, " + name + "!")
+	println("Hello, " + name + "!")
 ;
 ```
 
@@ -145,25 +143,23 @@ Agreed and finished 2026-12-21; the program is [examples/fizzbuzz](examples/fizz
 **Target program,** now `examples/fizzbuzz`:
 
 ```odin
-import "core:fmt"
-
 Main :: proc()
 	// FizzBuzz, 1 to 15
 	for i in 1..=15
 		if i % 15 == 0
-			fmt.Println("FizzBuzz")
+			println("FizzBuzz")
 		else if i % 3 == 0
-			fmt.Println("Fizz")
+			println("Fizz")
 		else if i % 5 == 0
-			fmt.Println("Buzz")
+			println("Buzz")
 		else
-			fmt.Println(i)
+			println(i)
 		;
 	;
 
 	// Counting down, and skipping
-	for i in 10..=0 step -3 do fmt.Println("countdown", i)
-	for i in 0..<10 step 4 do fmt.Println("by four", i)
+	for i in 10..=0 step -3 do println("countdown", i)
+	for i in 0..<10 step 4 do println("by four", i)
 
 	// A while loop
 	n := 27
@@ -172,13 +168,13 @@ Main :: proc()
 		n = n % 2 == 0 ? n / 2 : 3 * n + 1
 		steps += 1
 	;
-	fmt.Println("Collatz steps for 27:", steps)
+	println("Collatz steps for 27:", steps)
 
 	// break, again and labels
 	search: for a in 1..<20
 		for b in a..<20
 			if a * a + b * b == 13 * 13
-				fmt.Println("found", a, b)
+				println("found", a, b)
 				break search
 			;
 		;
@@ -189,7 +185,7 @@ Main :: proc()
 		if count % 2 == 0 do again
 		if count > 7 do break
 	;
-	fmt.Println("count", count)
+	println("count", count)
 ;
 ```
 
@@ -234,12 +230,10 @@ Agreed and finished 2026-12-22; the program is [examples/primes](examples/primes
 **Target program,** now `examples/primes`:
 
 ```odin
-import "core:fmt"
-
 Main :: proc()
 	// Recursive and iterative Fibonacci
-	for i in 0..<10 do fmt.Println("fib", i, fib(i), fib_fast(i))
-	fmt.Println("fib 40:", fib_fast(40))
+	for i in 0..<10 do println("fib", i, fib(i), fib_fast(i))
+	println("fib 40:", fib_fast(40))
 
 	// Primes below 30
 	count := 0
@@ -249,16 +243,16 @@ Main :: proc()
 			count += 1
 		;
 	;
-	fmt.Println("primes below 30:", count)
+	println("primes below 30:", count)
 
 	// Several results
 	q, r := divmod(17, 5)
-	fmt.Println("17 / 5 =", q, "remainder", r)
+	println("17 / 5 =", q, "remainder", r)
 	q, _ = divmod(-7, 2)
-	fmt.Println("-7 / 2 =", q)
+	println("-7 / 2 =", q)
 	lo, hi := order(9, 4)
-	fmt.Println("in order:", lo, hi)
-	fmt.Println("square of 12:", square(12))
+	println("in order:", lo, hi)
+	println("square of 12:", square(12))
 ;
 
 fib :: func(n: int) -> int => n < 2 ? n : fib(n - 1) + fib(n - 2)
@@ -293,7 +287,7 @@ order :: func(a, b: int) -> (int, int)
 
 square :: func(x: int) => x * x
 
-show :: proc(label: string, n: int) => fmt.Println(label, n)
+show :: proc(label: string, n: int) => println(label, n)
 ```
 
 It must print:
@@ -352,8 +346,6 @@ Agreed and finished 2026-12-22; the program is [examples/bank](examples/bank/mai
 **Target program,** now `examples/bank`:
 
 ```odin
-import "core:fmt"
-
 Date :: struct
 	Year, Month, Day: int
 ;
@@ -390,31 +382,31 @@ Account.Balance :: func -> i64    => self.balance
 Account.Count   :: func -> int    => self.count
 Account.IsEmpty :: func -> bool   => self.balance == 0
 
-show :: proc(a: Account) => fmt.Println(a)
+show :: proc(a: Account) => println(a)
 
 Main :: proc()
 	a := NewAccount("Tausy", Date{2026, 12, 22})
 	a.Deposit(10000)
 	a.Deposit(2550)
-	fmt.Println("withdrew 5000:", a.Withdraw(5000))
-	fmt.Println("too much:", a.Withdraw(1000000))
-	fmt.Println(a.Owner(), "has", a.Balance(), "cents after", a.Count(), "transactions")
+	println("withdrew 5000:", a.Withdraw(5000))
+	println("too much:", a.Withdraw(1000000))
+	println(a.Owner(), "has", a.Balance(), "cents after", a.Count(), "transactions")
 
 	// A struct is a plain value: `b` is a separate copy.
 	b := a
 	b.Deposit(100)
-	fmt.Println(a.Balance(), b.Balance(), a == b)
-	fmt.Println(a.Opened() == Date{2026, 12, 22})
+	println(a.Balance(), b.Balance(), a == b)
+	println(a.Opened() == Date{2026, 12, 22})
 	show(a)
 
 	empty: Account
-	fmt.Println(empty.IsEmpty(), empty == zero)
+	println(empty.IsEmpty(), empty == zero)
 
 	s := NewAccount("Sam", Date{Year = 2025, Month = 1, Day = 1})
 	s.Deposit(100000)
 	for year in 1..=3
 		s.AddInterest(5)
-		fmt.Println("year", year, s.Balance())
+		println("year", year, s.Balance())
 	;
 ;
 ```
@@ -456,8 +448,6 @@ Agreed and finished 2026-12-23; the program is [examples/game](examples/game/mai
 **Target program,** now `examples/game`:
 
 ```odin
-import "core:fmt"
-
 HP as distinct int
 Score as int
 
@@ -503,37 +493,37 @@ Main :: proc()
 	sam.target = tausy
 	tausy.Attack(30)
 	sam.Attack(15)
-	fmt.Println(tausy.Name, tausy.hp, "-", sam.Name, sam.hp)
+	println(tausy.Name, tausy.hp, "-", sam.Name, sam.hp)
 
 	// Two references to the same player share it.
 	same := sam
 	same.Hit(10)
-	fmt.Println(sam.hp, same == sam, same == tausy)
+	println(sam.hp, same == sam, same == tausy)
 
 	// `^` copies the player out.
 	snapshot := sam^
 	sam.Hit(100)
-	fmt.Println(snapshot.hp, sam.hp, snapshot.Alive(), sam.Alive())
+	println(snapshot.hp, sam.hp, snapshot.Alive(), sam.Alive())
 
 	move(&tausy.pos, 3, 4)
 	heal(&tausy.hp, 25)
-	fmt.Println(tausy.pos, tausy.hp)
+	println(tausy.pos, tausy.hp)
 
 	// A `::` reference always points at the same player, who can still change.
 	boss :: NewPlayer("Boss", 500)
 	boss.Hit(1)
-	fmt.Println(boss)
-	fmt.Println(snapshot)
+	println(boss)
+	println(snapshot)
 
 	nobody: ^Player
 	ghost := new Player{Name = "Ghost"}
 	ghost.Attack(5)
-	fmt.Println(nobody == nil, nobody, ghost.target == nil, int(ghost.hp) + 1)
+	println(nobody == nil, nobody, ghost.target == nil, int(ghost.hp) + 1)
 
 	// An alias is the same type under another name; a distinct type isn't.
 	s: Score = 7
 	total: int = s * 2
-	fmt.Println(total, HP(total) + tausy.hp)
+	println(total, HP(total) + tausy.hp)
 ;
 ```
 
@@ -619,7 +609,6 @@ Record :: proc(p: ^combat.Player)
 
 ```odin
 // main.nido
-import "core:fmt"
 import "combat"
 import "score"
 
@@ -631,9 +620,9 @@ Main :: proc()
 	tausy.Attack(sam)
 	score.Record(tausy)
 	score.Record(sam)
-	fmt.Println(tausy.Name, tausy.HP(), sam.Name, sam.HP())
-	fmt.Println(combat.MaxHp, combat.Hits, score.Total)
-	fmt.Println(sam^)
+	println(tausy.Name, tausy.HP(), sam.Name, sam.HP())
+	println(combat.MaxHp, combat.Hits, score.Total)
+	println(sam^)
 ;
 ```
 
@@ -669,12 +658,10 @@ Agreed and finished 2026-12-28; the program is [examples/cipher](examples/cipher
 **Target program,** `examples/cipher`:
 
 ```odin
-import "core:fmt"
-
 Main :: proc()
 	secret := encode("Hello, Café!", 3)
-	fmt.Println(secret)
-	fmt.Println(encode(secret, 26 - 3))
+	println(secret)
+	println(encode(secret, 26 - 3))
 ;
 
 // encode moves each letter `by` places along the alphabet.
@@ -704,6 +691,66 @@ Khoor, Fdié!
 Hello, Café!
 ```
 
+### Milestone 7b: fixed arrays, and more on strings (planned)
+
+Under discussion since 2026-12-28; the language decisions so far are in NIDO_DESIGN.md, "Slices and lists" ("Maps and fixed arrays"), "Strings" and "Printing". `println` and `print` came first, replacing `core:fmt`, which `$"…"` had left with almost nothing to do.
+
+**Target program,** `examples/tictactoe`. `min`, `max` and `u8"…"` strings aren't in it, and get their own tests:
+
+```odin
+Board :: struct
+	cells: [3][3]rune
+;
+
+Main :: proc()
+	board := NewBoard()
+	moves := [?]string{"b2", "a1", "c1", "a2", "a3"}
+	for move, i in moves
+		who := i % 2 == 0 ? 'X' : 'O'
+		board.Play(move, who)
+		if board.Won(who)
+			board.Show()
+			println($"{who} wins in {i + 1} moves")
+			return
+		;
+	;
+	println("It's a draw")
+;
+
+NewBoard :: func() -> Board
+	board: Board
+	for &row in board.cells do row = {'.', '.', '.'}
+	return board
+;
+
+Board.Play :: proc(move: string, who: rune)
+	self.cells[move[1] - '1'][move[0] - 'a'] = who
+;
+
+Board.Won :: func(who: rune) -> bool
+	c := self.cells
+	line := [?]rune{who, who, who}
+	for i in 0..<3
+		if c[i] == line do return true
+		if {c[0][i], c[1][i], c[2][i]} == line do return true
+	;
+	return {c[0][0], c[1][1], c[2][2]} == line || {c[0][2], c[1][1], c[2][0]} == line
+;
+
+Board.Show :: proc()
+	for row in self.cells do println($"{row[0]} {row[1]} {row[2]}")
+;
+```
+
+It must print:
+
+```
+O . X
+O X .
+X . .
+X wins in 5 moves
+```
+
 ### Milestone 8: .NET bindings (planned)
 
 Agreed 2026-12-27, ahead of milestones 6 to 7c; the language decisions are in NIDO_DESIGN.md, ".NET bindings" and ".NET interop and CIL mapping". It comes after packages (6), because a binding is a package, and after sequences and enums (7a to 7c), so bindings can use them from the start.
@@ -711,7 +758,6 @@ Agreed 2026-12-27, ahead of milestones 6 to 7c; the language decisions are in NI
 **Target program** (`examples/guess/main.nido`): the computer finds a seeded random number by halving the range.
 
 ```odin
-import "core:fmt"
 import "dotnet:System"
 
 Main :: proc()
@@ -725,7 +771,7 @@ Main :: proc()
 		tries += 1
 		guess := (low + high) / 2
 		if guess == secret
-			fmt.Println("found", guess, "in", tries, "tries")
+			println("found", guess, "in", tries, "tries")
 			break
 		;
 		if guess < secret do low = guess + 1
@@ -733,11 +779,11 @@ Main :: proc()
 	;
 
 	n: i32
-	if System.Int32.TryParse("64", &n) do fmt.Println("root of", n, "is", System.Math.Sqrt(f64(n)))
-	fmt.Println(System.Math.Max(3, 7), System.Math.Abs(-2.5), System.Int32.MaxValue)
+	if System.Int32.TryParse("64", &n) do println("root of", n, "is", System.Math.Sqrt(f64(n)))
+	println(System.Math.Max(3, 7), System.Math.Abs(-2.5), System.Int32.MaxValue)
 
 	c := System.ConsoleColor.Green
-	fmt.Println(c, int(c))
+	println(c, int(c))
 	System.Console.WriteLine(System.String.Join(", ", []string{"red", "green", "blue"}))
 ;
 ```
@@ -756,7 +802,7 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 
 **In scope:** finding `<nido>/dotnet/` and loading a binding as a package; `foreign` blocks and their assemblies, with an `.assembly extern` written for each assembly a program uses (today these are fixed text); `class`, `struct` and `enum` declarations; static and instance members as `proc`s, `func`s and groups, with `= "Name"`; constructors with `new`; properties, with `readonly`; constants; `&` for `ref` and `out`; .NET array parameters and results; procedure groups in bindings, with the agreed matching rules; aliases of .NET types (`Builder as Text.StringBuilder`); bindings that import each other in a cycle; a test that checks every type and member the shipped bindings declare against .NET; and the errors for binding-only syntax used elsewhere.
 
-**Not in scope:** printing .NET values with `fmt.Println`, except enums, which print their name like Nido's; `try` (9b); procedure groups in ordinary code (10); base classes, generics, indexers and `in` parameters (possible future features).
+**Not in scope:** printing .NET values with `println`, except enums, which print their name like Nido's; `try` (9b); procedure groups in ordinary code (10); base classes, generics, indexers and `in` parameters (possible future features).
 
 **Tested by hand** (2026-12-27, with ilasm and .NET 10):
 
@@ -804,18 +850,18 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 **The checker**
 
 - The checker (`src/checker`) makes every check about meaning: a `Main` proc exists, proc names are unique, a statement is a call, called procs exist and get the right arguments, results are returned and used as the rules say, and values have valid types. The emitter only runs on a program the checker accepted, and reports no errors of its own.
-- Its results are side tables (`checker.Info`): each expression's type, each constant's value, and what each call refers to (a proc in the file, or the built-in `fmt.Println`). See "Decisions".
+- Its results are side tables (`checker.Info`): each expression's type, each constant's value, and what each call refers to (a proc in the file, or the built-in `println`). See "Decisions".
 - **Strings:** `+` joins them, and `==`, `!=`, `<`, `<=`, `>` and `>=` compare them by UTF-16 code unit, which is what .NET's `CompareOrdinal` does while running; constant comparisons are worked out the same way. **`? :`** needs a `bool` condition and branches of the same type, an untyped constant or `zero` in one branch taking the other's type. **`zero`** has no type until its surroundings give it one (a declared type, the other side of an operator, the other branch); it then becomes that type's zero value as a constant.
 - So far the types are every number type (`i8`–`i64`, `u8`–`u64`, `f32`, `f64`; `int` is `i32` and `uint` is `u32`, the same type objects), `bool`, `string`, `rune`, structs, slices (`[]T`), lists (`[*]T`), `^T` for structs and lists, `&T` for parameters, aliases and distinct types. Different number types never mix without a conversion such as `f64(x)`, which has the syntax of a call; a decimal converted to an integer drops its fraction.
 - Integer and decimal constants start **untyped**, as in Go: `2147483648 - 1` is worked out with 64-bit precision, and only the final value must fit its type where it is used (by default `int` for an integer and `f64` for a decimal). A decimal constant never becomes an integer except through a conversion, not even a whole one like `2.0`; an integer constant can become a decimal.
 - **Names and scopes.** Each name refers to an entity: a variable, a constant, a proc, a type or an imported package. Scopes are nested: the built-in names (`int`, `bool`, `string`), the package's top level (procs and constants, usable before their declaration, in any order), each proc's body, and each block inside it, such as an `if` branch (locals, usable only after their declaration and ending at their block's `;`). A local may shadow a top-level name. A constant defined in terms of itself is reported with its chain, `A` -> `B` -> `A`.
-- **Packages** are checked one at a time, dependencies first, so everything in an imported package is already worked out. An import is an entity too, found after the package's own names (`find`), and only in its file. `combat.Hits` is a name, not a field: `resolve_name` finds it, and `uses` records what it refers to by its `Hits`, so `entity_of` answers the same way for a plain name and one with a package. `core:fmt` is a package with one built-in proc. A declaration's package is known from its position's file (`package_of`), which is how privacy is checked. When a package is done, its types' names get the package's name in front (`name_with_package`), since only other packages' messages will show them.
+- **Packages** are checked one at a time, dependencies first, so everything in an imported package is already worked out. An import is an entity too, found after the package's own names (`find`), and only in its file. `combat.Hits` is a name, not a field: `resolve_name` finds it, and `uses` records what it refers to by its `Hits`, so `entity_of` answers the same way for a plain name and one with a package. A declaration's package is known from its position's file (`package_of`), which is how privacy is checked. When a package is done, its types' names get the package's name in front (`name_with_package`), since only other packages' messages will show them.
 - **Warnings** go in `Info.warnings`, apart from the errors. Reading a variable or passing it by reference, or using an import's prefix, marks its entity as `used`; when the whole program is checked without errors, the local variables and imports left unmarked are reported. The driver prints warnings among the errors, in the same order, and only errors stop the build or make `nido` exit with 1.
 - **Constants are worked out at compile time** (constant folding), with Nido's rules: division rounds toward zero, `>>` keeps the sign, and dividing by a constant zero is an error. A `const` is written in place wherever it is used and gets no local. An untyped constant next to a variable takes the variable's type, so `x + 3000000000` is an error when `x` is an `int`.
 - The side tables also record what each name refers to (`uses`), what each declaration declares (`defs`), each proc's local variables in order (`locals`), and each proc's parameters, result type (a tuple for several) and named results (`params`, `results`, `named_results`). Parameters and named results share the body's scope, as in Go.
 - **Structs.** Struct types are declared with the procs and constants, so they can be used anywhere in the file; their fields are worked out once every type is declared, and then a search through the fields reports any struct that contains itself, with its chain. A field is checked like any other value (`a.opened.Day`); assigning one needs the variable it belongs to to be one that can change. A literal gives every field by position or some by name, never both. A literal without a type is checked like `zero`: it has no type until its surroundings give it one (`convert_zero`), and only then are its values checked against that struct. `==` and `!=` need both sides to be the same struct. Methods are added to their struct once every struct has its fields, so a method can come before its struct; one whose type isn't a struct, or whose name repeats a field or method, is reported and skipped. A method's body has `self` in its scope, a variable that can't be assigned and, in a `func`, whose fields can't change either. A `proc` method may change its value, so it can only be called on a variable that can change, or a field of one; the same check, `why_unchangeable`, decides whether a field can be assigned. Messages name a method in full, as `Account.Deposit`.
 - **References.** `^T` is a type of its own, made once per struct or list (`pointer_to`), so references compare by pointer like every other type; `^` is allowed only before a struct or a list, and a struct may hold a `^` to itself, since the search for structs that contain themselves follows only plain struct fields. `new T{…}` checks the literal and gives a `^T`; `new {…}` has no type until its surroundings give it a `^T` (`convert_zero`), and its literal is then checked against `T`. `nil` has no type of its own, like `zero`, and takes a reference type from its surroundings; anything else is reported ("expected an `int`, got `nil`"). `==` and `!=` need two of the same `^T`. `.` on a `^T` reads a field or calls a method of the struct it points at, and `p^` is that whole struct. What a reference points at can always change, even through a `::` reference, a parameter or a call's result, since immutability is shallow; `why_unchangeable` stops at the first reference in a chain such as `a.target.hp`. In a `func` nothing can be changed through one.
-- **`fmt.Println` is built into the checker and emitter.** `import "core:fmt"` only allows the name `fmt` (or its alias); no source for `core:fmt` exists yet. While every argument is a constant, the emitter joins them with spaces at compile time and prints them with one `Console.WriteLine`. Once packages, `dotnet:` imports, `any` and variadic parameters exist (milestone 9a), `core:fmt` becomes an ordinary Nido package and the special case is removed; programs don't change.
+- **`println` and `print` are built in,** like `len`. While every argument is a constant, the emitter joins them with spaces at compile time and prints them with one `Console.WriteLine`, or `Console.Write` for `print`.
 
 **IL conventions**
 
@@ -839,7 +885,7 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 - `&&`, `||` and `? :` work out only what they need: the right side of `&&` and `||` only when the left doesn't decide, and only the picked branch of `? :` (with a constant condition, only that branch is written at all). Strings are joined with `String.Concat`, which treats null as `""`. A method's `.maxstack` is worked out while its body is written (at least 8).
 - **Number types in IL.** Unsigned types use the `.un` forms (`div.un`, `clt.un`, `shr.un`). Small integers (`i8`, `i16`, `u8`, `u16`) are 32-bit values on the CLR's stack, so each arithmetic result is cut back to its type (`conv.u1` and so on) and wraps as the type does. Decimal comparisons use the forms that treat NaN as unordered, so any comparison with NaN except `!=` is false. Decimal constants are written by their exact bits (`ldc.r8 float64(0x4029000000000000)` for 12.5).
 - **Helper methods** are written into a program only when it uses them, where the CLR's instruction differs from Nido's rule: signed `/` and `%` by a value that might be -1 (the smallest value divided by -1 wraps instead of throwing), shifts by a count only known while running (a count of the type's width or more gives 0, or -1 for a negative value shifted right, as in Go), printing decimals (`__f64_text`, `__f32_text`), and turning a null string into `""` before a comparison (`__str`), since .NET's `op_Equality` and `CompareOrdinal` would treat them differently. Names starting with `__` are reserved, so they can't clash with the program's own. Helpers are `assembly`, not `private`, so methods in a struct's class can call them.
-- **`fmt.Println`** joins its arguments at compile time when all are constants. Otherwise each argument is turned into text while running, integers with the invariant culture and booleans as `true`/`false`, and the parts are joined with `String.Join`.
+- **`println`** joins its arguments at compile time when all are constants. Otherwise each argument is turned into text while running, integers with the invariant culture and booleans as `true`/`false`, and the parts are joined with `String.Join`.
 - **Every name from Nido code or the program name is single-quoted** (`'Main'`, `'Hello'::'Greet'`), because a bare name that is also an IL keyword, such as a proc named `add`, is a syntax error for ilasm.
 - **Runes** are .NET's `System.Text.Rune`, so a `rune` stays a type of its own at runtime. Operators work on the numbers runes stand for, and a result that is a rune again goes through a helper, `__rune`, that panics unless it is a real character: "`5000000` doesn't fit in `rune`".
 - **Slices** are one generic .NET struct that the compiler writes into a program that uses any, `__Slice<T>`: an array, a start and a length. A zeroed one, with no array, is an empty slice. Everything done to an element goes through its address, from the struct's `at` method, which checks the index as 64 bits, so none is cut short first: reading is `ldobj`, storing `stobj`, and `s[i].hp`, `&s[i]` and `proc` methods use the address as they use a variable's. `len` reads the length, and `s == zero` compares it with 0. A field through which a struct can contain itself (`Bag{items: []Item}` with `Item{bag: Bag}`) is declared as `__Untyped_Slice`, which has the same layout but doesn't name the element type, because .NET can't load two structs that need each other through a generic one; `typed` and `untyped` turn one into the other. Slicing (`slice`) checks the end, then the start, and gives the same array with a new start and length; a conversion (`copy`) copies the elements into a new array. `[]rune(s)` and `string(runes)` are helpers, `__runes` and `__runes_text`.
@@ -876,7 +922,7 @@ Changes to the generated code that would make it faster or smaller without chang
 
 - **The checker records its results in side tables** (decided 2026-12-21). It returns tables mapping each AST node to its type and each name to the declaration it refers to, the way Go's `go/types` does, rather than filling in fields on the nodes, as Odin's compiler does. The `ast` package then stays a plain description of the source and never depends on the checker's type definitions; the checker depends on `ast`, never the reverse. A node the checker hasn't typed, for example after an error, has no entry rather than an empty field. The cost is a table lookup where the emitter needs a type.
 
-- **Decimals switch to exponent form following .NET's rule, not Go's** (decided 2026-12-21, to revisit in milestone 9a). `fmt.Println` writes values up to about 10¹⁵ in full (`1000000`, `123456789012345`) and only very large or small ones as `1e+20` or `1e-05`; Go already switches at a million (`1e+06`). .NET's rule is more readable for everyday values and needs no extra code. Matching Go exactly needs a formatter of Nido's own, which is much easier to write in Nido once `core:fmt` is a real package, alongside the options for values in strings (`{price:.2}`).
+- **Decimals switch to exponent form following .NET's rule, not Go's** (decided 2026-12-21, to revisit in milestone 9a). `println` writes values up to about 10¹⁵ in full (`1000000`, `123456789012345`) and only very large or small ones as `1e+20` or `1e-05`; Go already switches at a million (`1e+06`). .NET's rule is more readable for everyday values and needs no extra code. Matching Go exactly needs a formatter of Nido's own, to consider alongside the options for values in strings (`{price:.2}`).
 
 ## Open decisions
 

@@ -155,10 +155,9 @@ println :: proc(il_string: string) -> string {
 	return strings.concatenate({"    ldstr ", il_string, "\n", WRITE_LINE}, context.temp_allocator)
 }
 
-// with_fmt wraps statements in a Main proc after `import "core:fmt"`, so the
-// first statement starts at 3:2.
-with_fmt :: proc(stmts: string) -> string {
-	return strings.concatenate({"import \"core:fmt\"\nMain :: proc()\n\t", stmts, "\n;"}, context.temp_allocator)
+// with_main wraps statements in a Main proc.
+with_main :: proc(stmts: string) -> string {
+	return strings.concatenate({"Main :: proc()\n\t", stmts, "\n;"}, context.temp_allocator)
 }
 
 // emit_src parses, checks and emits `src` as the program "Hello". Parse and
@@ -241,7 +240,7 @@ names_that_are_il_keywords :: proc(t: ^testing.T) {
 parameters_and_arguments :: proc(t: ^testing.T) {
 	// Parameters are read with `ldarg`; arguments are pushed left to right,
 	// and an untyped constant is written with its parameter's type.
-	src := "import \"core:fmt\"\nMain :: proc()\n\tadd(2, 3)\n;\nadd :: proc(a: i64, b: i64)\n\tx := a + b\n;"
+	src := "Main :: proc()\n\tadd(2, 3)\n;\nadd :: proc(a: i64, b: i64)\n\tx := a + b\n;"
 	expect_il(t, src, class_with(
 		main_method("    ldc.i8 2\n    ldc.i8 3\n    call void 'Hello'::'add'(int64, int64)\n"),
 		method_with_params("assembly", "add", "int64 'a', int64 'b'",
@@ -266,7 +265,7 @@ results_and_return :: proc(t: ^testing.T) {
 @(test)
 expression_bodies_emit :: proc(t: ^testing.T) {
 	// An `=>` body with a value returns it; one without just runs.
-	src := "import \"core:fmt\"\nMain :: proc()\n\tshow(square(3))\n;\nsquare :: proc(x: int) => x * x\nshow :: proc(n: int) => fmt.Println(n)"
+	src := "Main :: proc()\n\tshow(square(3))\n;\nsquare :: proc(x: int) => x * x\nshow :: proc(n: int) => println(n)"
 	expect_il(t, src, class_with(
 		main_method("    ldc.i4 3\n    call int32 'Hello'::'square'(int32)\n    call void 'Hello'::'show'(int32)\n"),
 		full_method("assembly", "int32", "square", "int32 'x'", "    ldarg 0\n    ldarg 0\n    mul\n    ret\n"),
@@ -345,30 +344,30 @@ il_string_literals :: proc(t: ^testing.T) {
 
 @(test)
 plain_strings :: proc(t: ^testing.T) {
-	expect_il(t, with_fmt(`fmt.Println("Hello!")`), class_with(main_method(println(`"Hello!"`))))
-	expect_il(t, with_fmt(`fmt.Println("")`), class_with(main_method(println(`""`))))
+	expect_il(t, with_main(`println("Hello!")`), class_with(main_method(println(`"Hello!"`))))
+	expect_il(t, with_main(`println("")`), class_with(main_method(println(`""`))))
 }
 
 @(test)
 strings_needing_bytes :: proc(t: ^testing.T) {
 	// Anything but printable ASCII other than `"` and `\` is written as its
 	// UTF-16 (little-endian) bytes.
-	expect_il(t, with_fmt(`fmt.Println("say \"hi\"")`),
+	expect_il(t, with_main(`println("say \"hi\"")`),
 		class_with(main_method(println("bytearray (73 00 61 00 79 00 20 00 22 00 68 00 69 00 22 00)"))))
-	expect_il(t, with_fmt(`fmt.Println("a\tb")`),
+	expect_il(t, with_main(`println("a\tb")`),
 		class_with(main_method(println("bytearray (61 00 09 00 62 00)"))))
-	expect_il(t, with_fmt(`fmt.Println("é")`),
+	expect_il(t, with_main(`println("é")`),
 		class_with(main_method(println("bytearray (E9 00)"))))
-	expect_il(t, with_fmt(`fmt.Println("\u00e9")`),
+	expect_il(t, with_main(`println("\u00e9")`),
 		class_with(main_method(println("bytearray (E9 00)"))))
 	// Outside the Basic Multilingual Plane: a surrogate pair, D83D DE00.
-	expect_il(t, with_fmt(`fmt.Println("\U0001F600")`),
+	expect_il(t, with_main(`println("\U0001F600")`),
 		class_with(main_method(println("bytearray (3D D8 00 DE)"))))
 }
 
 @(test)
 raw_string_argument :: proc(t: ^testing.T) {
-	expect_il(t, with_fmt("fmt.Println(`C:\\dir`)"),
+	expect_il(t, with_main("println(`C:\\dir`)"),
 		class_with(main_method(println("bytearray (43 00 3A 00 5C 00 64 00 69 00 72 00)"))))
 }
 
@@ -376,10 +375,8 @@ raw_string_argument :: proc(t: ^testing.T) {
 
 @(test)
 hello_world :: proc(t: ^testing.T) {
-	src := `import "core:fmt"
-
-Main :: proc()
-	fmt.Println("Hello!")
+	src := `Main :: proc()
+	println("Hello!")
 ;
 `
 	expect_il(t, src, class_with(main_method(println(`"Hello!"`))))
@@ -387,31 +384,31 @@ Main :: proc()
 
 @(test)
 println_joins_arguments_with_spaces :: proc(t: ^testing.T) {
-	expect_il(t, with_fmt(`fmt.Println("a", "b", "c")`), class_with(main_method(println(`"a b c"`))))
+	expect_il(t, with_main(`println("a", "b", "c")`), class_with(main_method(println(`"a b c"`))))
 }
 
 @(test)
 println_integers :: proc(t: ^testing.T) {
 	// Every argument is still a constant, so the whole line is joined at
 	// compile time, integers written in decimal.
-	expect_il(t, with_fmt("fmt.Println(42)"), class_with(main_method(println(`"42"`))))
-	expect_il(t, with_fmt("fmt.Println(\"a\", 42, 0xFF, 1_000, 0b101)"), class_with(main_method(println(`"a 42 255 1000 5"`))))
-	expect_il(t, with_fmt("fmt.Println(2147483647, 0)"), class_with(main_method(println(`"2147483647 0"`))))
+	expect_il(t, with_main("println(42)"), class_with(main_method(println(`"42"`))))
+	expect_il(t, with_main("println(\"a\", 42, 0xFF, 1_000, 0b101)"), class_with(main_method(println(`"a 42 255 1000 5"`))))
+	expect_il(t, with_main("println(2147483647, 0)"), class_with(main_method(println(`"2147483647 0"`))))
 }
 
 @(test)
 println_constant_expressions :: proc(t: ^testing.T) {
 	// Constant expressions are worked out at compile time; booleans print as
 	// `true` and `false` (NIDO_DESIGN.md, "Printing").
-	expect_il(t, with_fmt("fmt.Println(1 + 2 * 3, -7 / 2, ~0, 1 << 4)"), class_with(main_method(println(`"7 -3 -1 16"`))))
-	expect_il(t, with_fmt("fmt.Println(true, 1 > 2, !false && 3 >= 3)"), class_with(main_method(println(`"true false true"`))))
+	expect_il(t, with_main("println(1 + 2 * 3, -7 / 2, ~0, 1 << 4)"), class_with(main_method(println(`"7 -3 -1 16"`))))
+	expect_il(t, with_main("println(true, 1 > 2, !false && 3 >= 3)"), class_with(main_method(println(`"true false true"`))))
 }
 
 // --- Variables --------------------------------------------------------------
 
 @(test)
 locals_and_arithmetic :: proc(t: ^testing.T) {
-	expect_il(t, with_fmt("a := 17\n\tb := 5\n\tfmt.Println(a + b)"), class_with(main_method(
+	expect_il(t, with_main("a := 17\n\tb := 5\n\tprintln(a + b)"), class_with(main_method(
 		"    .locals init (int32 'a', int32 'b')\n" +
 		"    ldc.i4 17\n    stloc 0\n" +
 		"    ldc.i4 5\n    stloc 1\n" +
@@ -423,7 +420,7 @@ locals_and_arithmetic :: proc(t: ^testing.T) {
 println_joins_values_at_runtime :: proc(t: ^testing.T) {
 	// With a value that isn't a constant, the parts are joined while the
 	// program runs, with String.Join.
-	expect_il(t, with_fmt("x := 1\n\tfmt.Println(\"x is\", x)"), class_with(main_method(
+	expect_il(t, with_main("x := 1\n\tprintln(\"x is\", x)"), class_with(main_method(
 		"    .locals init (int32 'x')\n" +
 		"    ldc.i4 1\n    stloc 0\n" +
 		"    ldstr \" \"\n" +
@@ -437,7 +434,7 @@ println_joins_values_at_runtime :: proc(t: ^testing.T) {
 @(test)
 println_bool_values :: proc(t: ^testing.T) {
 	// A bool prints as `true` or `false`, not .NET's `True` and `False`.
-	expect_il(t, with_fmt("b := true\n\tfmt.Println(b)"), class_with(main_method(
+	expect_il(t, with_main("b := true\n\tprintln(b)"), class_with(main_method(
 		"    .locals init (bool 'b')\n" +
 		"    ldc.i4 1\n    stloc 0\n" +
 		"    ldloc 0\n    brtrue L0\n    ldstr \"false\"\n    br L1\n" +
@@ -450,7 +447,7 @@ println_bool_values :: proc(t: ^testing.T) {
 declarations_and_assignments :: proc(t: ^testing.T) {
 	// A declaration without a value stores the zero value; `::` and `:=`
 	// both make ordinary locals; a const makes none and is written in place.
-	expect_il(t, with_fmt("x: int\n\ts: string\n\ty :: 2 + 3\n\tconst N := 4\n\tx = y\n\tx += N"), class_with(main_method(
+	expect_il(t, with_main("x: int\n\ts: string\n\ty :: 2 + 3\n\tconst N := 4\n\tx = y\n\tx += N"), class_with(main_method(
 		"    .locals init (int32 'x', string 's', int32 'y')\n" +
 		"    ldc.i4 0\n    stloc 0\n" +
 		"    ldnull\n    stloc 1\n" +
@@ -465,7 +462,7 @@ declarations_and_assignments :: proc(t: ^testing.T) {
 decimals_and_conversions :: proc(t: ^testing.T) {
 	// Decimal constants are written by their exact bits (12.5 is
 	// 0x4029000000000000), so no value can be misread.
-	expect_il(t, with_fmt("q := 4\n\tp := 12.5\n\tx := p * f64(q)\n\tn := int(p)"), class_with(main_method(
+	expect_il(t, with_main("q := 4\n\tp := 12.5\n\tx := p * f64(q)\n\tn := int(p)"), class_with(main_method(
 		"    .locals init (int32 'q', float64 'p', float64 'x', int32 'n')\n" +
 		"    ldc.i4 4\n    stloc 0\n" +
 		"    ldc.r8 float64(0x4029000000000000)\n    stloc 1\n" +
@@ -476,7 +473,7 @@ decimals_and_conversions :: proc(t: ^testing.T) {
 @(test)
 wide_and_unsigned_integers :: proc(t: ^testing.T) {
 	// 64-bit values use ldc.i8; unsigned division uses div.un.
-	expect_il(t, with_fmt("a: i64 = 3_000_000_000\n\tb: u32 = 10\n\tc := a * 2\n\td := b / 3\n\te := b > 1"), class_with(main_method(
+	expect_il(t, with_main("a: i64 = 3_000_000_000\n\tb: u32 = 10\n\tc := a * 2\n\td := b / 3\n\te := b > 1"), class_with(main_method(
 		"    .locals init (int64 'a', uint32 'b', int64 'c', uint32 'd', bool 'e')\n" +
 		"    ldc.i8 3000000000\n    stloc 0\n" +
 		"    ldc.i4 10\n    stloc 1\n" +
@@ -489,7 +486,7 @@ wide_and_unsigned_integers :: proc(t: ^testing.T) {
 small_integers_wrap_around :: proc(t: ^testing.T) {
 	// The CLR computes small integers as 32-bit values, so each result is
 	// cut back to its type: 250 + 10 in a u8 is 4.
-	expect_il(t, with_fmt("x: u8 = 250\n\tx += 10"), class_with(main_method(
+	expect_il(t, with_main("x: u8 = 250\n\tx += 10"), class_with(main_method(
 		"    .locals init (uint8 'x')\n" +
 		"    ldc.i4 250\n    stloc 0\n" +
 		"    ldloc 0\n    ldc.i4 10\n    add\n    conv.u1\n    stloc 0\n")))
@@ -504,7 +501,7 @@ helpers_for_division_shifts_and_decimals :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	defer free_all(context.temp_allocator)
 
-	il := emit_src(t, with_fmt("a := 7\n\tb := 2\n\tfmt.Println(a / b, a % b, a << b, a >> b, f64(a))"))
+	il := emit_src(t, with_main("a := 7\n\tb := 2\n\tprintln(a / b, a % b, a << b, a >> b, f64(a))"))
 	for want in ([]string{
 		"call int32 'Hello'::'__div_i32'(int32, int32)",
 		"call int32 'Hello'::'__rem_i32'(int32, int32)",
@@ -519,7 +516,7 @@ helpers_for_division_shifts_and_decimals :: proc(t: ^testing.T) {
 	// A helper is only written when it is used.
 	testing.expect(t, !strings.contains(il, "'__div_i64'"), "want no unused helpers")
 	// A constant divisor other than 0 and -1 needs no helper.
-	il = emit_src(t, with_fmt("a := 7\n\tfmt.Println(a / 2)"))
+	il = emit_src(t, with_main("a := 7\n\tprintln(a / 2)"))
 	testing.expect(t, !strings.contains(il, "__div_i32"), "want a plain div for a constant divisor")
 }
 
@@ -528,7 +525,7 @@ helpers_for_division_shifts_and_decimals :: proc(t: ^testing.T) {
 @(test)
 string_joining :: proc(t: ^testing.T) {
 	// String.Concat treats a null string as "", as Nido does.
-	expect_il(t, with_fmt("name := \"Nido\"\n\tgreeting := \"Hello, \" + name"), class_with(main_method(
+	expect_il(t, with_main("name := \"Nido\"\n\tgreeting := \"Hello, \" + name"), class_with(main_method(
 		"    .locals init (string 'name', string 'greeting')\n" +
 		"    ldstr \"Nido\"\n    stloc 0\n" +
 		"    ldstr \"Hello, \"\n    ldloc 0\n" +
@@ -542,7 +539,7 @@ string_comparisons :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	defer free_all(context.temp_allocator)
 
-	il := emit_src(t, with_fmt("a := \"x\"\n\tb := \"y\"\n\tfmt.Println(a == b, a < b, a >= \"m\")"))
+	il := emit_src(t, with_main("a := \"x\"\n\tb := \"y\"\n\tprintln(a == b, a < b, a >= \"m\")"))
 	for want in ([]string{
 		"call string 'Hello'::'__str'(string)",
 		"call bool [System.Runtime]System.String::op_Equality(string, string)",
@@ -556,7 +553,7 @@ string_comparisons :: proc(t: ^testing.T) {
 @(test)
 conditional_expression_branches :: proc(t: ^testing.T) {
 	// Only the branch that is picked is worked out.
-	expect_il(t, with_fmt("a := 17\n\tb := 5\n\tc := a > b ? a : b"), class_with(main_method(
+	expect_il(t, with_main("a := 17\n\tb := 5\n\tc := a > b ? a : b"), class_with(main_method(
 		"    .locals init (int32 'a', int32 'b', int32 'c')\n" +
 		"    ldc.i4 17\n    stloc 0\n" +
 		"    ldc.i4 5\n    stloc 1\n" +
@@ -570,7 +567,7 @@ conditional_expression_branches :: proc(t: ^testing.T) {
 
 @(test)
 if_else_branches :: proc(t: ^testing.T) {
-	expect_il(t, with_fmt("x := 1\n\tif x > 0\n\t\tfmt.Println(\"pos\")\n\telse\n\t\tfmt.Println(\"neg\")\n\t;"), class_with(main_method(strings.concatenate({
+	expect_il(t, with_main("x := 1\n\tif x > 0\n\t\tprintln(\"pos\")\n\telse\n\t\tprintln(\"neg\")\n\t;"), class_with(main_method(strings.concatenate({
 		"    .locals init (int32 'x')\n",
 		"    ldc.i4 1\n    stloc 0\n",
 		"    ldloc 0\n    ldc.i4 0\n    cgt\n    brfalse L0\n",
@@ -584,7 +581,7 @@ if_else_branches :: proc(t: ^testing.T) {
 
 @(test)
 if_without_else :: proc(t: ^testing.T) {
-	expect_il(t, with_fmt("x := 1\n\tif x > 0 do fmt.Println(\"pos\")"), class_with(main_method(strings.concatenate({
+	expect_il(t, with_main("x := 1\n\tif x > 0 do println(\"pos\")"), class_with(main_method(strings.concatenate({
 		"    .locals init (int32 'x')\n",
 		"    ldc.i4 1\n    stloc 0\n",
 		"    ldloc 0\n    ldc.i4 0\n    cgt\n    brfalse L0\n",
@@ -597,7 +594,7 @@ if_without_else :: proc(t: ^testing.T) {
 constant_conditions_write_one_branch :: proc(t: ^testing.T) {
 	// Both branches are checked, but only the one that runs is written.
 	// Locals that share a name get distinct debug names in IL.
-	expect_il(t, with_fmt("x := 1\n\tif true\n\t\tx := 2\n\telse\n\t\tfmt.Println(\"never\")\n\t;"), class_with(main_method(
+	expect_il(t, with_main("x := 1\n\tif true\n\t\tx := 2\n\telse\n\t\tprintln(\"never\")\n\t;"), class_with(main_method(
 		"    .locals init (int32 'x', int32 'x#2')\n" +
 		"    ldc.i4 1\n    stloc 0\n" +
 		"    ldc.i4 2\n    stloc 1\n")))
@@ -606,7 +603,7 @@ constant_conditions_write_one_branch :: proc(t: ^testing.T) {
 @(test)
 while_loop :: proc(t: ^testing.T) {
 	// The condition is tested at the top; the body jumps back to it.
-	expect_il(t, with_fmt("x := 0\n\tfor x < 3\n\t\tx += 1\n\t;"), class_with(main_method(
+	expect_il(t, with_main("x := 0\n\tfor x < 3\n\t\tx += 1\n\t;"), class_with(main_method(
 		"    .locals init (int32 'x')\n" +
 		"    ldc.i4 0\n    stloc 0\n" +
 		"  L0:\n" +
@@ -619,7 +616,7 @@ while_loop :: proc(t: ^testing.T) {
 @(test)
 break_and_again_jumps :: proc(t: ^testing.T) {
 	// `again` jumps back to the top, `break` past the end.
-	expect_il(t, with_fmt("n := 0\n\tfor\n\t\tn += 1\n\t\tif n == 2 do again\n\t\tif n > 3 do break\n\t;"), class_with(main_method(
+	expect_il(t, with_main("n := 0\n\tfor\n\t\tn += 1\n\t\tif n == 2 do again\n\t\tif n > 3 do break\n\t;"), class_with(main_method(
 		"    .locals init (int32 'n')\n" +
 		"    ldc.i4 0\n    stloc 0\n" +
 		"  L0:\n" +
@@ -636,7 +633,7 @@ range_loop :: proc(t: ^testing.T) {
 	// check, each pass continues only if the distance left (compared without
 	// a sign, so it can't overflow) allows another step, so the loop variable
 	// never wraps around.
-	expect_il(t, with_fmt("for i in 0..<3 do fmt.Println(i)"), class_with(main_method(
+	expect_il(t, with_main("for i in 0..<3 do println(i)"), class_with(main_method(
 		"    .locals init (int32 'i', int32 '__end')\n" +
 		"    ldc.i4 0\n    stloc 0\n" +
 		"    ldc.i4 3\n    stloc 1\n" +
@@ -653,7 +650,7 @@ range_loop :: proc(t: ^testing.T) {
 @(test)
 setup_declaration :: proc(t: ^testing.T) {
 	// The setup is an ordinary declaration written just before the if.
-	expect_il(t, with_fmt("if x := 5, x > 3 do fmt.Println(\"big\")"), class_with(main_method(strings.concatenate({
+	expect_il(t, with_main("if x := 5, x > 3 do println(\"big\")"), class_with(main_method(strings.concatenate({
 		"    .locals init (int32 'x')\n",
 		"    ldc.i4 5\n    stloc 0\n",
 		"    ldloc 0\n    ldc.i4 3\n    cgt\n    brfalse L0\n",
@@ -664,25 +661,19 @@ setup_declaration :: proc(t: ^testing.T) {
 
 @(test)
 println_without_arguments :: proc(t: ^testing.T) {
-	expect_il(t, with_fmt("fmt.Println()"),
+	expect_il(t, with_main("println()"),
 		class_with(main_method("    call void [System.Console]System.Console::WriteLine()\n")))
 }
 
 @(test)
 statements_keep_their_order :: proc(t: ^testing.T) {
-	expect_il(t, with_fmt("fmt.Println(\"one\")\n\tfmt.Println(\"two\")"),
+	expect_il(t, with_main("println(\"one\")\n\tprintln(\"two\")"),
 		class_with(main_method(strings.concatenate({println(`"one"`), println(`"two"`)}, context.temp_allocator))))
 }
 
 @(test)
-import_alias :: proc(t: ^testing.T) {
-	src := "import f \"core:fmt\"\nMain :: proc()\n\tf.Println(\"hi\")\n;"
-	expect_il(t, src, class_with(main_method(println(`"hi"`))))
-}
-
-@(test)
 calls_to_other_procs :: proc(t: ^testing.T) {
-	src := "import \"core:fmt\"\nMain :: proc()\n\tGreet()\n\thelper()\n;\nGreet :: proc()\n\tfmt.Println(\"hi\")\n;\nhelper :: proc()\n;"
+	src := "Main :: proc()\n\tGreet()\n\thelper()\n;\nGreet :: proc()\n\tprintln(\"hi\")\n;\nhelper :: proc()\n;"
 	expect_il(t, src, class_with(
 		main_method("    call void 'Hello'::'Greet'()\n    call void 'Hello'::'helper'()\n"),
 		method("public", "Greet", println(`"hi"`)),
@@ -820,7 +811,7 @@ printing_structs_emit :: proc(t: ^testing.T) {
 
 	P :: "valuetype 'Hello'.'Pair'"
 	I :: "valuetype 'Hello'.'Inner'"
-	src := "import \"core:fmt\"\nMain :: proc()\n\tp: Pair\n\tfmt.Println(p)\n;\nPair :: struct\n\tname: string\n\tinner: Inner\n;\nInner :: struct\n\tn: int\n;\nE :: struct\n;"
+	src := "Main :: proc()\n\tp: Pair\n\tprintln(p)\n;\nPair :: struct\n\tname: string\n\tinner: Inner\n;\nInner :: struct\n\tn: int\n;\nE :: struct\n;"
 	il := emit_src(t, src)
 	for want in ([]string{
 		"    ldloc 0\n    call string 'Hello'::'__text_Pair'(" + P + ")\n    call void [System.Console]System.Console::WriteLine(string)\n",
@@ -950,8 +941,8 @@ printing_references_emit :: proc(t: ^testing.T) {
 	// without its fields, so values that refer to each other can't print
 	// forever.
 	P :: "valuetype 'Hello'.'Point'"
-	src := "Main :: proc()\n\tp := new Point{}\n\tfmt.Println(p)\n;\nPoint :: struct\n\tX: int\n\tnext: ^Point\n;\n"
-	il := emit_src(t, strings.concatenate({"import \"core:fmt\"\n", src}, context.temp_allocator))
+	src := "Main :: proc()\n\tp := new Point{}\n\tprintln(p)\n;\nPoint :: struct\n\tX: int\n\tnext: ^Point\n;\n"
+	il := emit_src(t, strings.concatenate({"", src}, context.temp_allocator))
 	for want in ([]string{
 		"    ldloc 0\n    call string 'Hello'::'__text_ref_Point'(object)\n" + WRITE_LINE,
 		"  .method assembly static string '__text_ref_Point'(object v) cil managed\n  {\n    .maxstack 8\n" +

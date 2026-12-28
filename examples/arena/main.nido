@@ -1,4 +1,3 @@
-import "core:fmt"
 import "combat"
 import "score"
 
@@ -10,7 +9,7 @@ Main :: proc()
 	tausy.Attack(sam)
 	score.Record(tausy)
 	score.Record(sam)
-	fmt.Println(tausy.Name, tausy.HP(), sam.Name, sam.HP())
-	fmt.Println(combat.MaxHp, combat.Hits, score.Total)
-	fmt.Println(sam^)
+	println(tausy.Name, tausy.HP(), sam.Name, sam.HP())
+	println(combat.MaxHp, combat.Hits, score.Total)
+	println(sam^)
 ;

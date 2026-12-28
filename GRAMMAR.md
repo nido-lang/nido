@@ -245,8 +245,6 @@ Part 2 grows with the compiler. Each section says which milestone it belongs to.
 Everything milestones 1 to 5a can parse: hello world (milestone 1); values, operators, variables and constants (milestone 2), as in [examples/calculator](examples/calculator/main.nido); control flow (milestone 3), as in [examples/fizzbuzz](examples/fizzbuzz/main.nido); procs with parameters and results (milestone 4), as in [examples/primes](examples/primes/main.nido); and structs with methods (milestone 5a), as in [examples/bank](examples/bank/main.nido):
 
 ```odin
-import "core:fmt"
-
 const TaxRate := 0.25
 
 Main :: proc()
@@ -254,9 +252,9 @@ Main :: proc()
 		total := 12.5 * f64(quantity) * (1 + TaxRate)
 		if quantity == 3 do again
 		if size := total > 50 ? "big" : "small", quantity < 4
-			fmt.Println("Total:", total, size)
+			println("Total:", total, size)
 		else
-			fmt.Println("Last:", total, size)
+			println("Last:", total, size)
 		;
 	;
 ;
@@ -276,7 +274,7 @@ Imports come before all other declarations, and apply only to their own file (NI
 ImportDecl   = "import" [ identifier ] string_lit .
 ```
 
-The optional identifier is an alias (`import netutils "net/utils"`). The string is an import path such as `"core:fmt"`, `"dotnet:System.Text"`, `"github:tausy/mylib"` or a project path such as `"combat"`.
+The optional identifier is an alias (`import netutils "net/utils"`). The string is an import path such as `"core:strings"`, `"dotnet:System.Text"`, `"github:tausy/mylib"` or a project path such as `"combat"`.
 
 ### Declarations
 
@@ -382,9 +380,8 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 ### Notes
 
-- The checker recognizes `fmt.Println` directly, and the emitter turns it into a call to `System.Console.WriteLine`. Once `core:fmt` exists it is an ordinary package.
 - The root package must declare `Main`; without it, building is an error.
-- Only `core:fmt` and the project's own folders can be imported; `github:`, `dotnet:` and other `core:` paths are errors at the `import`.
+- Only the project's own folders can be imported; `github:`, `dotnet:` and `core:` paths are errors at the `import`.
 - Because a line starting with `.` continues the line before (see "Newlines"), a block's first line can't start with `.`: it would join the proc's header line. No statement can start with `.`, so this only affects invalid code, but the error then points at the header.
 
 ## Planned sections
