@@ -325,8 +325,9 @@ A block starts on the line after its header, holds one statement per line and en
 
 ```
 Statement    = VarDecl | AssignStmt | IfStmt | ForStmt | BranchStmt | ReturnStmt | ExprStmt .
-ForStmt      = [ identifier ":" ] "for" [ [ Setup ] ( Expr | Range ) ] ( "do" Statement | BlockBody ";" ) .
+ForStmt      = [ identifier ":" ] "for" [ [ Setup ] ( Expr | Range | Each ) ] ( "do" Statement | BlockBody ";" ) .
 Range        = identifier "in" Expr ( "..<" | "..=" ) Expr [ "step" Expr ] .
+Each         = identifier [ "," identifier ] "in" Expr .
 BranchStmt   = ( "break" | "again" ) [ identifier ] .
 ReturnStmt   = "return" [ ExprList ] .
 IfStmt       = "if" [ Setup ] Expr ( "do" Statement
@@ -342,8 +343,8 @@ ExprStmt     = Expr .
 - An assignment with several targets (`a, b = b, a`) uses `=`; a compound form such as `+=` changes one variable.
 - An expression statement must be a call, and the left side of an assignment must be a variable or a field of one (`a.opened.Day = 1`); the checker enforces both, not the grammar.
 - Declarations and assignments were added in milestone 2; `if`, `for`, `break`, `again` and setups in milestone 3; `return`, several names and `_` in milestone 4; and assignments to fields in milestone 5a.
-- `for cond` repeats while `cond` is true; a bare `for` repeats until a `break`; `for i in start ..< end` (or `..=`, optionally with `step`) counts through a range. A `for` followed by a name and `in` is a range loop.
-- A **setup** is a declaration followed by a comma at the start of an `if`, `else if` or `for` header: `if x := f(), x > 10`. Its names belong to that statement and end at its `;`; an `else if` setup's names are visible from there to the end of the chain (NIDO_DESIGN.md, "Conditions and blocks"). The parser recognizes one by a list of names followed by `:=`, `::` or `:`, which no condition can start with. A `for` with a setup must also have a condition or a range, and a setup can't be `const`. The comma-separated values run on into the condition, so the last expression is the condition (in a `for`, possibly the name that starts a range): `if a, b := f(), g(), a < b`, `for n := len(s), i in 0..<n`.
+- `for cond` repeats while `cond` is true; a bare `for` repeats until a `break`; `for i in start ..< end` (or `..=`, optionally with `step`) counts through a range. A `for` followed by a name, or two separated by a comma, and `in` is a range loop or goes through a value: `for r in s` and `for r, i in s`, over a string's characters, were added in milestone 7a. The parser tells them apart by the `..<` or `..=` after the first expression.
+- A **setup** is a declaration followed by a comma at the start of an `if`, `else if` or `for` header: `if x := f(), x > 10`. Its names belong to that statement and end at its `;`; an `else if` setup's names are visible from there to the end of the chain (NIDO_DESIGN.md, "Conditions and blocks"). The parser recognizes one by a list of names followed by `:=`, `::` or `:`, which no condition can start with. A `for` with a setup must also have a condition or a range, and a setup can't be `const`. The comma-separated values run on into the condition, so the last expression is the condition (in a `for`, possibly the name that starts a range): `if a, b := f(), g(), a < b`, `for n := len(s), i in 0..<n`. In `for n := 3, r, i in s` the last two are the loop's names; that needs one value per name before them, so a call with several results can't be the setup of a loop with a position.
 - A label (`name:`) can only come before `for`. The parser tells `name: for` apart from a typed declaration such as `x: int` by the keyword after the `:`.
 - An `if` chain ends with a single `;`: each `BlockBody` runs until the `else` or `;` after it. A one-line `if … do` takes one statement and has no `else`; an `else if` takes a block, not `do`.
 
@@ -387,7 +388,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 7a, slices and text:** the types `[]T` and `[*]T`, and their literals (`[]int{1, 2}`); indexing and slicing (`s[3]`, `s[1:3]`, `s[1:]`, `s[:]`); conversions to them (`[]rune(s)`); a type as `make`'s first argument; `new` before a list literal or with a list type in its parentheses; `..x` in a call's arguments; `for v, i in x` over strings, slices and lists, and `for &v, i in x`; and rune literals in expressions. After `[`, a `*` followed by `]` can only be a list type, since `*` is never a prefix operator.
+- **Milestone 7a, slices and text** (rune literals in expressions and loops over strings are done, above): the types `[]T` and `[*]T`, and their literals (`[]int{1, 2}`); indexing and slicing (`s[3]`, `s[1:3]`, `s[1:]`, `s[:]`); conversions to them (`[]rune(s)`); a type as `make`'s first argument; `new` before a list literal or with a list type in its parentheses; `..x` in a call's arguments; `for v, i in x` over slices and lists, and `for &v, i in x`. After `[`, a `*` followed by `]` can only be a list type, since `*` is never a prefix operator.
 - **Milestone 7b, fixed arrays:** fixed-array types and literals, and `u8"…"` strings.
 - **Milestone 7c, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
 - **Milestone 8, .NET bindings:** `foreign "Assembly"` blocks; `class`, `struct` and `enum` declarations inside them; the `static`, `readonly` and `new` modifiers before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10. The forms are in NIDO_DESIGN.md, ".NET bindings".

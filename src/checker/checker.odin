@@ -293,7 +293,7 @@ Entity :: struct {
 	type:      ^Type,          // variables and constants; the type itself for a type
 	value:     Constant,       // constants
 	immutable: bool,           // a variable declared with `::`
-	loop_var:  bool,           // a range loop's variable, which can't be assigned
+	loop_var:  bool,           // the variable of a `for … in` loop, which can't be assigned
 	param:     bool,           // a proc's parameter, which can't be assigned unless it is `by_ref`
 	global:    bool,           // a variable declared at the top level, stored in a static field
 	by_ref:    bool,           // a `&` parameter: the address of the caller's variable
@@ -472,7 +472,8 @@ Info :: struct {
 	results: map[^ast.Proc_Decl]^Type,           // each proc's result type, a tuple if it has several; nil if it returns nothing
 	named_results: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's named results, which are also among its locals
 	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
-	loop_vars: map[^ast.For_Stmt]^Entity,         // each range loop's variable
+	loop_vars: map[^ast.For_Stmt]^Entity,         // each `for … in` loop's variable
+	loop_indexes: map[^ast.For_Stmt]^Entity,      // the position `i` of each `for x, i in …` loop
 	packages: map[int]^ast.Package,              // each file's package, by the file's number
 	structs: [dynamic]^Type,                     // every struct type, by package, in the order declared, distinct structs last
 	distincts: [dynamic]^Type,                   // every distinct number and string type
@@ -618,6 +619,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	info.named_results = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.branches = make(map[^ast.Branch_Stmt]^ast.For_Stmt, allocator)
 	info.loop_vars = make(map[^ast.For_Stmt]^Entity, allocator)
+	info.loop_indexes = make(map[^ast.For_Stmt]^Entity, allocator)
 	info.packages = make(map[int]^ast.Package, allocator)
 	info.structs = make([dynamic]^Type, allocator)
 	info.distincts = make([dynamic]^Type, allocator)
@@ -1791,7 +1793,11 @@ check_for :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 		// The loop variable lives in a scope of its own, around the body.
 		saved := c.scope
 		c.scope = new_scope(c, saved)
-		check_range(c, s)
+		if s.over != nil {
+			check_each(c, s)
+		} else {
+			check_range(c, s)
+		}
 		append(&c.loops, s)
 		check_block(c, s.body)
 		pop(&c.loops)
@@ -1837,16 +1843,42 @@ check_range :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 		}
 	}
 
-	e := new_entity(c, .Variable, s.var.name, s.var.pos, t)
+	c.info.loop_vars[s] = declare_loop_var(c, s.var, t)
+}
+
+// declare_loop_var declares a variable of a `for … in` loop, which can't be
+// assigned.
+declare_loop_var :: proc(c: ^Checker, name: ^ast.Ident, t: ^Type) -> ^Entity {
+	e := new_entity(c, .Variable, name.name, name.pos, t)
 	e.loop_var = true
 	locals := &c.info.locals[c.proc_decl]
 	e.local = len(locals)
 	append(locals, e)
-	declare(c, c.scope, e)
 	if e.name != "_" {
+		declare(c, c.scope, e)
 		append(&c.can_be_unused, e)
 	}
-	c.info.loop_vars[s] = e
+	return e
+}
+
+// check_each checks a loop over the characters of a string, `for r in s` or
+// `for r, i in s`, and declares its variables: a `rune` and its position.
+check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
+	elem := t_invalid
+	t := check_value(c, s.over)
+	switch {
+	case t == t_invalid:
+	case t == t_zero:
+		report_no_type(c, s.over)
+	case t.kind == .String:
+		elem = t_rune
+	case:
+		errorf(c, ast.expr_pos(s.over), "expected a range or a string after `in`, got %s", a_type(c, t))
+	}
+	c.info.loop_vars[s] = declare_loop_var(c, s.var, elem)
+	if s.index != nil {
+		c.info.loop_indexes[s] = declare_loop_var(c, s.index, t_int)
+	}
 }
 
 check_range_bounds :: proc(c: ^Checker, s: ^ast.For_Stmt) -> ^Type {

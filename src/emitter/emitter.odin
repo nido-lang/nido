@@ -75,6 +75,7 @@ Helper :: enum u8 {
 	Str,                                // a null string as "", before comparing
 	Quote,                              // a string in quotes, with escapes, inside a printed struct
 	Rune,                               // a number as the rune it stands for, which must be a real character
+	Next_Rune,                          // the character at a place in a string, which moves past it
 	Rune_Value, Rune_Text, Rune_Quote,  // a rune as a number, as text, and in quotes inside a printed struct
 }
 
@@ -698,6 +699,10 @@ write_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	if s.setup != nil {
 		write_statement(e, s.setup, d)
 	}
+	if s.over != nil {
+		write_string_for(e, s, d)
+		return
+	}
 	if s.var != nil {
 		write_range_for(e, s, d)
 		return
@@ -1086,6 +1091,49 @@ write_range_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	wrap(e, t)
 	opf(e, -1, "stloc %d", i)
 	opf(e, 0, "br L%d", body)
+	write_label(e, labels.done)
+}
+
+// write_string_for writes a loop over a string's characters. A hidden local
+// holds the string, so it is worked out once, and another the place of the
+// next character, in UTF-16 units: a character takes one or two.
+write_string_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
+	text := new_temp(e, d, "__text", checker.t_string)
+	next := new_temp(e, d, "__next", checker.t_int)
+	index, has_index := e.info.loop_indexes[s]
+	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
+	e.loop_labels[s] = labels
+
+	write_base(e, s.over)
+	if _, is_constant := checker.value_of(e.info, s.over); !is_constant {
+		call_helper(e, .Str)
+	}
+	opf(e, -1, "stloc %d", text)
+	op(e, "ldc.i4 0", +1)
+	opf(e, -1, "stloc %d", next)
+	if has_index {
+		// Each pass, `again` ones included, starts by adding 1.
+		op(e, "ldc.i4 -1", +1)
+		opf(e, -1, "stloc %d", index.local)
+	}
+
+	write_label(e, labels.again)
+	opf(e, +1, "ldloc %d", next)
+	opf(e, +1, "ldloc %d", text)
+	op(e, "callvirt instance int32 [System.Runtime]System.String::get_Length()", 0)
+	opf(e, -2, "bge L%d", labels.done)
+	opf(e, +1, "ldloc %d", text)
+	opf(e, +1, "ldloca %d", next)
+	call_helper(e, .Next_Rune)
+	opf(e, -1, "stloc %d", e.info.loop_vars[s].local)
+	if has_index {
+		opf(e, +1, "ldloc %d", index.local)
+		op(e, "ldc.i4 1", +1)
+		op(e, "add", -1)
+		opf(e, -1, "stloc %d", index.local)
+	}
+	write_block(e, s.body, d)
+	opf(e, 0, "br L%d", labels.again)
 	write_label(e, labels.done)
 }
 
@@ -1970,6 +2018,7 @@ helper_info :: proc(h: Helper) -> Helper_Info {
 	case .Str:      return {"__str", "string '%s'::'__str'(string)", 1}
 	case .Quote:    return {"__quote", "string '%s'::'__quote'(string)", 1}
 	case .Rune:       return {"__rune", RUNE + " '%s'::'__rune'(int64)", 1}
+	case .Next_Rune:  return {"__next_rune", RUNE + " '%s'::'__next_rune'(string, int32&)", 2}
 	case .Rune_Value: return {"__rune_value", "int32 '%s'::'__rune_value'(" + RUNE + ")", 1}
 	case .Rune_Text:  return {"__rune_text", "string '%s'::'__rune_text'(" + RUNE + ")", 1}
 	case .Rune_Quote: return {"__rune_quote", "string '%s'::'__rune_quote'(" + RUNE + ")", 1}
@@ -2071,6 +2120,14 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		strings.write_string(b, "  L0:\n    ldstr \"`\"\n    ldarga 0\n    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()\n")
 		strings.write_string(b, "    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)\n    ldstr \"` doesn't fit in `rune`\"\n")
 		strings.write_string(b, "    call string [System.Runtime]System.String::Concat(string, string, string)\n    newobj instance void [System.Runtime]System.OverflowException::.ctor(string)\n    throw\n  }\n")
+
+	case .Next_Rune:
+		// Text from .NET can hold half a character on its own; it is read as
+		// `\uFFFD`, the replacement character, as .NET does.
+		strings.write_string(b, "  .method assembly static " + RUNE + " '__next_rune'(string s, int32& next) cil managed\n  {\n    .maxstack 8\n    .locals init (" + RUNE + ")\n")
+		strings.write_string(b, "    ldarg.0\n    ldarg.1\n    ldind.i4\n    ldloca 0\n    call bool " + RUNE + "::TryGetRuneAt(string, int32, " + RUNE + "&)\n    brtrue L0\n")
+		strings.write_string(b, "    call " + RUNE + " " + RUNE + "::get_ReplacementChar()\n    stloc 0\n")
+		strings.write_string(b, "  L0:\n    ldarg.1\n    ldarg.1\n    ldind.i4\n    ldloca 0\n    call instance int32 " + RUNE + "::get_Utf16SequenceLength()\n    add\n    stind.i4\n    ldloc 0\n    ret\n  }\n")
 
 	case .Rune_Value:
 		strings.write_string(b, "  .method assembly static int32 '__rune_value'(" + RUNE + " r) cil managed\n  {\n    .maxstack 8\n")

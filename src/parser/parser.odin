@@ -802,8 +802,9 @@ parse_block_body :: proc(p: ^Parser) -> ^ast.Block {
 	return b
 }
 
-// ForStmt = [ identifier ":" ] "for" [ Setup ( Expr | Range ) | Expr | Range ]
+// ForStmt = [ identifier ":" ] "for" [ Setup ( Expr | Range | Each ) | Expr | Range | Each ]
 //           ( "do" Statement | Block ) .
+// Each    = identifier [ "," identifier ] "in" Expr .
 // Range   = identifier "in" Expr ( "..<" | "..=" ) Expr [ "step" Expr ] .
 // Returns nil after reporting an error.
 parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
@@ -825,17 +826,36 @@ parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 	// After a setup with values, `i in …` arrives as the name `i`.
 	range_var, is_name := after_setup.(^ast.Ident)
 	starts_range := is_name && p.tok.kind == .In
+	has_index := p.tok.kind == .Ident && peek_kind(p, 1) == .Comma && peek_kind(p, 2) == .Ident && peek_kind(p, 3) == .In
 	if after_setup != nil && !starts_range {
 		s.cond = after_setup
-	} else if starts_range || (p.tok.kind == .Ident && peek_kind(p, 1) == .In) {
+	} else if starts_range || has_index || (p.tok.kind == .Ident && peek_kind(p, 1) == .In) {
 		s.var = range_var if starts_range else parse_ident(p)
+		if has_index {
+			next(p) // ,
+			s.index = parse_ident(p)
+		} else if starts_range && len(s.setup.values) == len(s.setup.names) + 1 {
+			// `for n := 3, r, i in s`: `r` arrived as one value too many.
+			if var, var_is_name := s.setup.values[len(s.setup.values) - 1].(^ast.Ident); var_is_name {
+				s.var, s.index = var, range_var
+				pop(&s.setup.values)
+			}
+		}
 		next(p) // in
 		s.low = parse_expr(p)
 		if s.low == nil {
 			return nil
 		}
+		if p.tok.kind == .Newline || p.tok.kind == .Do {
+			s.over, s.low = s.low, nil
+			return parse_for_body(p, s)
+		}
 		if p.tok.kind != .Range_Half && p.tok.kind != .Range_Full {
 			error_here(p, fmt.aprintf("expected `..<` or `..=` in the range, got %s", describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+		if s.index != nil {
+			error_at(p, s.index.pos, fmt.aprintf("a loop over a range has one variable, got a second, `%s`", s.index.name, allocator = p.allocator))
 			return nil
 		}
 		s.inclusive = p.tok.kind == .Range_Full
@@ -857,7 +877,11 @@ parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 			return nil
 		}
 	}
+	return parse_for_body(p, s)
+}
 
+// parse_for_body parses a loop's body, after its header.
+parse_for_body :: proc(p: ^Parser, s: ^ast.For_Stmt) -> ^ast.For_Stmt {
 	#partial switch p.tok.kind {
 	case .Do:
 		next(p)

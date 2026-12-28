@@ -1494,6 +1494,63 @@ n! 😀 true y
 }
 
 @(test)
+build_and_run_loops_over_strings :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+Name as distinct string
+
+Person :: struct
+	name: string
+;
+
+Main :: proc()
+	for r, i in "Hi 😀é!"
+		fmt.Println(i, r)
+	;
+	for _ in "" do fmt.Println("never")
+	p: Person
+	for _ in p.name do fmt.Println("never")
+
+	s := "abcdef"
+	for r, i in s
+		s = "changed"
+		if r == 'b' do again
+		if i == 4 do break
+		fmt.Println(r, i)
+	;
+	fmt.Println(s, count("a-b-c", '-'), first("é?"), int(first("")))
+	outer: for a in Name("xy")
+		for b in twice("12")
+			if b == '2' do again outer
+			fmt.Println(string(a) + string(b))
+		;
+	;
+	for t := "go", r, i in t do fmt.Println(r, i, t)
+;
+
+twice :: proc(s: string) -> string
+	fmt.Println("once")
+	return s + s
+;
+
+count :: func(s: string, want: rune) -> int
+	n := 0
+	for r in s
+		if r == want do n += 1
+	;
+	return n
+;
+
+first :: func(s: string) -> rune
+	for r in s do return r
+	return zero
+;
+`
+	expect_output(t, {{"main.nido", src}}, "0 H\n1 i\n2  \n3 😀\n4 é\n5 !\na 0\nc 2\nd 3\nchanged 2 é 0\nonce\nx1\nonce\ny1\ng 0 go\no 1 go\n")
+}
+
+@(test)
 a_bad_rune_panics :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	Case :: struct {

@@ -1556,3 +1556,15 @@ runes :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("", "Letter as distinct rune\n"), 5, 20, "expected a number type, `string` or a struct after `distinct`, got the type `rune`")
 	expect_message(t, with_procs("r := \"a\" == 'a'", ""), 3, 14, "expected a `string` on the right of `==`, got a `rune`")
 }
+
+@(test)
+loops_over_strings :: proc(t: ^testing.T) {
+	expect_ok(t, with_procs("s := \"abc\"\n\tfor r, i in s\n\t\tx: rune = r\n\t\tn: int = i\n\t\tfmt.Println(x, n)\n\t;\n\tfor _ in s do fmt.Println()\n\tfor _, _ in \"x\" + s do fmt.Println()\n\tfor r in Name(s) do fmt.Println(r, count(s))", "Name as distinct string\ncount :: func(s: string) -> int\n\tn := 0\n\tfor _ in s do n += 1\n\treturn n\n;\n"))
+	expect_message(t, with_procs("for x in 5 do fmt.Println(x)", ""), 3, 11, "expected a range or a string after `in`, got an `int`")
+	expect_message(t, with_procs("for x in 'a' do fmt.Println(x)", ""), 3, 11, "expected a range or a string after `in`, got a `rune`")
+	expect_message(t, with_procs("for x in zero do fmt.Println(x)", ""), 3, 11, ZERO_HAS_NO_TYPE)
+	expect_message(t, with_procs("for r in \"a\"\n\t\tr = 'b'\n\t;", ""), 4, 3, "`r` can't be changed: it is a loop variable")
+	expect_message(t, with_procs("for r, i in \"a\"\n\t\ti += 1\n\t\tfmt.Println(r)\n\t;", ""), 4, 3, "`i` can't be changed: it is a loop variable")
+	expect_message(t, with_procs("for r, r in \"a\" do fmt.Println(r)", ""), 3, 9, "`r` is already declared")
+	expect_message(t, with_procs("for r in \"a\" do fmt.Println(r)\n\tfmt.Println(r)", ""), 4, 14, "`r` is not declared")
+}

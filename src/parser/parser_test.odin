@@ -493,6 +493,20 @@ range_loop_errors :: proc(t: ^testing.T) {
 }
 
 @(test)
+string_loops :: proc(t: ^testing.T) {
+	// Trees: (for r[, i] in s (body)).
+	expect_ast(t, in_main_lines("for r in s", "\tf(r)", ";"), main_tree("(for r in s ((call f r)))"))
+	expect_ast(t, in_main("for r, i in g(s) + \"x\" do f(r, i)"), main_tree("(for r, i in (+ (call g s) \"x\") ((call f r i)))"))
+	expect_ast(t, in_main("for _, i in s do f(i)"), main_tree("(for _, i in s ((call f i)))"))
+	expect_ast(t, in_main("for s := g(), r in s do f(r)"), main_tree("(for (var s = (call g)) r in s ((call f r)))"))
+	expect_ast(t, in_main("for s := g(), r, i in s do f(r)"), main_tree("(for (var s = (call g)) r, i in s ((call f r)))"))
+	expect_ast(t, in_main("for a, b := 1, 2, r, i in s do f(r)"), main_tree("(for (var a, b = 1, 2) r, i in s ((call f r)))"))
+	expect_ast(t, in_main("for n: int, r, i in s do f(r)"), main_tree("(for (var n : int) r, i in s ((call f r)))"))
+	expect_message(t, in_main("for i, j in 0..<10 do f()"), 2, 9, "a loop over a range has one variable, got a second, `j`")
+	expect_message(t, in_main("for r in s step 2 do f()"), 2, 13, "expected `..<` or `..=` in the range, got `step`")
+}
+
+@(test)
 setup_declarations :: proc(t: ^testing.T) {
 	// Trees: the setup comes first inside the `if` or `for`.
 	expect_ast(t, in_main_lines("if x := f(), x > 10", "\tg(x)", "else", "\th()", ";"),
