@@ -57,8 +57,8 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct` of built-in types and Nido structs) | A small game with shared players and a distinct type (done) |
 | 6 | Multiple files and packages: the loader (part 4); privacy across packages (capitalized types, fields and methods are visible to other packages, lowercase ones aren't); global variables, set up by each package's `__init()` in dependency order; distinct types made from another package's struct; warnings: unused variables and imports, and hiding a built-in type's name | An arena in three packages (done) |
 | 7a | **Slices and text** (see "Milestone 7a: slices and text"): slices `[]T` and lists `[*]T`, with `make`, `len`, `append`, `pop`, `delete`, `clear` and slicing (`s[1:3]`); `rune`, and conversions between runes and strings; loops over strings, slices and lists; changing and lending an element (`s[3].hp = 5`, `&s[3]`); slices of references (`[]^Player`) | A Caesar cipher |
-| 7b | **Fixed arrays and the rest of sequences:** `[N]T`, arrays inside arrays, copying and comparing them, lending their elements, and copying one to a slice (`[]int(a)`); `min`, `max`; `u8"…"` strings; deciding about distinct slices | Tic-tac-toe |
-| 7c | Maps and loops over them, enums and `.Name`, `switch` (with setups); deciding about distinct maps and `distinct bool` | Word count |
+| 7b | **Fixed arrays and the rest of sequences:** `[N]T`, arrays inside arrays, copying and comparing them, lending their elements, and copying one to a slice (`[]int(a)`), and `new [N]T{…}`; `min`, `max`; `u8"…"` strings; deciding about distinct slices | Tic-tac-toe |
+| 7c | Maps and loops over them, enums and `.Name`, `switch` (with setups); deciding whether maps are values, and about distinct maps and `distinct bool` | Word count |
 | 8 | **.NET bindings** (parts 5 and 6), complete: `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, .NET classes, structs and enums, static and instance members, procedure groups for overloads, `New` constructors, properties, constants, `&` for `ref` and `out`, .NET methods that take or return arrays, aliases of .NET types; the first binding, `System` | A number-guessing program (see "Milestone 8: .NET bindings") |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), and `core:fmt` as a real Nido package (revisit when decimals switch to exponent form; see "Decisions") | Shapes behind an interface |
 | 9b | Errors as values, `or_return`, `or_else`, `try`, `defer` (Go's rules), `Main :: proc() -> Error`; a small `core:` package for reading and writing files, over a `System.IO` binding | A config file parser |
@@ -647,7 +647,7 @@ combat.Player{Name = "Sam", hp = 70}
 
 Agreed 2026-12-28. The language decisions are in NIDO_DESIGN.md, "Slices and lists", "Strings" (runes and conversions) and "Printing".
 
-**In scope:** `rune` values, their arithmetic, comparisons and conversions; `[]T` and `[*]T`, with literals, `make`, `len`, indexing, slicing and copying conversions; `append` (with `..`), `pop`, `delete` and `clear`; changing and lending elements; loops over strings, slices and lists, with `&` and positions, and the check for a list whose size changes in its own loop; `== zero`; printing runes, slices and lists; the rule for a `func`'s own slices and lists; slices of references (`[]^Player`) and of slices; aliases of slice and list types.
+**In scope:** `rune` values, their arithmetic, comparisons and conversions; `[]T` and `[*]T`, with literals, `make`, `len`, indexing, slicing and copying conversions; lists as values, copied when stored and shared through `new [*]T{…}`, also inside structs; `append` (with `..`), `pop`, `delete` and `clear`; changing and lending elements; loops over strings, slices and lists, with `&` and positions, and the check for a list whose size changes in its own loop; `==` on lists, and `== zero` on both; printing runes, slices and lists; the rule for slices a `func` made; slices of references (`[]^Player`) and of slices; aliases of slice and list types.
 
 **Not in scope:** fixed arrays, `min`, `max`, `u8"…"` strings and distinct slices (7b); maps (7c); variadic procs (9a); indexing strings (a possible future feature); distinct runes and ranges over runes, which are errors for now.
 
@@ -657,11 +657,12 @@ Agreed 2026-12-28. The language decisions are in NIDO_DESIGN.md, "Slices and lis
 2. Loops over strings
 3. Slices: types, literals, `make`, `len`, indexing, changing and lending elements, bounds checks, and `== zero`
 4. Slicing, and copying conversions, with `[]rune(s)` and `string(runes)`
-5. Lists: `[*]T`, `append`, `..`, `pop`, `delete` and `clear`
-6. Loops over slices and lists, `for &v`, and the check for size changes
-7. Printing slices and lists, inside structs too
-8. A `func`'s own slices and lists
-9. The example and the docs
+5. Lists: `[*]T`, `append`, `..`, `pop`, `delete` and `clear`, copying them and `==`, inside structs too
+6. Shared lists: `^[*]T` and `new`
+7. Loops over slices and lists, `for &v`, and the check for size changes
+8. Printing slices and lists, inside structs too
+9. Lists and slices in a `func`
+10. The example and the docs
 
 **Target program,** `examples/cipher`:
 
