@@ -60,7 +60,8 @@ count :: proc(start, end: int)
 for i in 0..<10                // counting up
 for i in 0..<10 step 2         // 0, 2, 4, 6, 8
 for i in 10..=0 step -1        // counting down: 10 to 0
-for v, i in items              // over a slice, map, string...
+for v, i in items              // over a slice, list, map or string
+for &v in items                // lends each element of a slice or list, to change it
 
 for hp > 0                     // "while": repeats while the condition holds
 	hp -= 1
@@ -150,7 +151,7 @@ Indentation is never checked. A forgotten `;` is reported where the compiler fin
 - **Calls the compiler can't resolve are assumed to reach every possible target** in the same package and the packages it imports, never in packages that import it, since their code hasn't run yet. An interface call such as `shape.Area()` counts the uses in every matching method of every such type that satisfies the interface, and a call through a proc value counts every such proc ever used as a value. This can report a cycle that wouldn't happen at runtime; the fix is to move that setup into `Main`.
 - **Initialization cycles are a compile error**, reported with the procs on the way: "initialization cycle: `A` -> `load` -> `B` -> `A`". A global without a value (`x: int`) is zero from the start, so it needs nothing and is never part of a cycle.
 - .NET code called from an initializer can't be traced; it could only reach your globals through a callback, which is documented as unsupported.
-- **`func` may read `const` globals and `::` globals of plain value types** (primitives, strings, and structs with no `^T` anywhere inside). `::` globals holding a `^T` are off-limits, because shallow immutability lets their contents change. Deeply immutable `^T` globals may be allowed later, once deep immutability exists.
+- **`func` may read `const` globals and `::` globals of plain value types** (primitives, strings, and structs with no `^T`, slice or list anywhere inside). `::` globals holding a `^T` are off-limits, because shallow immutability lets their contents change. Deeply immutable `^T` globals may be allowed later, once deep immutability exists.
 
 ## Packages
 
@@ -281,7 +282,7 @@ Every type is a struct (a CLR value type); `^T` is for references you keep, and 
 - **Literals follow Go's rules.** `Date{2026, 12, 22}` gives every field, in order. `Date{Year = 2026}` names fields, and the ones left out are zero. One literal can't mix the two forms or name a field twice. A literal can span several lines, with a trailing comma allowed. `Date{}` is the zero value.
 - **The type can be left off where it is already fixed,** following the same rule as `zero`: `{2026, 12, 22}` takes the type its surroundings expect. That is a declared type (`d: Date = {}`), the variable or field it is stored in (`a.opened = {Year = 2027}`), a parameter (`show({1, 2, 3})`), a result (`=> {owner = owner, opened = opened}`, `return {year, 12, 25}`), a field of another literal (`Account{opened = {2026, 12, 22}}`), and the other side of `==`, `!=` or `? :`. Where nothing gives it a type it is a compile error: `x := {1, 2}`, `fmt.Println({1, 2})`, `{1} == {1}`. Go allows this only inside another literal; Odin allows it wherever a type is expected, as Nido does.
 - **What can change:** a field of a variable, and of `self` in a `proc` method, can be assigned, at any depth: `a.opened.Day = 1`. A field of a `::` value, a parameter, a call result, or `self` in a `func` can't, and a `proc` method can't be called on them either. `func` methods can be called on anything. In a `proc` method `self` can also be assigned as a whole (`self = {}`), which changes the value the method was called on, like assigning a `&` parameter (milestone 5b); in a `func` it can't.
-- **`==` and `!=` compare field by field,** in declaration order. Every struct whose fields can all be compared can be compared, which today is every struct. `p == zero` checks for the zero value.
+- **`==` and `!=` compare field by field,** in declaration order. Every struct whose fields can all be compared can be compared, which is every struct without a slice or a list. `p == zero` checks for the zero value.
 - **Copies:** assigning, passing and returning a struct copies the whole value.
 - **Visibility:** fields and methods follow the uppercase rule, which matters only across packages (milestone 6).
 
@@ -304,7 +305,7 @@ Every type is a struct (a CLR value type); `^T` is for references you keep, and 
 - Cannot be stored in a field, array or heap value; cannot be returned; cannot be captured by a closure.
 - These limits can be loosened later without breaking existing code.
 - **Inside the proc, a `&` parameter works like the value itself, as `self` does** (agreed for milestone 5b): reading it reads the caller's value, and assigning it or its fields changes the caller's value, so `heal :: proc(hp: &HP, n: HP)` can do `hp += n`. It is the one kind of parameter that can be assigned. In a `func` it can only be read.
-- **Every call that lends writes `&`,** including passing a `&` parameter on: `move(&p, 1, 2)` inside a proc whose `p` is a `&Pos`. What can be lent is what can be assigned: a variable that can change, a field of one, a field reached through a `^T` (even a `::` one, since immutability is shallow), `p^`, a `&` parameter, and `self` in a `proc` method. A `::` value, an ordinary parameter, a loop variable, a call result and a constant can't be lent.
+- **Every call that lends writes `&`,** including passing a `&` parameter on: `move(&p, 1, 2)` inside a proc whose `p` is a `&Pos`. What can be lent is what can be assigned: a variable that can change, a field of one, a field reached through a `^T` (even a `::` one, since immutability is shallow), `p^`, a `&` parameter, and `self` in a `proc` method. An element of a slice or list can be lent, and so can the variable of a `for &v` loop. A `::` value, an ordinary parameter, any other loop variable, a call result and a constant can't be lent.
 
 ```odin
 Move :: proc(p: &Point, dx: f32)
@@ -346,11 +347,48 @@ SetColor(.Green)
 - **A `switch` on an enum must cover every value or have `else:`**, so adding a value later points to every switch that forgot it.
 - Bit sets (Odin's `bit_set`) may come later.
 
-**Slices, maps and fixed arrays**
+**Slices and lists**
 
-- **Slices `[]T` work like Go's.** A slice is a small handle (backing array, start, length, capacity) compiled to a generic .NET struct, so that generic procs can take a slice of any type. `append(s, x)` grows it, `s[1:3]` is a view of the same memory, and copying a slice copies the handle, so both see the same elements. As in Go, two slices share memory until one grows. `&s[3]` and `s[3].Heal(5)` work on the real element.
+Agreed 2026-12-28 for milestone 7a. Nido keeps apart the two jobs that Go's slices do, as Odin does:
+
+```odin
+a: [3]int       // a fixed array: exactly 3 (milestone 7b)
+b: []int        // a slice: a view of some elements, which can't grow
+c: [*]int       // a list: any number of elements, and it can grow
+
+out: [*]rune              // empty, ready to use
+append(&out, 'x')         // or several: append(&out, 'a', 'b')
+append(&out, ..more)      // every element of a slice or list
+last := pop(&out)         // removes the last element and gives it back
+delete(&out, 2)           // removes the element at a position, keeping the order
+clear(&out)               // removes them all, keeping the memory
+mid := out[1:3]           // a []rune sharing out's elements
+```
+
+- **A slice `[]T` is a view.** It is a small struct (array, start, length), so copying or passing one shares the elements: `mid[0] = 'z'` changes `out[1]`. It can't be appended to, so it can never overwrite what lies after it, a well-known trap in Go.
+- **A list `[*]T` is a handle, like a map.** With `b := a` both names are the same list, and each sees what the other appends or removes. The list grows by moving its elements to a bigger array. `[*]` was chosen over Odin's `[dynamic]T` (long), `[?]T` (a fixed array in Odin) and `[..]T`.
+  - **A list that has never held anything isn't shared yet,** because an empty list costs nothing and has no memory of its own: after `a: [*]int` and `b := a`, the first `append` to either gives that one a list of its own. A list made by `make` or a literal is shared from the start.
+  - **A slice of a list looks at the memory the list had when it was taken.** Once the list moves to a bigger array, the two no longer share elements. `delete` moves the later elements down in place, so an earlier slice sees them move.
+- **Whatever changes a list's size takes it with `&`:** `append`, `pop`, `delete`, `clear`. What can be lent is what can be assigned, so a `::` list, or a parameter that isn't a `&`, can't be appended to. None but `pop` gives a value. `..` works only in `append` until variadic parameters arrive (9a).
+- **Literals** list the elements, `[]int{2, 3, 5}`, `[*]string{}`, and can leave the type off where it is already fixed, as for structs: `s: []int = {1, 2}`, `[]Pos{{1, 2}, {3, 4}}`.
+- **`make([]int, 10)` and `make([*]int, 10)`** give ten elements at their zero value. `new` stays only for `^T`. A negative size is a panic. Go's third argument, room to grow, is left out for now.
+- **Slicing:** `s[1:3]`, `s[1:]`, `s[:2]` and `s[:]` work on slices and lists and give a slice. The end isn't included, and `s[3:3]` is an empty slice.
+- **A list never becomes a slice by itself:** `total(scores[:])`, not `total(scores)` ("expected a `[]int`, got a `[*]int`").
+- **A conversion always copies; `[:]` always shares.** `[*]int(scores)` and `[]int(scores)`, from a slice or a list, make new memory with the same elements. The copy goes one level deep: references and inner lists in it are shared. In 7b, `[]int(a)` does the same for a fixed array, so the planned built-in `slice_of` was dropped.
+- **Positions are always checked.** One that doesn't exist is a panic, or a compile error where the compiler can tell: "expected an index from 0 to 2, got 3", or "got index 0, but the slice is empty". Slicing stays within the length; Go lets it reach past. Negative positions are errors and don't count from the end. A position can have any integer type. `pop` on an empty list is a panic too.
+- **Elements are the real thing:** `s[3].hp = 5`, `s[3].Heal(5)` and `move(&s[3])` change the element itself. A `::` value or a parameter doesn't protect them, since immutability is shallow: `nums[0] = 5` changes the caller's elements.
+- **Loops:** `for x, i in items` gives each element, as a copy that can't be changed, and its position, an `int`. **`for &p, i in players` lends each element,** so `p.hp = 100` and `n *= 2` change it; `p` works like a `&` parameter. The `&` isn't allowed over strings and ranges.
+- **Changing the size of a list inside a loop over it is a panic** at the next pass, as in .NET: the list counts its size changes, and the loop checks the count before each pass and at the end. Changing it and leaving with `break` or `return` is fine, and so are going through positions backwards and looping over `players[:]`, which sees the elements there at the start.
+- **`==` works only with `zero`,** which asks whether it is empty: `scores == zero` is `len(scores) == 0`. `a == b` is an error, since it could mean the same memory or the same elements; so is comparing structs that hold a slice or a list. They are never `nil`, only empty.
+- **`scores = zero` is not `clear(&scores)`:** the first gives `scores` a new, empty list and leaves the old one to any other name for it; the second empties the list for all of them.
+- **A `func` can change only a slice or list it made:** a local variable whose every value is empty, `zero`, a literal, `make` or a copying conversion. So a `func` can build a list and return it. Through anything else it can't, even where it would be harmless: a view of its own list, a list from another `func`, an inner list (`grid[0][1] = 5`), or a field: "a `func` can only change a slice or list it made, got `nums`". `::` globals that hold a slice or a list are off-limits to a `func`, like those with a `^T`.
+- A struct can contain itself through a slice or a list: `Node :: struct` with `children: [*]Node`.
+- In .NET, `[]T` is a generic struct and `[*]T` a generic class, both written into the program by the compiler, so that generic procs (11a) can take one of any type.
+
+**Maps and fixed arrays**
+
 - **Maps are built in, with Go's syntax and behavior**, compiled to .NET's `Dictionary`: `ages := map[string]int{"tausy" = 30}`, `ages["sam"] = 25`, a missing key gives zero, `a, ok := ages["sam"]`, `delete(ages, "sam")`, `for name, age in ages`. A map is a handle, so copying it shares the data. `ages["x"].hp = 5` on a map of structs is an error, as in Go (see "A struct from a .NET call is a copy"). The compiler generates fast equality and hashing for Nido structs so they work as keys.
-- **Fixed arrays `[N]T`** are plain values, like structs: `a := b` copies every element, `::` freezes them, and `==` compares elements. They are stored inline, with no separate heap object, using .NET's inline arrays (.NET 8+). Indexing is bounds-checked, and a constant out-of-range index is a compile error. `&a[2]` and `a[2].Heal(5)` work on the real element. **Slicing a fixed array (`a[:]`) is a compile error**, because a slice points into a heap array and could only be a copy, which Go code wouldn't expect; `slice_of(a)` makes the copy explicitly.
+- **Fixed arrays `[N]T`** are plain values, like structs: `a := b` copies every element, `::` freezes them, and `==` compares elements. They are stored inline, with no separate heap object, using .NET's inline arrays (.NET 8+). Indexing is bounds-checked, and a constant out-of-range index is a compile error. `&a[2]` and `a[2].Heal(5)` work on the real element. **Slicing a fixed array (`a[:]`) is a compile error**, because a slice points into a heap array and could only be a copy, which Go code wouldn't expect; the conversion `[]int(a)` makes the copy explicitly.
 
 **Type names: `as`**
 
@@ -526,7 +564,11 @@ s: Shape = c        // no "implements" needed
 
 Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and from .NET at no cost, with Odin-style tools on top.
 
-- **Rune loops:** `for r in s` iterates real characters (runes), decoded using .NET's built-in `Rune` type.
+- **Rune loops:** `for r in s` iterates real characters (runes), decoded using .NET's built-in `Rune` type, without copying the string. In `for r, i in s`, `i` counts characters: 0, 1, 2.
+- **Runes are characters, not numbers** (agreed 2026-12-28). `rune - rune` is an `int`, how far apart they are; `rune + int`, `int + rune` and `rune - int` are a `rune`, that many characters along; and runes compare with each other. Anything else is an error, such as `'a' * 2` or `'a' + 'b'`. So `'a' + (r - 'a' + by) % 26` needs no conversions. `int(r)` and `rune(n)` convert to and from any integer type.
+- **A `rune` is always a real character.** A result that isn't one (below 0, above 0x10FFFF, or in the gap reserved for UTF-16) is a panic, or a compile error where the compiler can tell. .NET's `Rune` has the same rule.
+- **Text to and from runes is a conversion, which copies:** `string(out)` from a slice or list of runes, `string('a')`, and `[]rune(s)` or `[*]rune(s)`. `string(65)` is an error, not `"A"`, and so is `"abc" + 'd'`.
+- **A string can't be indexed or sliced:** `s[0]` and `s[1:3]` are errors for now (see "Possible future features").
 - **`len(s)`** counts UTF-16 units, and the docs say so plainly. `len` is the official way to get a length, for strings, slices, maps and fixed arrays alike; it works inside `func`s and treats the hidden `null` string as empty. A string's .NET members, such as `Length` and `ToUpper`, are called through the .NET type once the `System` binding declares them (`System.String.ToUpper(s)`; see ".NET bindings"); `Length` is a .NET property, so it can't be used in a `func`. There is no lowercase `.length`.
 - **Byte-level work** uses `[]u8` with a `utf8` package built on .NET's UTF-8 encoder, and `u8"..."` literals for UTF-8 byte data.
 - **`\xHH` in a string literal is the character U+00HH**, not a raw byte, because a Nido `string` holds characters (`"\xe9"` is `"é"`). In a `u8"..."` literal it is a byte.
@@ -542,6 +584,8 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 - **Integers:** in decimal, with a leading `-` for negative values.
 - **Decimals:** with `.` as the decimal point, never `,`, in the shortest form that reads back as exactly the same number: `62.5`, `3` for 3.0, and `0.30000000000000004` for 0.1 + 0.2. Infinity and not-a-number print as `+Inf`, `-Inf` and `NaN`. Very large and very small values switch to exponent form, following .NET's shortest round-trip format with a lowercase `e`: `1e+20`, `1e-05`. Values up to about 10¹⁵ are written out in full (`1000000`); Go switches to exponents much earlier (`1e+06`).
 - **Strings:** as they are.
+- **Runes:** the character, `a`. Inside a struct, slice or list, in quotes as a rune literal: `'a'`.
+- **Slices and lists:** the elements, each as it would print inside a struct: `[10, 20, 30]`, `["red", "blue"]`, and `[]` for an empty one. One that ends up inside itself prints `[...]` there, so printing always ends. (Agreed 2026-12-28.)
 - **Structs:** the way the value would be written, with field names and strings in quotes: `Account{owner = "Tausy", opened = Date{Year = 2026, Month = 12, Day = 22}, balance = 7550, count = 3}`. A string field is written as a Nido literal: `"`, `\`, a new line, a carriage return and a tab as `\"`, `\\`, `\n`, `\r` and `\t`, any other control character as `\xHH`, and everything else as it is (`"é"` stays `"é"`). An empty struct prints as `Empty{}`. A struct from any package but the root starts with its package's name (the folder's, not an import alias), wherever it is printed and at any depth: `combat.Player{Name = "Sam", hp = 70, pos = combat.Pos{X = 0, Y = 0}}`, and `effects.Burn{…}` for a struct in `combat/effects`. Private fields are printed too, since printing is mostly for debugging (agreed 2026-12-27).
 - **`^T`:** the struct it points to, written as it would be made: `new Player{Name = "Boss", hp = 499, pos = Pos{X = 0, Y = 0}, target = nil}`. A nil reference prints as `nil`. A `^T` inside another value prints as `new Player{...}`, without its fields, so values that refer to each other can't print forever (Go prints an address there, which .NET doesn't have). Agreed for milestone 5b.
 
@@ -798,6 +842,7 @@ Main :: proc()
 - **Explicit reference conversion for distinct types,** like Go's `(*Player)(&mp).Heal(5)` or Odin's `cast(^Player)&mp`: an explicit form that lends `&mp` as a `&Player`, changing `mp` in place. A distinct struct has exactly its original's fields, so this costs nothing at runtime: the same address can be used as the other type. It must always be written out, never automatic, so `distinct` still prevents mix-ups such as feet passed as meters. It would apply to `&` references, not `^T`: a `^MyPlayer` and a `^Player` are different boxes. The syntax is still to be chosen; adding it later breaks no existing code.
 - **Requiring methods on distinct types.** Tausy's idea: a tag on a method of the original type (say, a required `Player.Validate`) means every distinct type made from it must declare its own version. A variant builds on interfaces instead: a distinct type names an interface it must satisfy, and the compiler checks it at the declaration (`MyPlayer as distinct Player : Validator`, an error there if `MyPlayer.Validate` is missing). The interface version also gives polymorphism, since `MyPlayer` can be passed wherever a `Validator` is expected; a required tag alone doesn't, and it works like an abstract method, raising questions about whether the original's method has a body, and adding one to a library type would break every distinct type made from it in other packages. The `: Validator` spelling is a placeholder: a line ending in `:` continues onto the next, so the exact form must fit the newline rules.
 - **More of .NET in bindings:** bindings of a project's own and for third-party .NET libraries (a project replacing a shipped binding stays forbidden); base classes, so a class can be passed where its base is expected; .NET generic types and methods (`coll.List(string)`); indexers; `in` parameters and methods that return a `ref`; write-only properties, public fields and events; and a tool that writes a first draft of a binding from .NET's reference assemblies. Each would be designed when a binding first needs it.
+- **Indexing strings** (raised 2026-12-28): `s[3]` and `s[1:3]` on a string are errors for now, since a string is stored in 16-bit units and a character can take two: indexing by unit can cut a character in half, and finding the nth character means counting from the start each time. Tausy wants a way to do it later. Until then, loop with `for r in s`, or make a copy with `[]rune(s)` and index that. Adding it later breaks no existing code.
 - **Guaranteed tail calls:** an explicit form such as `return tail Count(n - 1)` that emits the CIL `tail.` prefix, and is a compile error where the CLR forbids it (inside a pending `defer`, or when passing `&` to a local). Today calls are emitted normally, and the .NET JIT makes tail calls on its own when it's safe, without guaranteeing them, as in Go and Odin.
 
 ## Open questions

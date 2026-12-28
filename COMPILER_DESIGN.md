@@ -56,8 +56,8 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 5a | Structs as plain values: declarations, literals (`Point{1, 2}`, `Point{}`), fields, methods with `self` | A bank account (done) |
 | 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct` of built-in types and Nido structs) | A small game with shared players and a distinct type (done) |
 | 6 | Multiple files and packages: the loader (part 4); privacy across packages (capitalized types, fields and methods are visible to other packages, lowercase ones aren't); global variables, set up by each package's `__init()` in dependency order; distinct types made from another package's struct; warnings: unused variables and imports, and hiding a built-in type's name | An arena in three packages (done) |
-| 7a | **Slices and text:** `[]T`, `len`, `append`, slicing (`s[1:3]`); `rune`, and turning runes back into a `string`; loops over strings and slices; changing and lending an element (`s[3].hp = 5`, `&s[3]`); slices of references (`[]^Player`) | A Caesar cipher |
-| 7b | **Fixed arrays and the rest of sequences:** `[N]T`, arrays inside arrays, copying and comparing them, lending their elements, `slice_of`; `min`, `max`; `u8"…"` strings; deciding about distinct slices | Tic-tac-toe |
+| 7a | **Slices and text** (see "Milestone 7a: slices and text"): slices `[]T` and lists `[*]T`, with `make`, `len`, `append`, `pop`, `delete`, `clear` and slicing (`s[1:3]`); `rune`, and conversions between runes and strings; loops over strings, slices and lists; changing and lending an element (`s[3].hp = 5`, `&s[3]`); slices of references (`[]^Player`) | A Caesar cipher |
+| 7b | **Fixed arrays and the rest of sequences:** `[N]T`, arrays inside arrays, copying and comparing them, lending their elements, and copying one to a slice (`[]int(a)`); `min`, `max`; `u8"…"` strings; deciding about distinct slices | Tic-tac-toe |
 | 7c | Maps and loops over them, enums and `.Name`, `switch` (with setups); deciding about distinct maps and `distinct bool` | Word count |
 | 8 | **.NET bindings** (parts 5 and 6), complete: `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, .NET classes, structs and enums, static and instance members, procedure groups for overloads, `New` constructors, properties, constants, `&` for `ref` and `out`, .NET methods that take or return arrays, aliases of .NET types; the first binding, `System` | A number-guessing program (see "Milestone 8: .NET bindings") |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), and `core:fmt` as a real Nido package (revisit when decimals switch to exponent form; see "Decisions") | Shapes behind an interface |
@@ -74,7 +74,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 - **Plan review after milestone 5b** (2026-12-23): milestone 6a was split again, since it held a new part of the toolchain (the metadata helper, its cache and the .NET view) and all of .NET's members. 6a now covers static members only, with overloads and `ref`, `out` and `in` parameters (an `out` parameter becomes an extra result, NIDO_DESIGN.md ".NET interop and CIL mapping"); its target program needs nothing more. 6b adds .NET classes and structs, and the old 6b (generics, warnings, unused variables) is now 6c. Questions left open in 5b got milestones: lending array elements and arrays of references (8a), distinct slices (8a) and maps (8b), `distinct bool` (8b, once enums show whether it is still wanted), and distinct types made from another package's struct, whose private fields are there but can't be used by name, as in Go (7). Two fixes come before 6a: the checker's `collect_method` leaked each struct's method list, which was made with the default allocator, and messages said "a `HP`", reading a name in capitals as a word.
 - **Plan change for .NET bindings** (2026-12-27): .NET is now reached only through bindings that ship with Nido (NIDO_DESIGN.md, ".NET bindings"), so the compiler reads no .NET metadata, and the metadata helper, its cache and milestones 6a to 6c are gone. Packages move first, as milestone 6, because a binding is a package: a folder of files, imported under a prefix. The bindings follow once everything they need exists: Tausy wanted bindings complete when they arrive, enums and arrays included, so sequences (the old 8a) and maps, enums and `switch` (the old 8b) come first, as 7a and 7b, and the bindings are milestone 8, with `System` as the first binding. They still come before 9a, since `core:fmt` as a real Nido package reaches `Console` through the `System` binding, as all of the standard library reaches .NET. Warnings and the decision about unused variables move from 6c to 6; their first warning is now shadowing a built-in type name, since the one about `^` Nido types as .NET type arguments waits for generic bindings. .NET generics, base classes, indexers and bindings of a project's own became possible future features. Procedure groups arrive in bindings in milestone 8, and in ordinary code still in 10. Milestone numbers in the reviews above are the ones in use when each was written. The decisions about namespaces kept in their case and aliases before the path (2026-12-23) still hold.
 - **Soundness review** (2026-12-27), before milestone 6 started: the standard library, meant to be the first place to look, had no milestone beyond `core:fmt`, so 9c (now 11b) was added, and 9b got the file package its config file parser needs. The rest is in the milestones' own sections and NIDO_DESIGN.md: a global waits for every global its initializer uses, not only those it reads; package rules for the project root, import names and literals with private fields; bindings that may import each other in a cycle; a test that checks bindings against .NET; and integer constants trying integer types before decimals in a procedure group.
-- **Plan review after milestone 6** (finished 2026-12-27): libraries, which had no milestone, got one, now 11c. They changed on the way: the `lib:` collection, with libraries copied into the project, became `github:` imports with versions recorded in `nido.deps`. That needs a downloader and rules for versions, so it is a milestone of its own, after the standard library: by then a library can use slices, maps, interfaces and errors, and `core:` has taught the loader about packages with a root outside the project. Proc values, closures and procedure groups (10) moved ahead of the standard library, which was 9c and is now 11b: without generics it needs procedure groups to offer one name for several types, as in `math.Abs`, and sorting by a rule of the caller's needs proc values. Generic procs, until now a possible future feature, are 11a, just before it: a library's `Sort` can't otherwise take a slice of a type the library doesn't know, such as a program's own `[]Player`. Generic types stay a possible future feature, to look at again in milestone 12 for channels. For this, 7a builds a slice as a generic .NET struct (`Slice<T>`), so that a generic proc can take one. 7a was split: slices and text stay in 7a, which is what the Caesar cipher needs, and fixed arrays, built differently (plain values, .NET's inline arrays), are 7b with the smaller pieces; maps, enums and `switch` are now 7c. Concurrency got a milestone, 12, last because it needs closures and the standard library's habits and nothing waits for it. Passing a proc to .NET, designed but not scheduled, went into 10.
+- **Plan review after milestone 6** (finished 2026-12-27): libraries, which had no milestone, got one, now 11c. They changed on the way: the `lib:` collection, with libraries copied into the project, became `github:` imports with versions recorded in `nido.deps`. That needs a downloader and rules for versions, so it is a milestone of its own, after the standard library: by then a library can use slices, maps, interfaces and errors, and `core:` has taught the loader about packages with a root outside the project. Proc values, closures and procedure groups (10) moved ahead of the standard library, which was 9c and is now 11b: without generics it needs procedure groups to offer one name for several types, as in `math.Abs`, and sorting by a rule of the caller's needs proc values. Generic procs, until now a possible future feature, are 11a, just before it: a library's `Sort` can't otherwise take a slice of a type the library doesn't know, such as a program's own `[]Player`. Generic types stay a possible future feature, to look at again in milestone 12 for channels. For this, 7a builds a slice as a generic .NET struct, so that a generic proc can take one. 7a was split: slices and text stay in 7a, which is what the Caesar cipher needs, and fixed arrays, built differently (plain values, .NET's inline arrays), are 7b with the smaller pieces; maps, enums and `switch` are now 7c. Concurrency got a milestone, 12, last because it needs closures and the standard library's habits and nothing waits for it. Passing a proc to .NET, designed but not scheduled, went into 10.
 - **Milestone 8 works around one later feature:** a .NET call that throws is a panic until `try` arrives in 9b. `try` belongs to the call, not to the binding, so bindings are complete without it.
 - **A short metadata experiment came right after milestone 2** (done 2026-12-21): reading .NET's reference assemblies from Odin, through a C# helper like the planned one, to find problems in the riskiest piece while they are cheap to fix. Its code was throwaway; its findings are in "Findings from the metadata experiment".
 
@@ -643,6 +643,64 @@ Tausy 85 Sam 70
 combat.Player{Name = "Sam", hp = 70}
 ```
 
+### Milestone 7a: slices and text (planned)
+
+Agreed 2026-12-28. The language decisions are in NIDO_DESIGN.md, "Slices and lists", "Strings" (runes and conversions) and "Printing".
+
+**In scope:** `rune` values, their arithmetic, comparisons and conversions; `[]T` and `[*]T`, with literals, `make`, `len`, indexing, slicing and copying conversions; `append` (with `..`), `pop`, `delete` and `clear`; changing and lending elements; loops over strings, slices and lists, with `&` and positions, and the check for a list whose size changes in its own loop; `== zero`; printing runes, slices and lists; the rule for a `func`'s own slices and lists; slices of references (`[]^Player`) and of slices; aliases of slice and list types.
+
+**Not in scope:** fixed arrays, `min`, `max`, `u8"…"` strings and distinct slices (7b); maps (7c); variadic procs (9a); indexing strings (a possible future feature); distinct runes and ranges over runes, which are errors for now.
+
+**Build order,** one commit each, tests first:
+
+1. Runes: literals as values, arithmetic, comparisons, conversions, `string(r)` and printing
+2. Loops over strings
+3. Slices: types, literals, `make`, `len`, indexing, changing and lending elements, bounds checks, and `== zero`
+4. Slicing, and copying conversions, with `[]rune(s)` and `string(runes)`
+5. Lists: `[*]T`, `append`, `..`, `pop`, `delete` and `clear`
+6. Loops over slices and lists, `for &v`, and the check for size changes
+7. Printing slices and lists, inside structs too
+8. A `func`'s own slices and lists
+9. The example and the docs
+
+**Target program,** `examples/cipher`:
+
+```odin
+import "core:fmt"
+
+Main :: proc()
+	secret := encode("Hello, Café!", 3)
+	fmt.Println(secret)
+	fmt.Println(encode(secret, 26 - 3))
+;
+
+// encode moves each letter `by` places along the alphabet.
+encode :: func(text: string, by: int) -> string
+	out: [*]rune
+	for r in text
+		append(&out, shift(r, by))
+	;
+	return string(out)
+;
+
+shift :: func(r: rune, by: int) -> rune
+	if r >= 'a' && r <= 'z'
+		return 'a' + (r - 'a' + by) % 26
+	;
+	if r >= 'A' && r <= 'Z'
+		return 'A' + (r - 'A' + by) % 26
+	;
+	return r
+;
+```
+
+It must print:
+
+```
+Khoor, Fdié!
+Hello, Café!
+```
+
 ### Milestone 8: .NET bindings (planned)
 
 Agreed 2026-12-27, ahead of milestones 6 to 7c; the language decisions are in NIDO_DESIGN.md, ".NET bindings" and ".NET interop and CIL mapping". It comes after packages (6), because a binding is a package, and after sequences and enums (7a to 7c), so bindings can use them from the start.
@@ -703,7 +761,7 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 - An inherited method can be called through the derived class (`StringWriter::WriteLine`, declared on `TextWriter`), so a binding can list inherited members without naming the base class.
 - A member that doesn't exist still assembles, and fails only when the code calling it runs (`MissingMethodException`). That is why the bindings need a test of their own.
 
-**Still to settle when the milestone starts:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array, NIDO_DESIGN.md "Slices, maps and fixed arrays").
+**Still to settle when the milestone starts:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array, NIDO_DESIGN.md "Slices and lists").
 
 **Build order:** agreed when the milestone starts.
 

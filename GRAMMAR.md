@@ -90,7 +90,7 @@ typeid       union        where        zero
 
 ```
 Types:     int  uint  i8  i16  i32  i64  u8  u16  u32  u64  f32  f64  bool  string  rune
-Built-ins: len  append  delete  slice_of  min  max
+Built-ins: len  append  pop  delete  clear  make  min  max
 ```
 
 ## Operators and punctuation
@@ -104,6 +104,7 @@ Built-ins: len  append  delete  slice_of  min  max
 :    ::   :=                  declaration
 ->   =>                       return type, expression body
 ..<  ..=                      ranges
+..                            spreads a slice or list into `append` (milestone 7a)
 ?                             conditional expression
 ^                             pointer type (prefix), dereference (postfix)
 .    ,    ;                   selector, separator, end of block
@@ -111,7 +112,7 @@ Built-ins: len  append  delete  slice_of  min  max
 $                             reserved (generics)
 ```
 
-- The lexer always takes the longest operator it can: `..<` is one token, not `..` and `<`. `..` on its own is not a token and is an error.
+- The lexer always takes the longest operator it can: `..<` is one token, not `..` and `<`. `..` on its own becomes a token in milestone 7a; until then it is an error.
 - `&` is address-of when prefix and bitwise-and when binary. `~` is bitwise-not when prefix and xor when binary. `^` is a pointer type when prefix and a dereference when postfix.
 
 ## Literals
@@ -386,7 +387,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 7a, slices and text:** slice types and literals, indexing and slicing (`s[3]`, `s[1:3]`), and `for v, i in x` over strings and slices.
+- **Milestone 7a, slices and text:** the types `[]T` and `[*]T`, and their literals (`[]int{1, 2}`); indexing and slicing (`s[3]`, `s[1:3]`, `s[1:]`, `s[:]`); conversions to them (`[]rune(s)`); a type as `make`'s first argument; `..x` in a call's arguments; `for v, i in x` over strings, slices and lists, and `for &v, i in x`; and rune literals in expressions. After `[`, a `*` followed by `]` can only be a list type, since `*` is never a prefix operator.
 - **Milestone 7b, fixed arrays:** fixed-array types and literals, and `u8"…"` strings.
 - **Milestone 7c, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
 - **Milestone 8, .NET bindings:** `foreign "Assembly"` blocks; `class`, `struct` and `enum` declarations inside them; the `static`, `readonly` and `new` modifiers before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10. The forms are in NIDO_DESIGN.md, ".NET bindings".
