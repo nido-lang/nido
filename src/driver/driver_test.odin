@@ -2957,6 +2957,10 @@ slice_panics :: proc(t: ^testing.T) {
 		{"s := []int{1}\n\ti: u64 = 18000000000000000000\n\ts[i] = 1", "expected an index from 0 to 0, got 18000000000000000000"},
 		{"s: []int\n\ts[0] = 1", "got index 0, but the slice is empty"},
 		{"n := -1\n\t_ = make([]int, n)", "expected a size from 0 to 2147483647, got -1"},
+		{"a := [*]int{1, 2}\n\ti := 2\n\ta[i] = 1", "expected an index from 0 to 1, got 2"},
+		{"a := [*]int{1, 2}\n\ti := -1\n\tdelete(&a, i)", "expected an index from 0 to 1, got -1"},
+		{"a := [*]int{1}\n\tclear(&a)\n\ta[0] = 1", "got index 0, but the list is empty"},
+		{"a: [*]int\n\tpop(&a)", "expected an element to `pop`, but the list is empty"},
 		{"s := []int{1, 2}\n\ti := 3\n\t_ = s[:i]", "expected an end from 0 to 2, got 3"},
 		{"s := []int{1, 2}\n\ti := 3\n\t_ = s[i:]", "expected a start from 0 to 2, got 3"},
 		{"s := []int{1, 2}\n\ti := 2\n\t_ = s[i:i - 1]", "expected a start from 0 to 1, got 2"},
@@ -3060,4 +3064,210 @@ say 3
 2 5
 2 1
 `)
+}
+
+// --- Lists ------------------------------------------------------------------
+
+@(test)
+build_and_run_lists :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:fmt"
+Pos :: struct
+	X: int
+;
+Bag :: struct
+	name: string
+	items: [*]int
+;
+Item :: struct
+	kids: [*]Pack
+	n: int
+;
+Pack :: struct
+	item: Item
+;
+Case as distinct Bag
+Names as [*]string
+Node :: struct
+	next: int
+;
+Main_ :: struct
+	bag: Bag
+;
+Bag.Add :: proc(n: int)
+	append(&self.items, n)
+;
+Bag.Items :: func() -> [*]int => self.items
+
+addNode :: proc(nodes: &[*]Node) -> int
+	append(&nodes, zero, zero, zero, zero, zero)
+	return len(nodes) - 1
+;
+fill :: proc(out: &[*]int, n: int)
+	for i in 0..<n do append(&out, i)
+;
+sum :: func(s: []int) -> int
+	t := 0
+	for i in 0..<len(s) do t += s[i]
+	return t
+;
+count :: func(s: [*]int) -> int => len(s)
+squares :: func(n: int) -> [*]int
+	out: [*]int
+	for i in 0..<n do append(&out, i * i)
+	out[0] = -1
+	return out
+;
+same :: func(s: [*]int) -> [*]int => s
+twice :: proc() -> ([*]int, [*]int)
+	a := [*]int{1}
+	return a, a
+;
+named :: proc() -> (out: [*]int)
+	append(&out, 5)
+	return
+;
+Start :: [*]int{7, 8}
+
+Main :: proc()
+	a: [*]int
+	fmt.Println(len(a), a == zero)
+	for i in 0..<10 do append(&a, i)
+	append(&a, 10, 11)
+	append(&a, ..[]int{12, 13})
+	append(&a, ..a)
+	fmt.Println(len(a), a[13], a[27], pop(&a), len(a))
+	delete(&a, 0)
+	fmt.Println(a[0], len(a), sum(a[:]), sum(a[1:3]), count(a))
+	clear(&a)
+	fmt.Println(len(a), a == zero)
+
+	// A value: copied when stored.
+	b := [*]int{1, 2, 3}
+	c := b
+	c[0] = 100
+	append(&c, 4)
+	fmt.Println(b[0], c[0], len(b), len(c), b == c, b == [*]int{1, 2, 3}, b != c)
+	s := b[:]
+	s[1] = 20
+	fmt.Println(b[1])
+	x: Bag = {"x", b}
+	b[2] = 30
+	y := x
+	y.Add(9)
+	y.items[0] = 50
+	fmt.Println(x.items[0], x.items[2], len(x.items), y.items[0], len(y.items), x == y, x == Bag{"x", {1, 20, 3}})
+	z := Case(y)
+	z.items[0] = 1
+	w := y.Items()
+	w[0] = 2
+	v := same(b)
+	v[0] = 3
+	fmt.Println(y.items[0], b[0])
+	m := Main_{y}
+	m.bag.items[0] = 4
+	fmt.Println(y.items[0], m.bag.items[0])
+	p, q := twice()
+	p[0] = 2
+	fmt.Println(p[0], q[0], len(named()), named()[0])
+	b, c = c, b
+	b[1] = -5
+	fmt.Println(b[0], b[1], c[0], c[1])
+
+	// Lists in lists.
+	g := [*][*]int{{1}, {2, 3}}
+	h := g
+	h[1][0] = 9
+	append(&h[0], 5)
+	row := g[1]
+	row[0] = 7
+	fmt.Println(g[1][0], h[1][0], len(g[0]), len(h[0]), g == h, g == [*][*]int{{1}, {2, 3}})
+	append(&g, row, g[0])
+	append(&g, ..g[:1])
+	row[0] = 8
+	g[0][0] = 11
+	fmt.Println(g[2][0], g[3][0], g[4][0], len(g))
+	sl := [][*]int(g)
+	sl[0][0] = 12
+	fmt.Println(g[0][0], sl[0][0])
+	ps := [*]Bag{x, x}
+	ps[0].Add(1)
+	ps[0].items[0] = 60
+	qs := ps
+	qs[0].items[0] = 61
+	fmt.Println(x.items[0], ps[0].items[0], ps[1].items[0], qs[0].items[0], ps == qs)
+
+	// Elements that move while a value is worked out.
+	nodes := [*]Node{zero}
+	nodes[0].next = addNode(&nodes)
+	nodes[0].next += addNode(&nodes)
+	nodes[1], nodes[2].next = Node{5}, addNode(&nodes)
+	fmt.Println(nodes[0].next, nodes[1].next, nodes[2].next, len(nodes))
+
+	r := [*]rune("Café")
+	append(&r, '!', '?')
+	fmt.Println(string(r), string(pop(&r)), len(r), r == [*]rune("Café!"))
+	names := make(Names, 2)
+	append(&names, "a")
+	fmt.Println(len(names), names == {"", "", "a"}, names[2])
+	t: Item = {{{{zero, 1}}, {{zero, 2}}}, 0}
+	u := t
+	u.kids[0].item.n = 10
+	append(&u.kids[1].item.kids, zero)
+	fmt.Println(t.kids[0].item.n, u.kids[0].item.n, len(t.kids[1].item.kids), t == u, t == t)
+	refs := [*]^Pos{new {1}}
+	refs2 := refs
+	refs2[0].X = 9
+	fmt.Println(refs[0].X, refs == refs2)
+	big := new Bag{"n", b}
+	big.items[0] = 0
+	append(&big.items, 1)
+	copy := big^
+	append(&copy.items, 2)
+	fmt.Println(b[0], len(big.items), len(copy.items))
+	k := len(b) > 100 ? c : b
+	k[0] = 77
+	st := Start
+	append(&st, 9)
+	fmt.Println(b[0], len(Start), len(st), len(squares(4)), squares(4)[0])
+	i: u8 = 1
+	delete(&st, i)
+	pop(&st)
+	st = zero
+	fmt.Println(len(st), []int(b)[0], len([*]int(s)), len([]int(squares(3))))
+;
+`}}, `0 true
+28 13 13 13 27
+1 26 169 5 26
+0 true
+1 100 3 4 false true true
+20
+1 3 3 50 4 false true
+50 1
+50 4
+2 1 1 5
+100 -5 1 20
+2 9 1 2 false true
+7 1 1 5
+11 12
+1 60 1 61 false
+15 5 15 16
+Café!? ? 5 true
+3 true a
+1 10 0 false true
+9 true
+100 5 6
+100 2 3 4 -1
+0 100 3 3
+`)
+}
+
+@(test)
+lists_in_globals_and_packages :: proc(t: ^testing.T) {
+	// `Saved` and a team taken from `combat` are copies of its lists.
+	defer free_all(context.temp_allocator)
+	expect_output(t, {
+		{"main.nido", "import \"core:fmt\"\nimport \"combat\"\nSaved := combat.Team\nMain :: proc()\n\tcombat.Join(\"Sam\")\n\tappend(&combat.Team, combat.New(\"Tausy\"))\n\tteam := combat.Team\n\tteam[0].Name = \"Max\"\n\tfmt.Println(len(Saved), len(combat.Team), combat.Team[0].Name, team[0].Name, team == combat.Team)\n;\n"},
+		{"combat/c.nido", "Player :: struct\n\tName: string\n\tpast: [*]Player\n;\nTeam: [*]Player\nNew :: func(name: string) -> Player => {name, zero}\nJoin :: proc(name: string)\n\tappend(&Team, New(name))\n;\n"},
+	}, "0 2 Sam Max false\n")
 }

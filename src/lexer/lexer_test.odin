@@ -224,10 +224,8 @@ longest_match :: proc(t: ^testing.T) {
 }
 
 @(test)
-lone_double_dot_is_an_error :: proc(t: ^testing.T) {
-	// `..` on its own is not a token; only `..<` and `..=` are.
-	expect_error(t, "a .. b", 1, 3)
-	expect_message(t, "a .. b", 1, 3, "expected `..<` or `..=`, got `..`")
+double_dot :: proc(t: ^testing.T) {
+	expect_tokens(t, "f(..a)", {{.Ident, "f"}, {.Open_Paren, "("}, {.Dot_Dot, ".."}, {.Ident, "a"}, {.Close_Paren, ")"}, NL})
 }
 
 // --- Integer literals -------------------------------------------------------

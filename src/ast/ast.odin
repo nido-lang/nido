@@ -197,12 +197,19 @@ Expr :: union {
 	^Deref_Expr,
 	^Ref_Type,
 	^Slice_Type,
+	^List_Type,
 	^Index_Expr,
 	^Slice_Expr,
 }
 
 // []Type, a slice.
 Slice_Type :: struct {
+	pos:  Pos, // `[`
+	elem: Expr,
+}
+
+// [*]Type, a list.
+List_Type :: struct {
 	pos:  Pos, // `[`
 	elem: Expr,
 }
@@ -335,6 +342,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Deref_Expr:    return n.pos
 	case ^Ref_Type:      return n.pos
 	case ^Slice_Type:    return n.pos
+	case ^List_Type:     return n.pos
 	case ^Index_Expr:    return n.pos
 	case ^Slice_Expr:    return n.pos
 	}

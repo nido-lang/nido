@@ -973,7 +973,6 @@ slices :: proc(t: ^testing.T) {
 	expect_message(t, "x: []", 1, 6, "expected a type, got a new line")
 	expect_message(t, "x: [int", 1, 4, "fixed arrays are not supported in this version of Nido")
 	expect_message(t, "x: [3]int", 1, 4, "fixed arrays are not supported in this version of Nido")
-	expect_message(t, "x: [*]int", 1, 4, "lists are not supported in this version of Nido")
 }
 
 @(test)
@@ -983,4 +982,14 @@ slicing :: proc(t: ^testing.T) {
 	expect_ast(t, "a := s[\n\t1\n\t:\n\t3\n]\nb := s[x ? 1 : 2:3]\nc := []rune(s)", "(file (var a = (slice s 1 3)) (var b = (slice s (? x 1 2) 3)) (var c = (call ([] rune) s)))")
 	expect_message(t, in_main("x := s[1:2:3]"), 2, 12, "expected `]`, got `:`")
 	expect_message(t, in_main("x := s[1:"), 3, 1, "expected an expression, got `;`")
+}
+
+@(test)
+lists :: proc(t: ^testing.T) {
+	// Trees: ([*] Elem), and (.. x) for a spread argument.
+	expect_ast(t, "a: [*]int\nb: [*][]^Pos\nc := [*]int{1}\nd := [*]rune(s)", "(file (var a : ([*] int)) (var b : ([*] ([] (^ Pos)))) (var c = (lit ([*] int) 1)) (var d = (call ([*] rune) s)))")
+	expect_ast(t, "a := f(&b, ..c[1:])", "(file (var a = (call f (& b) (.. (slice c 1 _)))))")
+	expect_message(t, "x: [*int", 1, 6, "expected `]`, got `int`")
+	expect_message(t, "x := ..a", 1, 6, "expected an expression, got `..`")
+	expect_message(t, in_main("for i in 0..5 do f(i)"), 2, 12, "expected `..<` or `..=` in the range, got `..`")
 }

@@ -42,6 +42,7 @@ Type_Kind :: enum u8 {
 	Struct,
 	Pointer, // `^T`, a reference to a `T` in a box on the heap
 	Slice,   // `[]T`, a view of some elements
+	List,    // `[*]T`, any number of elements, a value that owns them
 	Ref,     // `&T`, a variable lent to a `&` parameter; named only in messages
 }
 
@@ -50,7 +51,7 @@ Type :: struct {
 	name:  string,  // as error messages show it; once its package is checked, with the package: `combat.Player`
 	declared: string, // a struct's or distinct type's name as declared: `Player`
 	elems: []^Type, // a tuple's types
-	elem:  ^Type,   // the type a `^T` points at, a `&T` lends, or a `[]T` holds
+	elem:  ^Type,   // the type a `^T` points at, a `&T` lends, or a `[]T` or `[*]T` holds
 
 	// A distinct type (`HP as distinct int`) has the kind of the type it is
 	// made from, so it works like it, and keeps that type in `original`.
@@ -464,6 +465,10 @@ Builtin :: enum u8 {
 	Println, // fmt.Println
 	Len,
 	Make,
+	Append,
+	Pop,
+	Delete,
+	Clear,
 }
 
 // Info holds the checker's results.
@@ -531,6 +536,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Deref_Expr:    return n
 	case ^ast.Ref_Type:      return n
 	case ^ast.Slice_Type:    return n
+	case ^ast.List_Type:     return n
 	case ^ast.Index_Expr:    return n
 	case ^ast.Slice_Expr:    return n
 	}
@@ -573,6 +579,7 @@ Checker :: struct {
 	pointers:  map[^Type]^Type, // `^T` for each `T`, made once so types compare by pointer
 	refs:      map[^Type]^Type, // `&T` for each `T`, for messages
 	slices:    map[^Type]^Type, // each `[]T` made, by its `T`
+	lists:     map[^Type]^Type, // each `[*]T`
 	tuples:    [dynamic]^Type,  // every tuple made, whose names hold their types' names
 
 	packages:   []^ast.Package,  // the whole program, dependencies first
@@ -650,6 +657,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		pointers  = make(map[^Type]^Type, allocator),
 		refs      = make(map[^Type]^Type, allocator),
 		slices    = make(map[^Type]^Type, allocator),
+		lists     = make(map[^Type]^Type, allocator),
 		chain     = make([dynamic]Link, allocator),
 		global_decls  = make([dynamic]^ast.Var_Decl, allocator),
 		globals_typed = make(map[^ast.Var_Decl]bool, allocator),
@@ -677,7 +685,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		name:    string,
 		builtin: Builtin,
 	}
-	for b in ([]Builtin_Proc{{"len", .Len}, {"make", .Make}}) {
+	for b in ([]Builtin_Proc{{"len", .Len}, {"make", .Make}, {"append", .Append}, {"pop", .Pop}, {"delete", .Delete}, {"clear", .Clear}}) {
 		e := new_entity(&c, .Proc, b.name, {}, nil)
 		e.builtin = b.builtin
 		declare(&c, c.universe, e)
@@ -823,10 +831,11 @@ name_with_package :: proc(c: ^Checker, structs, distincts: []^Type) {
 		case .Pointer: return strings.concatenate({"^", name_of(c, t.elem)}, c.allocator)
 		case .Ref:     return strings.concatenate({"&", name_of(c, t.elem)}, c.allocator)
 		case .Slice:   return strings.concatenate({"[]", name_of(c, t.elem)}, c.allocator)
+		case .List:    return strings.concatenate({"[*]", name_of(c, t.elem)}, c.allocator)
 		}
 		return t.name
 	}
-	for made in ([]map[^Type]^Type{c.pointers, c.refs, c.slices}) {
+	for made in ([]map[^Type]^Type{c.pointers, c.refs, c.slices, c.lists}) {
 		for _, t in made {
 			t.name = name_of(c, t)
 		}
@@ -1328,17 +1337,7 @@ check_func_reads :: proc(c: ^Checker, name: ast.Expr, e: ^Entity) -> bool {
 // holds_reference reports whether a type is a `^T`, or a struct with one in
 // it at any depth.
 holds_reference :: proc(t: ^Type) -> bool {
-	if t.kind == .Pointer || t.kind == .Slice {
-		return true
-	}
-	if t.kind == .Struct && !t.cyclic {
-		for f in t.fields {
-			if holds_reference(f.type) {
-				return true
-			}
-		}
-	}
-	return false
+	return contains(t, {.Pointer, .Slice})
 }
 
 // order_globals works out the order to set the globals up in, so each one
@@ -1675,7 +1674,7 @@ check_arrow_value :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 
 // is_conversion reports whether a call is a conversion, such as `f64(x)`.
 is_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
-	if _, is_slice := call.callee.(^ast.Slice_Type); is_slice {
+	if is_sequence_type(call.callee) {
 		return true
 	}
 	entity, _ := find_name(c, call.callee)
@@ -1786,7 +1785,7 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 		if check_call(c, call) {
 			// A func has no side effects, so a call that drops its result
 			// can't do anything.
-			if target, is_builtin := c.info.calls[call].(Builtin); is_builtin && target != .Println {
+			if target, is_builtin := c.info.calls[call].(Builtin); is_builtin && (target == .Len || target == .Make) {
 				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", selector_text(c, call.callee))
 			}
 			if target, is_proc := c.info.calls[call].(^ast.Proc_Decl); is_proc && target.is_func && result_of(c, target) != nil {
@@ -2195,6 +2194,13 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		return slice_of(c, elem)
 	}
+	if list, is_list := e.(^ast.List_Type); is_list {
+		elem := resolve_type(c, list.elem)
+		if elem == t_invalid {
+			return t_invalid
+		}
+		return list_of(c, elem)
+	}
 	entity, is_name := resolve_name(c, e)
 	if !is_name {
 		report_no_package(c, e, "expected a type")
@@ -2241,13 +2247,71 @@ pointer_to :: proc(c: ^Checker, t: ^Type) -> ^Type {
 
 // slice_of returns the type `[]t`, the same one every time.
 slice_of :: proc(c: ^Checker, t: ^Type) -> ^Type {
-	if s, ok := c.slices[t]; ok {
+	return sequence_of(c, t, .Slice)
+}
+
+// list_of returns the type `[*]t`, the same one every time.
+list_of :: proc(c: ^Checker, t: ^Type) -> ^Type {
+	return sequence_of(c, t, .List)
+}
+
+sequence_of :: proc(c: ^Checker, t: ^Type, kind: Type_Kind) -> ^Type {
+	made := &c.slices if kind == .Slice else &c.lists
+	if s, ok := made[t]; ok {
 		return s
 	}
 	s := new(Type, c.allocator)
-	s^ = Type{kind = .Slice, name = fmt.aprintf("[]%s", t.name, allocator = c.allocator), elem = t}
-	c.slices[t] = s
+	s^ = Type{kind = kind, name = strings.concatenate({"[]" if kind == .Slice else "[*]", t.name}, c.allocator), elem = t}
+	made[t] = s
 	return s
+}
+
+// is_sequence_type reports whether an expression is a type written with
+// brackets, `[]T` or `[*]T`.
+is_sequence_type :: proc(e: ast.Expr) -> bool {
+	#partial switch _ in e {
+	case ^ast.Slice_Type, ^ast.List_Type:
+		return true
+	}
+	return false
+}
+
+// is_sequence reports whether a type is a slice or a list.
+is_sequence :: proc(t: ^Type) -> bool {
+	return t.kind == .Slice || t.kind == .List
+}
+
+// contains reports whether a value of type `t` is of one of the kinds, or
+// holds one that is: in a struct's fields or a list's elements, at any depth.
+// What a `^T` or a slice looks at isn't part of it.
+contains :: proc(t: ^Type, kinds: bit_set[Type_Kind], inside: ^Containing = nil) -> bool {
+	if t.kind in kinds {
+		return true
+	}
+	if t.kind != .Struct && t.kind != .List {
+		return false
+	}
+	for outer := inside; outer != nil; outer = outer.inside {
+		if outer.type == t {
+			return false // a type inside itself, already being looked at
+		}
+	}
+	here := Containing{t, inside}
+	if t.kind == .List {
+		return contains(t.elem, kinds, &here)
+	}
+	for f in t.fields {
+		if contains(f.type, kinds, &here) {
+			return true
+		}
+	}
+	return false
+}
+
+// The types `contains` is inside of, innermost first.
+Containing :: struct {
+	type:   ^Type,
+	inside: ^Containing,
 }
 
 // ref_to returns the type `&t`, which only messages use: "expected a
@@ -2328,7 +2392,7 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 				break
 			}
 			tt = check_value(c, n)
-			if tt == t_invalid || !check_field_changeable(c, n, a.op.text) {
+			if tt == t_invalid || !check_part_changeable(c, n, n.expr, a.op.text) {
 				continue
 			}
 		case ^ast.Deref_Expr:
@@ -2347,8 +2411,7 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 			if tt == t_invalid {
 				continue
 			}
-			if in_func(c) {
-				errorf(c, n.pos, "`%s` can't be changed in a `func`", selector_text(c, n))
+			if !check_part_changeable(c, n, n, a.op.text) {
 				continue
 			}
 		case:
@@ -2389,23 +2452,31 @@ use_variable :: proc(c: ^Checker, name: ast.Expr, e: ^Entity) -> ^Type {
 	return e.type
 }
 
-// check_field_changeable reports whether a field such as `a.Opened.Day`
-// can be assigned: the variable it belongs to must be one that can change.
-check_field_changeable :: proc(c: ^Checker, sel: ^ast.Selector_Expr, op_text: string) -> bool {
-	switch why, root := why_unchangeable(c, sel.expr); why {
+// check_part_changeable reports whether a part of a value, a field such as
+// `a.Opened.Day` or an element, can be assigned: the variable it belongs to
+// must be one that can change. `whole` is what the part is in.
+check_part_changeable :: proc(c: ^Checker, part, whole: ast.Expr, op_text: string) -> bool {
+	pos := ast.expr_pos(part)
+	switch why, root := why_unchangeable(c, whole); why {
 	case .Changeable:
 		return true
 	case .Reported:
 	case .Loop_Var, .Param, .Immutable:
-		errorf(c, sel.pos, "`%s` can't be changed: `%s` %s", selector_text(c, sel), root, unchangeable_text[why])
+		errorf(c, pos, "`%s` can't be changed: `%s` %s", selector_text(c, part), root, unchangeable_text[why])
 	case .In_Func:
-		errorf(c, sel.pos, "`%s` can't be changed in a `func`", selector_text(c, sel))
+		errorf(c, pos, "`%s` can't be changed in a `func`", selector_text(c, part))
 	case .Call_Result:
-		error_at(c, sel.pos, "a field of a call's result can't be changed")
+		errorf(c, pos, "%s of a call's result can't be changed", part_kind(part))
 	case .Not_Variable:
-		errorf(c, sel.pos, "expected a variable on the left of `%s`", op_text)
+		errorf(c, pos, "expected a variable on the left of `%s`", op_text)
 	}
 	return false
+}
+
+// part_kind says what part of a value an expression is, for a message.
+part_kind :: proc(part: ast.Expr) -> string {
+	_, is_index := part.(^ast.Index_Expr)
+	return "an element" if is_index else "a field"
 }
 
 // Why a struct value can't be changed, as worked out by why_unchangeable.
@@ -2444,9 +2515,14 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 		if t := c.info.types[expr_key(root)]; is_deref || (t != nil && t.kind == .Pointer) {
 			return .In_Func if in_func(c) else .Changeable, ""
 		}
-		// So can the elements a slice looks at, which aren't its own.
-		if _, is_index := root.(^ast.Index_Expr); is_index {
-			return .In_Func if in_func(c) else .Changeable, ""
+		// So can the elements a slice looks at, which aren't its own. A
+		// list's are part of it, as a struct's fields are.
+		if index, is_index := root.(^ast.Index_Expr); is_index {
+			if t := c.info.types[expr_key(index.expr)]; t == nil || t.kind != .List {
+				return .In_Func if in_func(c) else .Changeable, ""
+			}
+			root = index.expr
+			continue
 		}
 		inner, is_sel := root.(^ast.Selector_Expr)
 		if !is_sel || entity_of(c.info, inner) != nil {
@@ -2554,7 +2630,7 @@ compound_base :: proc(kind: lexer.Token_Kind) -> lexer.Token_Kind {
 check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 	e, is_name := resolve_name(c, call.callee)
 	if !is_name {
-		if _, is_slice := call.callee.(^ast.Slice_Type); is_slice {
+		if is_sequence_type(call.callee) {
 			error_at(c, call.pos, "expected a proc to call, got a type")
 			return false
 		}
@@ -2577,12 +2653,14 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		return false
 	}
 	if is_builtin && builtin != .Println {
-		t := check_builtin(c, call, builtin)
-		if t == t_invalid {
+		t, ok := check_builtin(c, call, builtin)
+		if !ok {
 			return false
 		}
 		c.info.calls[call] = builtin
-		c.info.types[call] = t
+		if t != nil {
+			c.info.types[call] = t
+		}
 		return true
 	}
 	if is_builtin {
@@ -2592,7 +2670,7 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 			if t == t_invalid {
 				ok = false
 			} else if prints_slice(t) {
-				errorf(c, ast.expr_pos(arg), "printing a slice is not supported in this version of Nido")
+				errorf(c, ast.expr_pos(arg), "printing a slice or a list is not supported in this version of Nido")
 				ok = false
 			}
 		}
@@ -2604,18 +2682,19 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 	return check_arguments(c, call, e.proc_decl)
 }
 
-// check_builtin checks a call to a built-in proc that gives a value, and
-// returns its type.
-check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> ^Type {
-	name := "len" if builtin == .Len else "make"
-	want := 1 if builtin == .Len else 2
-	if len(call.args) != want {
-		pos := call.close
-		if len(call.args) > want {
-			pos = ast.expr_pos(call.args[want])
-		}
-		errorf(c, pos, "expected %s to `%s`, got %s", count_of(c, want, "argument"), name, number_or_none(c, len(call.args)))
-		return t_invalid
+// check_builtin checks a call to a built-in proc other than fmt.Println, and
+// returns the type of its result, or nil if it has none.
+check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (type: ^Type, ok: bool) {
+	name := selector_text(c, call.callee)
+	least, most := 2, 2
+	#partial switch builtin {
+	case .Len, .Pop, .Clear: least, most = 1, 1
+	case .Append:            most = max(int)
+	}
+	if n := len(call.args); n < least || n > most {
+		pos := call.close if n < least else ast.expr_pos(call.args[most])
+		errorf(c, pos, "expected %s%s to `%s`, got %s", "at least " if least != most else "", count_of(c, least, "argument"), name, number_or_none(c, n))
+		return nil, false
 	}
 
 	arg := call.args[0]
@@ -2624,33 +2703,102 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> ^T
 		t := check_value(c, arg)
 		switch {
 		case t == t_invalid:
-			return t_invalid
+			return nil, false
 		case t == t_zero:
 			report_no_type(c, arg)
-			return t_invalid
-		case t.kind != .String && t.kind != .Slice:
-			errorf(c, ast.expr_pos(arg), "expected a string or a slice in `len`, got %s", a_type(c, t))
-			return t_invalid
+			return nil, false
+		case t.kind != .String && !is_sequence(t):
+			errorf(c, ast.expr_pos(arg), "expected a string, a slice or a list in `len`, got %s", a_type(c, t))
+			return nil, false
 		}
-		return t_int
+		return t_int, true
 
 	case .Make:
 		t := resolve_type(c, arg)
 		size := call.args[1]
 		st := check_value(c, size)
 		if t == t_invalid || st == t_invalid {
-			return t_invalid
+			return nil, false
 		}
-		if t.kind != .Slice {
-			errorf(c, ast.expr_pos(arg), "expected a slice type in `make`, got the type `%s`", t.name)
-			return t_invalid
+		if !is_sequence(t) {
+			errorf(c, ast.expr_pos(arg), "expected a slice or list type in `make`, got the type `%s`", t.name)
+			return nil, false
 		}
-		if !check_position(c, size, st, "an integer size in `make`", MAX_SIZE, BAD_SIZE) {
-			return t_invalid
-		}
-		return t
+		return t, check_position(c, size, st, "an integer size in `make`", MAX_SIZE, BAD_SIZE)
 	}
-	return t_invalid
+
+	// The rest change a list, which is lent to them.
+	list := check_lent_list(c, arg, name)
+	#partial switch builtin {
+	case .Append:
+		ok = list != nil
+		for value in call.args[1:] {
+			spread, is_spread := value.(^ast.Unary_Expr)
+			if !is_spread || spread.op.kind != .Dot_Dot {
+				vt := check_value(c, value)
+				if list == nil || assign_to(c, value, vt, list.elem) == t_invalid {
+					ok = false
+				}
+				continue
+			}
+			vt := check_value(c, spread.operand)
+			switch {
+			case vt == t_invalid || list == nil:
+				ok = false
+			case vt == t_zero:
+				report_no_type(c, spread.operand)
+				ok = false
+			case len(call.args) > 2:
+				error_at(c, spread.pos, "`..` can only be used on the only value in `append`")
+				ok = false
+			case !is_sequence(vt) || !identical(vt.elem, list.elem):
+				errorf(c, ast.expr_pos(spread.operand), "expected %s or %s after `..`, got %s", a_type(c, slice_of(c, list.elem)), a_type(c, list), a_type(c, vt))
+				ok = false
+			}
+		}
+		return nil, ok
+
+	case .Delete:
+		index := call.args[1]
+		it := check_value(c, index)
+		if list == nil || it == t_invalid {
+			return nil, false
+		}
+		return nil, check_position(c, index, it, "an integer index", i128(max(u64)), NEGATIVE_INDEX)
+
+	case .Pop:
+		return list.elem if list != nil else nil, list != nil
+	}
+	return nil, list != nil
+}
+
+// check_lent_list checks the list a built-in proc changes, written `&list`,
+// and returns its type, or nil if it can't be changed.
+check_lent_list :: proc(c: ^Checker, arg: ast.Expr, name: string) -> ^Type {
+	lend, is_lend := arg.(^ast.Unary_Expr)
+	is_lend = is_lend && lend.op.kind == .And
+	value := lend.operand if is_lend else arg
+	t := check_value(c, value)
+	switch {
+	case t == t_invalid:
+		return nil
+	case t == t_zero:
+		report_no_type(c, value)
+		return nil
+	case t.kind != .List:
+		errorf(c, ast.expr_pos(value), "expected a list in `%s`, got %s", name, a_type(c, t))
+		return nil
+	case !is_lend:
+		errorf(c, ast.expr_pos(arg), "expected %s, got %s", a_type(c, ref_to(c, t)), a_type(c, t))
+		return nil
+	case !check_lendable(c, value):
+		return nil
+	}
+	if why, _ := why_unchangeable(c, value); why == .In_Func {
+		errorf(c, ast.expr_pos(value), "`%s` can't be changed in a `func`", selector_text(c, value))
+		return nil
+	}
+	return t
 }
 
 // check_position checks a value of type `t` used as an index or a size: any
@@ -2682,8 +2830,8 @@ check_index :: proc(c: ^Checker, n: ^ast.Index_Expr) -> ^Type {
 		report_no_type(c, n.expr)
 		return t_invalid
 	}
-	if t.kind != .Slice {
-		errorf(c, ast.expr_pos(n.expr), "expected a slice before `[`, got %s", a_type(c, t))
+	if !is_sequence(t) {
+		errorf(c, ast.expr_pos(n.expr), "expected a slice or a list before `[`, got %s", a_type(c, t))
 		return t_invalid
 	}
 	if !check_position(c, n.index, it, "an integer index", i128(max(u64)), NEGATIVE_INDEX) {
@@ -2692,7 +2840,30 @@ check_index :: proc(c: ^Checker, n: ^ast.Index_Expr) -> ^Type {
 	return t.elem
 }
 
-// check_slicing checks `s[low:high]`, and returns its type: the slice's own.
+// check_sliceable checks that a list can be sliced: only one that can change,
+// since its elements can be changed through the slice.
+check_sliceable :: proc(c: ^Checker, list: ast.Expr) -> bool {
+	pos := ast.expr_pos(list)
+	switch why, root := why_unchangeable(c, list); why {
+	case .Changeable, .In_Func: // a `func` can't change elements through it
+		return true
+	case .Reported:
+	case .Loop_Var, .Param, .Immutable:
+		name := selector_text(c, list)
+		if name == root {
+			errorf(c, pos, "`%s` can't be sliced: it %s", name, unchangeable_text[why])
+		} else {
+			errorf(c, pos, "`%s` can't be sliced: `%s` %s", name, root, unchangeable_text[why])
+		}
+	case .Call_Result:
+		error_at(c, pos, "a list in a call's result can't be sliced")
+	case .Not_Variable:
+		error_at(c, pos, "only a list in a variable can be sliced")
+	}
+	return false
+}
+
+// check_slicing checks `s[low:high]`, and returns its type: a slice.
 check_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> ^Type {
 	t := check_value(c, n.expr)
 	lt := check_value(c, n.low) if n.low != nil else t_int
@@ -2704,9 +2875,15 @@ check_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> ^Type {
 		report_no_type(c, n.expr)
 		return t_invalid
 	}
-	if t.kind != .Slice {
-		errorf(c, ast.expr_pos(n.expr), "expected a slice before `[`, got %s", a_type(c, t))
+	if !is_sequence(t) {
+		errorf(c, ast.expr_pos(n.expr), "expected a slice or a list before `[`, got %s", a_type(c, t))
 		return t_invalid
+	}
+	if t.kind == .List {
+		if !check_sliceable(c, n.expr) {
+			return t_invalid
+		}
+		t = slice_of(c, t.elem)
 	}
 	if n.low != nil && !check_position(c, n.low, lt, "an integer start", i128(max(u64)), "expected a start of 0 or more, got %d") {
 		return t_invalid
@@ -2725,36 +2902,36 @@ check_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> ^Type {
 	return t
 }
 
-// prints_slice reports whether printing a value would print a slice.
+// prints_slice reports whether printing a value would print a slice or a list.
 prints_slice :: proc(t: ^Type) -> bool {
-	t := t.elem if t.kind == .Pointer else t
-	if t.kind == .Struct && !t.cyclic {
-		for f in t.fields {
-			if f.type.kind != .Pointer && prints_slice(f.type) {
-				return true
-			}
-		}
-	}
-	return t.kind == .Slice
+	return contains(t.elem if t.kind == .Pointer else t, {.Slice, .List})
 }
 
 // find_slice finds a slice inside a struct, which then can't be compared: the
 // path to the field, as in `bag.items`, and its type, or nil if there is none.
 find_slice :: proc(c: ^Checker, t: ^Type) -> (path: string, type: ^Type) {
-	if t.cyclic {
-		return "", nil
-	}
 	for f in t.fields {
-		if f.type.kind == .Slice {
+		if f.type.kind == .Slice || f.type.kind == .List && contains(f.type, {.Slice}) {
 			return f.name, f.type
 		}
-		if f.type.kind == .Struct {
-			if inner, inner_type := find_slice(c, f.type); inner_type != nil {
-				return strings.concatenate({f.name, ".", inner}, c.allocator), inner_type
-			}
+		if f.type.kind == .Struct && contains(f.type, {.Slice}) {
+			inner, inner_type := find_slice(c, f.type)
+			return strings.concatenate({f.name, ".", inner}, c.allocator), inner_type
 		}
 	}
 	return "", nil
+}
+
+// slice_inside is the first slice a list's elements hold.
+slice_inside :: proc(c: ^Checker, t: ^Type) -> ^Type {
+	#partial switch t.kind {
+	case .List:
+		return slice_inside(c, t.elem)
+	case .Struct:
+		_, inner := find_slice(c, t)
+		return slice_inside(c, inner)
+	}
+	return t
 }
 
 // check_method_call checks `value.Method(args)`. A `proc` method may change
@@ -2917,20 +3094,22 @@ check_lendable :: proc(c: ^Checker, x: ast.Expr) -> bool {
 	#partial switch n in x {
 	case ^ast.Ident:
 		return false // already reported
-	case ^ast.Selector_Expr:
-		switch why, root := why_unchangeable(c, n.expr); why {
+	case ^ast.Selector_Expr, ^ast.Index_Expr:
+		pos := ast.expr_pos(x)
+		sel, is_sel := x.(^ast.Selector_Expr)
+		switch why, root := why_unchangeable(c, sel.expr if is_sel else x); why {
 		case .Changeable, .In_Func:
 			return true
 		case .Reported:
 		case .Loop_Var, .Param, .Immutable:
-			errorf(c, n.pos, "`%s` can't be lent: `%s` %s", selector_text(c, n), root, unchangeable_text[why])
+			errorf(c, pos, "`%s` can't be lent: `%s` %s", selector_text(c, x), root, unchangeable_text[why])
 		case .Call_Result:
-			error_at(c, n.pos, "a field of a call's result can't be lent")
+			errorf(c, pos, "%s of a call's result can't be lent", part_kind(x))
 		case .Not_Variable:
-			error_at(c, n.pos, "expected a variable after `&`")
+			error_at(c, pos, "expected a variable after `&`")
 		}
 		return false
-	case ^ast.Deref_Expr, ^ast.Index_Expr:
+	case ^ast.Deref_Expr:
 		return true
 	}
 	error_at(c, ast.expr_pos(x), "expected a variable after `&`")
@@ -3024,7 +3203,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 			// It could only be a literal of the struct; `new` makes the `^`.
 			errorf(c, lit.pos, "expected %s%s, got %s", a_type(c, to), place, a_type(c, to.elem))
 			return t_invalid
-		case to.kind != .Struct && to.kind != .Slice:
+		case to.kind != .Struct && !is_sequence(to):
 			errorf(c, lit.pos, "expected %s%s, got a `{{…}}` literal", a_type(c, to), place)
 			return t_invalid
 		}
@@ -3073,7 +3252,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 	case .Zero:
 		report_no_type(c, e)
 		return t_invalid
-	case .Struct, .Pointer, .Slice:
+	case .Struct, .Pointer, .Slice, .List:
 		// Not a constant: the emitter makes a zeroed value, or a null
 		// reference.
 		c.info.types[key] = to
@@ -3236,7 +3415,7 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 
 	case ^ast.Call_Expr:
 		// A call to a type, such as `f64(x)`, is a conversion.
-		if _, is_slice := n.callee.(^ast.Slice_Type); is_slice {
+		if is_sequence_type(n.callee) {
 			to := resolve_type(c, n.callee)
 			if to == t_invalid {
 				for arg in n.args {
@@ -3259,10 +3438,9 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 					return result
 				}
 			}
-			if target, is_builtin := c.info.calls[n].(Builtin); is_builtin && target != .Println {
-				return c.info.types[n]
+			if t := c.info.types[n]; t != nil {
+				return t // a built-in proc's
 			}
-			// fmt.Println never returns anything.
 			error_at(c, n.pos, "expected a value, got a call that returns nothing")
 		}
 
@@ -3307,7 +3485,7 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	case ^ast.Slice_Expr:
 		return check_slicing(c, n)
 
-	case ^ast.Pointer_Type, ^ast.Ref_Type, ^ast.Slice_Type:
+	case ^ast.Pointer_Type, ^ast.Ref_Type, ^ast.Slice_Type, ^ast.List_Type:
 		error_at(c, ast.expr_pos(n), "expected a value, got a type")
 		return t_invalid
 
@@ -3372,20 +3550,20 @@ check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
 	}
 	t := t_invalid
 	type_ok := false
-	if _, is_slice := lit.type.(^ast.Slice_Type); is_slice {
+	if is_sequence_type(lit.type) {
 		t = resolve_type(c, lit.type)
 		type_ok = t != t_invalid
 	} else if entity, is_name := resolve_name(c, lit.type); is_name {
 		switch {
 		case entity == nil: // reported
-		case entity.kind != .Type || entity.type.kind != .Struct && entity.type.kind != .Slice:
-			errorf(c, ast.expr_pos(lit.type), "expected a struct or slice type before `{{`, got %s", describe_entity(c, entity))
+		case entity.kind != .Type || entity.type.kind != .Struct && !is_sequence(entity.type):
+			errorf(c, ast.expr_pos(lit.type), "expected a struct, slice or list type before `{{`, got %s", describe_entity(c, entity))
 		case:
 			t = entity.type
 			type_ok = true
 		}
 	} else {
-		report_no_package(c, lit.type, "expected a struct or slice type before `{`")
+		report_no_package(c, lit.type, "expected a struct, slice or list type before `{`")
 	}
 	if !type_ok {
 		for elem in lit.elems {
@@ -3401,7 +3579,7 @@ check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
 // zero.
 check_lit_elems :: proc(c: ^Checker, lit: ^ast.Composite_Lit, t: ^Type) -> ^Type {
 	ok := true
-	if t.kind == .Slice {
+	if is_sequence(t) {
 		for elem in lit.elems {
 			vt := check_value(c, elem.value)
 			if elem.key != nil {
@@ -3577,9 +3755,9 @@ check_literal :: proc(c: ^Checker, lit: ^ast.Basic_Lit) -> ^Type {
 	return t_invalid
 }
 
-// is_runes reports whether a type is `[]rune`.
+// is_runes reports whether a type is `[]rune` or `[*]rune`.
 is_runes :: proc(t: ^Type) -> bool {
-	return t.kind == .Slice && t.elem.kind == .Rune
+	return is_sequence(t) && t.elem.kind == .Rune
 }
 
 // check_conversion checks a conversion such as `f64(x)`, `int(d)`, `rune(n)`
@@ -3604,7 +3782,7 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 	switch {
 	case to.kind == .String:
 		if from.kind != .String && from.kind != .Rune && !is_runes(from) {
-			errorf(c, ast.expr_pos(arg), "expected a string, a rune or a `[]rune` to convert to `%s`, got %s", name, a_type(c, from))
+			errorf(c, ast.expr_pos(arg), "expected a string, a rune, a `[]rune` or a `[*]rune` to convert to `%s`, got %s", name, a_type(c, from))
 			return t_invalid
 		}
 		if v, is_constant := value_of(c.info, arg); is_constant {
@@ -3631,10 +3809,10 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 		}
 		c.info.calls[call] = to
 		return to
-	case to.kind == .Slice:
+	case is_sequence(to):
 		// A copy of the elements, or a string's characters.
-		if !identical(from, to) && !(is_runes(to) && from.kind == .String) {
-			errorf(c, ast.expr_pos(arg), "expected %s%s to convert to `%s`, got %s", "a string or " if is_runes(to) else "", a_type(c, to), name, a_type(c, from))
+		if !(is_sequence(from) && identical(from.elem, to.elem)) && !(is_runes(to) && from.kind == .String) {
+			errorf(c, ast.expr_pos(arg), "expected %s%s or %s to convert to `%s`, got %s", "a string, " if is_runes(to) else "", a_type(c, slice_of(c, to.elem)), a_type(c, list_of(c, to.elem)), name, a_type(c, from))
 			return t_invalid
 		}
 		c.info.calls[call] = to
@@ -3676,6 +3854,10 @@ check_unary :: proc(c: ^Checker, u: ^ast.Unary_Expr) -> ^Type {
 	operand_pos := ast.expr_pos(u.operand)
 	if t == t_zero {
 		report_no_type(c, u.operand)
+		return t_invalid
+	}
+	if u.op.kind == .Dot_Dot {
+		error_at(c, u.pos, "`..` can only be used in `append`")
 		return t_invalid
 	}
 	if u.op.kind == .And {
@@ -3892,7 +4074,16 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 				return t_invalid
 			}
 			if path, t := find_slice(c, lt); t != nil {
-				errorf(c, ast.expr_pos(left), "%s can't be compared: its field `%s` is %s", a_type(c, lt), path, a_type(c, t))
+				verb := "holds" if t.kind == .List else "is"
+				errorf(c, ast.expr_pos(left), "%s can't be compared: its field `%s` %s %s", a_type(c, lt), path, verb, a_type(c, slice_inside(c, t)))
+				return t_invalid
+			}
+			return t_bool
+		}
+		if lt.kind == .List && identical(lt, rt) {
+			// Lists compare their elements.
+			if !with_zero && contains(lt, {.Slice}) {
+				errorf(c, ast.expr_pos(left), "%s can't be compared: it holds %s", a_type(c, lt), a_type(c, slice_inside(c, lt)))
 				return t_invalid
 			}
 			return t_bool

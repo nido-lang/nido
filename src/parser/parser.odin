@@ -431,8 +431,16 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 			return nil
 		}
 		if p.tok.kind == .Mul {
-			error_at(p, slice.pos, "lists are not supported in this version of Nido")
-			return nil
+			next(p) // *
+			if !expect(p, .Close_Bracket, "`]`") {
+				return nil
+			}
+			list := new_node(p, ast.List_Type)
+			list^ = {pos = slice.pos, elem = parse_type(p)}
+			if list.elem == nil {
+				return nil
+			}
+			return list
 		}
 		if !expect(p, .Close_Bracket, "`]`") {
 			return nil
@@ -1327,7 +1335,7 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 		}
 		expr = lit
 	case .Open_Bracket:
-		// A slice type: before a literal, or as the first argument of `make`.
+		// A slice or list type: before a literal, or as the first argument of `make`.
 		expr = parse_type(p)
 		if expr == nil {
 			return nil
@@ -1491,6 +1499,7 @@ type_text :: proc(p: ^Parser, e: ast.Expr) -> string {
 	case ^ast.Pointer_Type: return fmt.aprintf("^%s", type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.Ref_Type:     return fmt.aprintf("&%s", type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.Slice_Type:   return fmt.aprintf("[]%s", type_text(p, n.elem), allocator = p.allocator)
+	case ^ast.List_Type:    return fmt.aprintf("[*]%s", type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.Selector_Expr: return fmt.aprintf("%s.%s", type_text(p, n.expr), n.field.name, allocator = p.allocator)
 	}
 	return "…"
@@ -1581,7 +1590,20 @@ parse_call :: proc(p: ^Parser, callee: ast.Expr) -> ^ast.Call_Expr {
 	skip_newlines(p)
 
 	for p.tok.kind != .Close_Paren {
-		arg := parse_expr(p)
+		arg: ast.Expr
+		if p.tok.kind == .Dot_Dot {
+			// `..x`, every element of `x`.
+			spread := new_node(p, ast.Unary_Expr)
+			spread.pos = p.tok.pos
+			spread.op = p.tok
+			next(p)
+			spread.operand = parse_expr(p)
+			if spread.operand != nil {
+				arg = spread
+			}
+		} else {
+			arg = parse_expr(p)
+		}
 		if arg == nil {
 			return nil
 		}

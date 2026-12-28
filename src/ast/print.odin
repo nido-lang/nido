@@ -322,6 +322,11 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		strings.write_string(b, "([] ")
 		write_expr(b, e.elem)
 		strings.write_byte(b, ')')
+	case ^List_Type:
+		// ([*] elem)
+		strings.write_string(b, "([*] ")
+		write_expr(b, e.elem)
+		strings.write_byte(b, ')')
 	case ^Slice_Expr:
 		// (slice expr low high), with _ for one left out
 		strings.write_string(b, "(slice ")

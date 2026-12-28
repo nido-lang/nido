@@ -69,6 +69,7 @@ Token_Kind :: enum u8 {
 	Arrow,         // ->
 	Fat_Arrow,     // =>
 	Range_Half,    // ..<
+	Dot_Dot,       // ..
 	Range_Full,    // ..=
 	Question,      // ?
 	Caret,         // ^

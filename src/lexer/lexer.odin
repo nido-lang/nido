@@ -386,11 +386,7 @@ scan_operator :: proc(l: ^Lexer, start: Pos) -> bool {
 			case '<': kind, size = .Range_Half, 3
 			case '=': kind, size = .Range_Full, 3
 			case:
-				// `..` alone is not a token. Skip it so lexing can go on.
-				error_at(l, start, "expected `..<` or `..=`, got `..`")
-				advance(l)
-				advance(l)
-				return true
+				kind, size = .Dot_Dot, 2
 			}
 		}
 	case '?': kind = .Question
