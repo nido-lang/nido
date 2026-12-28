@@ -2164,7 +2164,7 @@ Record :: proc(p: ^combat.Player)
 @(test)
 build_and_run_everything_from_a_package :: proc(t: ^testing.T) {
 	// Every kind of name, used through its package: types wherever a type can
-	// be written, globals read, assigned and lent, constants, procs, funcs,
+	// be written, globals read, assigned and passed by reference, constants, procs, funcs,
 	// methods and conversions; nested packages, aliases, two packages with
 	// the same name, and a local variable that hides an import.
 	defer free_all(context.temp_allocator)
@@ -2417,8 +2417,8 @@ problems_with_names_from_packages :: proc(t: ^testing.T) {
 		"/main.nido:47:14: error: expected an `int`, got a `combat.Player`",
 		"/main.nido:47:14: error: expected an `int`, got a `^combat.Player`",
 		"/main.nido:49:13: error: expected 3 values, got the 2 values of `combat.Pair`",
-		"/main.nido:50:8: error: `combat.Max` can't be lent: it is declared with `::`",
-		"/main.nido:52:8: error: `combat.Lim` can't be lent: it is a `const`",
+		"/main.nido:50:8: error: `combat.Max` can't be passed by reference: it is declared with `::`",
+		"/main.nido:52:8: error: `combat.Lim` can't be passed by reference: it is a `const`",
 		"/main.nido:53:2: error: only `Println` from core:fmt is supported in this version of Nido",
 		"/main.nido:54:2: error: expected a variable on the left of `=`, got the proc `fmt.Println`",
 		"/main.nido:56:2: error: `combat.Zip` is not declared",
@@ -2960,6 +2960,8 @@ slice_panics :: proc(t: ^testing.T) {
 		{"a := [*]int{1, 2}\n\ti := 2\n\ta[i] = 1", "expected an index from 0 to 1, got 2"},
 		{"a := [*]int{1, 2}\n\ti := -1\n\tdelete(&a, i)", "expected an index from 0 to 1, got -1"},
 		{"a := [*]int{1}\n\tclear(&a)\n\ta[0] = 1", "got index 0, but the list is empty"},
+		{"a: ^[*]int\n\tappend(a, 1)", "NullReferenceException"},
+		{"a := new [*]int{1}\n\ti := 1\n\ta[i] = 1", "expected an index from 0 to 0, got 1"},
 		{"a: [*]int\n\tpop(&a)", "expected an element to `pop`, but the list is empty"},
 		{"s := []int{1, 2}\n\ti := 3\n\t_ = s[:i]", "expected an end from 0 to 2, got 3"},
 		{"s := []int{1, 2}\n\ti := 3\n\t_ = s[i:]", "expected a start from 0 to 2, got 3"},
@@ -3270,4 +3272,154 @@ lists_in_globals_and_packages :: proc(t: ^testing.T) {
 		{"main.nido", "import \"core:fmt\"\nimport \"combat\"\nSaved := combat.Team\nMain :: proc()\n\tcombat.Join(\"Sam\")\n\tappend(&combat.Team, combat.New(\"Tausy\"))\n\tteam := combat.Team\n\tteam[0].Name = \"Max\"\n\tfmt.Println(len(Saved), len(combat.Team), combat.Team[0].Name, team[0].Name, team == combat.Team)\n;\n"},
 		{"combat/c.nido", "Player :: struct\n\tName: string\n\tpast: [*]Player\n;\nTeam: [*]Player\nNew :: func(name: string) -> Player => {name, zero}\nJoin :: proc(name: string)\n\tappend(&Team, New(name))\n;\n"},
 	}, "0 2 Sam Max false\n")
+}
+
+@(test)
+build_and_run_shared_lists :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:fmt"
+Pos :: struct
+	X: int
+;
+Ints as [*]int
+Team :: struct
+	name: string
+	scores: ^[*]int
+	kids: [*]^Team
+;
+Tree :: struct
+	kids: ^[*]Tree
+	n: int
+;
+add :: proc(p: ^[*]int, n: int)
+	append(p, n)
+;
+fill :: proc(out: &[*]int)
+	append(&out, 50)
+;
+fresh :: func() -> ^[*]int => new {1, 2, 3}
+sum :: func(p: ^[*]int) -> int
+	t := 0
+	for i in 0..<len(p) do t += p[i]
+	return t
+;
+grow :: proc(p: ^[*]Pos) -> int
+	for _ in 0..<100 do append(p, zero)
+	return 7
+;
+next: int
+pick :: proc(p: ^[*]int) -> ^[*]int
+	next += 1
+	return p
+;
+Main :: proc()
+	a := new [*]int{1, 2, 3}
+	b := a
+	append(b, 4)
+	add(a, 5)
+	a[0] = 10
+	a^[1] += 5
+	fill(a)
+	fmt.Println(len(a^), b^[0], b^[1], b^[5], a == b, sum(a))
+	c := new([*]int)
+	c^ = a^
+	append(c, 6)
+	fmt.Println(len(a^), len(c^), a == c, a^ == c^, c != nil)
+	d := a^
+	d[0] = 0
+	fmt.Println(a^[0], d[0], pop(a), len(b^))
+	e: ^[*]int
+	fmt.Println(e == nil, e == zero)
+	e = new {7}
+	s := e[:]
+	s[0] = 8
+	fmt.Println(e^[0], len(fresh()^), fresh()^[2], fresh() == fresh())
+	f := new Ints{1}
+	f = a
+	delete(f, 0)
+	fmt.Println(len(a^))
+	g :: new [*]int{1}
+	append(g, 2)
+	clear(g)
+	fmt.Println(len(g^))
+	t := Team{"red", a, {nil}}
+	u := t
+	append(u.scores, 1)
+	append(&u.kids, new Team{"blue", nil, zero})
+	fmt.Println(t.scores == u.scores, len(t.scores^), len(t.kids), len(u.kids), u.kids[1].scores == nil)
+	ps := new [*]Pos{{1}}
+	ps[0].X = grow(ps)
+	fmt.Println(ps^[0].X, len(ps^))
+	pick(a)[0] += 1
+	append(pick(a), 1)
+	fmt.Println(next)
+	ls := [*]^[*]int{a, new {5}}
+	ms := ls
+	ms[1]^[0] = 6
+	fmt.Println(ls[1]^[0], ls == ms, string(new([*]rune)^) == "")
+	tr := Tree{new {{nil, 1}}, 0}
+	append(tr.kids, tr)
+	fmt.Println(tr.kids^[1].kids^[0].n, len(tr.kids^[1].kids^))
+	fmt.Println(Tree{new {}, 3})
+	fmt.Println(new Tree{nil, 4})
+;
+`}}, `6 10 7 50 true 79
+6 7 false false true
+10 0 50 5
+true true
+8 3 3 false
+4
+0
+true 5 1 2 true
+7 101
+2
+6 true true
+1 2
+Tree{kids = new [*]Tree{...}, n = 3}
+new Tree{kids = nil, n = 4}
+`)
+}
+
+@(test)
+references_passed_to_ref_parameters :: proc(t: ^testing.T) {
+	// A `^T` goes where a `&T` is expected, as it is, and `[` and `len` reach
+	// the list a `^[*]T` refers to, even if it moves in between.
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:fmt"
+Pos :: struct
+	X: int
+;
+Node :: struct
+	next: int
+;
+move :: proc(p: &Pos, by: int)
+	p.X += by
+;
+twice :: proc(p: &Pos)
+	move(&p, 1)
+	move(&p, 1)
+;
+X :: func(p: &Pos) -> int => p.X
+add :: proc(nodes: &[*]Node) -> int
+	for _ in 0..<10 do append(&nodes, zero)
+	return len(nodes) - 1
+;
+Main :: proc()
+	p := new Pos{1}
+	twice(p)
+	v := Pos{5}
+	move(&v, 1)
+	move(new Pos{}, 1)
+	fmt.Println(p.X, X(p), v.X, X(&v))
+	nodes := new [*]Node{zero}
+	nodes[0].next = add(nodes)
+	nodes[0].next += add(nodes)
+	fmt.Println(nodes[0].next, len(nodes), len(nodes[1:3]), nodes^[0].next)
+	ps := []^Pos{p}
+	move(ps[0], 10)
+	fmt.Println(p.X)
+	none: ^Pos
+	if p.X > 100 do move(none, 1)
+;
+`}}, "3 3 6 6\n30 21 2 30\n13\n")
 }

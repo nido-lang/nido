@@ -917,7 +917,7 @@ through_references_emit :: proc(t: ^testing.T) {
 }
 
 @(test)
-lending_emit :: proc(t: ^testing.T) {
+by_reference_emit :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	defer free_all(context.temp_allocator)
 

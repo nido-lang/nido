@@ -231,7 +231,7 @@ Index_Expr :: struct {
 	open:  Pos, // `[`
 }
 
-// &Type, the type of a parameter that is lent the caller's variable.
+// &Type, the type of a parameter that gets the caller's variable by reference.
 Ref_Type :: struct {
 	pos:  Pos, // `&`
 	elem: Expr,
@@ -305,7 +305,7 @@ Call_Expr :: struct {
 // op operand, such as `-x` or `!done`
 Unary_Expr :: struct {
 	pos:     Pos,         // the operator
-	op:      lexer.Token, // `-`, `+`, `!`, `~`, or `&` (lending a variable)
+	op:      lexer.Token, // `-`, `+`, `!`, `~`, or `&` (passing a variable by reference)
 	operand: Expr,
 }
 

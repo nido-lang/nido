@@ -300,7 +300,7 @@ TypeName     = identifier [ "." identifier ] .
 ```
 
 - `Score as int` names an existing type (milestone 5b). The parser tells it from the other declarations by the `as` after the name. It is a top-level declaration only, like `struct`: inside a block, `Score as int` is an error at the `as`, like any other unexpected token. `HP as distinct int` makes a distinct type; `distinct` is allowed only right after `as`.
-- `p: &Pos` is a `&` parameter, which is lent the caller's variable. The parser reads `&T` wherever it reads a type; the checker allows it only as a parameter's type.
+- `p: &Pos` is a `&` parameter, which gets the caller's variable by reference. The parser reads `&T` wherever it reads a type; the checker allows it only as a parameter's type.
 
 - A proc with no parameters and an `=>` body may leave out the `()`: `Account.Owner :: func -> string => self.owner` is the same as `func() -> string => self.owner`. A block body always has them (`Main :: proc()`). After `proc` or `func`, the parser expects `(`, `->` or `=>`; without `()`, the body must start with `=>`. Proc and func literals (milestone 10) follow the same rule.
 - Parameters that share a type are grouped: `proc(a, b: int, label: string)`. Inside the parentheses newlines are skipped, as in a call, and a trailing comma is allowed. `-> Type` gives the proc a result, and `-> (int, string)` several; one type in parentheses is the same as without them. Results can be named, all or none, grouped like parameters: `-> (q, r: int)`, `-> (n: int)`. The parser tells names from types by the `:` after the first names. `=> Expr` is an expression body, written on the declaration's line (or after a line break following `=>`); it returns the expression's value, or just runs it if it is a call that returns nothing.
@@ -311,7 +311,7 @@ TypeName     = identifier [ "." identifier ] .
 - `Type.Name :: proc(…)` declares a method of the struct `Type` (milestone 5a). Inside it, `self` is the value the method was called on; `self` is a keyword, used like a name. There are no static methods; `static` is a reserved keyword.
 - A struct lists one group of fields per line, with no commas between lines, and ends with `;`: `Date :: struct`, then `Year, Month, Day: int`, then `;`. Structs are declared only at the top level (milestone 5a).
 - A `TypeName` with a `.` is a type from another package, by the name the file imports it under: `combat.Player` (milestone 6). It can be written wherever a type can: `p: ^combat.Player`, `new combat.Player{}`, `new(combat.Player)`, `Fighter as combat.Player`. The parser reads one `.` at most.
-- `Type` is a name, a built-in type (`int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` or `string`) or a struct, or `^` and a type: a reference, `^Player` (milestone 5b). The grammar allows `^` before any type; the checker allows only a struct after it for now.
+- `Type` is a name, a built-in type (`int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` or `string`) or a struct, or `^` and a type: a reference, `^Player` (milestone 5b). The grammar allows `^` before any type; the checker allows only a struct or a list after it for now.
 
 ### Blocks
 
@@ -361,7 +361,7 @@ PrimaryExpr  = Operand { Selector | Index | Slice | Arguments | LiteralValue | "
 Index        = "[" Expr "]" .
 Slice        = "[" [ Expr ] ":" [ Expr ] "]" .
 Operand      = identifier | "self" | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" [ "*" ] "]" Type | "(" Expr ")" .
-NewExpr      = "new" ( "(" Type ")" | [ TypeName ] LiteralValue ) .
+NewExpr      = "new" ( "(" Type ")" | [ Type ] LiteralValue ) .
 Selector     = "." identifier .
 Arguments    = "(" [ Argument { "," Argument } [ "," ] ] ")" .
 Argument     = [ ".." ] Expr .
@@ -370,7 +370,7 @@ Element      = [ Expr "=" ] Expr .
 ExprList     = Expr { "," Expr } .
 ```
 
-- `&x` lends `x` to a `&` parameter: `move(&p, 1, 2)`. It is a unary operator, so `a & &b` is `a` and the lent `b`; the checker allows it only as an argument to a `&` parameter.
+- `&x` passes `x` by reference to a `&` parameter: `move(&p, 1, 2)`. It is a unary operator, so `a & &b` is `a` and a reference to `b`; the checker allows it only as an argument to a `&` parameter.
 
 A trailing comma is allowed in argument lists and literals, which matters once they span several lines.
 
@@ -391,7 +391,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 7a, slices and text** (rune literals in expressions, loops over strings, slices and lists are done, above): `new` before a list literal or with a list type in its parentheses; `for v, i in x` over slices and lists, and `for &v, i in x`. After `[`, a `*` followed by `]` can only be a list type, since `*` is never a prefix operator.
+- **Milestone 7a, slices and text** (rune literals in expressions, loops over strings, slices and lists, also after `new`, are done, above): `for v, i in x` over slices and lists, and `for &v, i in x`. After `[`, a `*` followed by `]` can only be a list type, since `*` is never a prefix operator.
 - **Milestone 7b, fixed arrays:** fixed-array types and literals, and `u8"…"` strings.
 - **Milestone 7c, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
 - **Milestone 8, .NET bindings:** `foreign "Assembly"` blocks; `class`, `struct` and `enum` declarations inside them; the `static`, `readonly` and `new` modifiers before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10. The forms are in NIDO_DESIGN.md, ".NET bindings".

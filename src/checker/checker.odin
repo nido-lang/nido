@@ -43,7 +43,7 @@ Type_Kind :: enum u8 {
 	Pointer, // `^T`, a reference to a `T` in a box on the heap
 	Slice,   // `[]T`, a view of some elements
 	List,    // `[*]T`, any number of elements, a value that owns them
-	Ref,     // `&T`, a variable lent to a `&` parameter; named only in messages
+	Ref,     // `&T`, a variable passed by reference; named only in messages
 }
 
 Type :: struct {
@@ -51,7 +51,7 @@ Type :: struct {
 	name:  string,  // as error messages show it; once its package is checked, with the package: `combat.Player`
 	declared: string, // a struct's or distinct type's name as declared: `Player`
 	elems: []^Type, // a tuple's types
-	elem:  ^Type,   // the type a `^T` points at, a `&T` lends, or a `[]T` or `[*]T` holds
+	elem:  ^Type,   // the type a `^T` points at, a `&T` refers to, or a `[]T` or `[*]T` holds
 
 	// A distinct type (`HP as distinct int`) has the kind of the type it is
 	// made from, so it works like it, and keeps that type in `original`.
@@ -309,7 +309,7 @@ Entity :: struct {
 	alias:     ^ast.Alias_Decl, // a type declared with `as`
 	pkg:       ^ast.Package,   // the package it is declared in, if at the top level; nil otherwise
 	imported:  ^ast.Package,   // the package an import names
-	used:      bool,           // a local variable that is read or lent, or an import whose name is used
+	used:      bool,           // a local variable that is read or passed by reference, or an import whose name is used
 	builtin:   Maybe(Builtin), // a proc built into the compiler, which has no `proc_decl`
 
 	// Top-level constants are resolved when first needed, so they can be
@@ -1343,7 +1343,7 @@ holds_reference :: proc(t: ^Type) -> bool {
 // order_globals works out the order to set the globals up in, so each one
 // has its value before anything that uses it runs. A global needs every
 // global its value uses, directly or through the procs it calls, whether it
-// reads, assigns or lends it. As in Go, the next one is always the earliest
+// reads, assigns or passes it by reference. As in Go, the next one is always the earliest
 // declared that needs nothing more. A global without a value needs nothing,
 // and is zero from the start.
 order_globals :: proc(c: ^Checker) {
@@ -1514,7 +1514,7 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	by_ref: bool
 	for param, i in d.params {
 		if i == 0 || param.type != d.params[i - 1].type {
-			// `&T` is a parameter that is lent the caller's variable.
+			// `&T` is a parameter that gets the caller's variable by reference.
 			ref, is_ref := param.type.(^ast.Ref_Type)
 			by_ref = is_ref
 			t = resolve_type(c, ref.elem if is_ref else param.type)
@@ -2181,8 +2181,8 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		if elem == t_invalid {
 			return t_invalid
 		}
-		if elem.kind != .Struct {
-			errorf(c, ast.expr_pos(ptr.elem), "expected a struct type after `^`, got the type `%s`", elem.name)
+		if !can_be_shared(elem) {
+			errorf(c, ast.expr_pos(ptr.elem), "expected a struct or list type after `^`, got the type `%s`", elem.name)
 			return t_invalid
 		}
 		return pointer_to(c, elem)
@@ -2234,6 +2234,11 @@ report_no_package :: proc(c: ^Checker, e: ast.Expr, otherwise: string) {
 	error_at(c, ast.expr_pos(e), otherwise)
 }
 
+// can_be_shared reports whether there is a `^T` for a type `T`, made by `new`.
+can_be_shared :: proc(t: ^Type) -> bool {
+	return t.kind == .Struct || t.kind == .List
+}
+
 // pointer_to returns the type `^t`, the same one every time.
 pointer_to :: proc(c: ^Checker, t: ^Type) -> ^Type {
 	if p, ok := c.pointers[t]; ok {
@@ -2274,6 +2279,16 @@ is_sequence_type :: proc(e: ast.Expr) -> bool {
 		return true
 	}
 	return false
+}
+
+// sequence_in is the slice or list that `[` and `len` work on in a value of
+// type `t`: itself, or the list a `^[*]T` refers to. It is nil for any other.
+sequence_in :: proc(t: ^Type) -> ^Type {
+	switch {
+	case is_sequence(t):                                return t
+	case t.kind == .Pointer && t.elem.kind == .List: return t.elem
+	}
+	return nil
 }
 
 // is_sequence reports whether a type is a slice or a list.
@@ -2707,7 +2722,7 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 		case t == t_zero:
 			report_no_type(c, arg)
 			return nil, false
-		case t.kind != .String && !is_sequence(t):
+		case t.kind != .String && sequence_in(t) == nil:
 			errorf(c, ast.expr_pos(arg), "expected a string, a slice or a list in `len`, got %s", a_type(c, t))
 			return nil, false
 		}
@@ -2727,8 +2742,8 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 		return t, check_position(c, size, st, "an integer size in `make`", MAX_SIZE, BAD_SIZE)
 	}
 
-	// The rest change a list, which is lent to them.
-	list := check_lent_list(c, arg, name)
+	// The rest change a list, which they take by reference.
+	list := check_changed_list(c, arg, name)
 	#partial switch builtin {
 	case .Append:
 		ok = list != nil
@@ -2772,12 +2787,12 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 	return nil, list != nil
 }
 
-// check_lent_list checks the list a built-in proc changes, written `&list`,
-// and returns its type, or nil if it can't be changed.
-check_lent_list :: proc(c: ^Checker, arg: ast.Expr, name: string) -> ^Type {
-	lend, is_lend := arg.(^ast.Unary_Expr)
-	is_lend = is_lend && lend.op.kind == .And
-	value := lend.operand if is_lend else arg
+// check_changed_list checks the list a built-in proc changes, written `&list` or
+// as a `^[*]T`, and returns its type, or nil if it can't be changed.
+check_changed_list :: proc(c: ^Checker, arg: ast.Expr, name: string) -> ^Type {
+	ref, is_ref := arg.(^ast.Unary_Expr)
+	is_ref = is_ref && ref.op.kind == .And
+	value := ref.operand if is_ref else arg
 	t := check_value(c, value)
 	switch {
 	case t == t_invalid:
@@ -2785,13 +2800,23 @@ check_lent_list :: proc(c: ^Checker, arg: ast.Expr, name: string) -> ^Type {
 	case t == t_zero:
 		report_no_type(c, value)
 		return nil
+	case t.kind == .Pointer && t.elem.kind == .List:
+		if is_ref {
+			errorf(c, ast.expr_pos(arg), "expected %s, got %s", a_type(c, ref_to(c, t.elem)), a_type(c, ref_to(c, t)))
+			return nil
+		}
+		if in_func(c) {
+			errorf(c, ast.expr_pos(value), "`%s^` can't be changed in a `func`", selector_text(c, value))
+			return nil
+		}
+		return t.elem
 	case t.kind != .List:
 		errorf(c, ast.expr_pos(value), "expected a list in `%s`, got %s", name, a_type(c, t))
 		return nil
-	case !is_lend:
+	case !is_ref:
 		errorf(c, ast.expr_pos(arg), "expected %s, got %s", a_type(c, ref_to(c, t)), a_type(c, t))
 		return nil
-	case !check_lendable(c, value):
+	case !check_referable(c, value):
 		return nil
 	}
 	if why, _ := why_unchangeable(c, value); why == .In_Func {
@@ -2830,14 +2855,14 @@ check_index :: proc(c: ^Checker, n: ^ast.Index_Expr) -> ^Type {
 		report_no_type(c, n.expr)
 		return t_invalid
 	}
-	if !is_sequence(t) {
+	if sequence_in(t) == nil {
 		errorf(c, ast.expr_pos(n.expr), "expected a slice or a list before `[`, got %s", a_type(c, t))
 		return t_invalid
 	}
 	if !check_position(c, n.index, it, "an integer index", i128(max(u64)), NEGATIVE_INDEX) {
 		return t_invalid
 	}
-	return t.elem
+	return sequence_in(t).elem
 }
 
 // check_sliceable checks that a list can be sliced: only one that can change,
@@ -2875,16 +2900,14 @@ check_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> ^Type {
 		report_no_type(c, n.expr)
 		return t_invalid
 	}
-	if !is_sequence(t) {
+	if sequence_in(t) == nil {
 		errorf(c, ast.expr_pos(n.expr), "expected a slice or a list before `[`, got %s", a_type(c, t))
 		return t_invalid
 	}
-	if t.kind == .List {
-		if !check_sliceable(c, n.expr) {
-			return t_invalid
-		}
-		t = slice_of(c, t.elem)
+	if t.kind == .List && !check_sliceable(c, n.expr) {
+		return t_invalid
 	}
+	t = slice_of(c, sequence_in(t).elem)
 	if n.low != nil && !check_position(c, n.low, lt, "an integer start", i128(max(u64)), "expected a start of 0 or more, got %d") {
 		return t_invalid
 	}
@@ -2946,7 +2969,7 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		report_no_type(c, callee.expr)
 		return false
 	}
-	if t.kind == .Pointer {
+	if t.kind == .Pointer && t.elem.kind == .Struct {
 		t = t.elem // a method is called through a reference
 	}
 	name := callee.field.name
@@ -3017,29 +3040,33 @@ check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) ->
 	ok := true
 	for arg, i in call.args {
 		param := params[i]
-		lend, is_lend := arg.(^ast.Unary_Expr)
-		is_lend = is_lend && lend.op.kind == .And
+		ref, is_ref := arg.(^ast.Unary_Expr)
+		is_ref = is_ref && ref.op.kind == .And
 		switch {
-		case param.by_ref && is_lend:
+		case param.by_ref && is_ref:
 			// `&x`: a variable that can change, of exactly the parameter's
 			// type.
-			vt := check_value(c, lend.operand)
-			if vt == t_invalid || !check_lendable(c, lend.operand) {
+			vt := check_value(c, ref.operand)
+			if vt == t_invalid || !check_referable(c, ref.operand) {
 				ok = false
 			} else if !identical(vt, param.type) {
-				errorf(c, lend.pos, "expected %s, got %s", a_type(c, ref_to(c, param.type)), a_type(c, ref_to(c, vt)))
+				errorf(c, ref.pos, "expected %s, got %s", a_type(c, ref_to(c, param.type)), a_type(c, ref_to(c, vt)))
 				ok = false
 			}
 		case param.by_ref:
+			// Without a `&`, a `^T`: it already refers to a `T`.
 			vt := check_value(c, arg)
+			if vt.kind == .Pointer && identical(vt.elem, param.type) {
+				break
+			}
 			if vt != t_invalid {
 				errorf(c, ast.expr_pos(arg), "expected %s, got %s", a_type(c, ref_to(c, param.type)), describe_value(c, arg, vt))
 			}
 			ok = false
-		case is_lend:
-			vt := check_value(c, lend.operand)
+		case is_ref:
+			vt := check_value(c, ref.operand)
 			if vt != t_invalid {
-				errorf(c, lend.pos, "expected %s, got %s", a_type(c, param.type), a_type(c, ref_to(c, vt)))
+				errorf(c, ref.pos, "expected %s, got %s", a_type(c, param.type), a_type(c, ref_to(c, vt)))
 			}
 			ok = false
 		case:
@@ -3066,26 +3093,26 @@ describe_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> string {
 	return "`nil`" if is_nil(e) else "`zero`"
 }
 
-// check_lendable reports whether `x` in `&x` can be lent: what can be
-// assigned can be lent. In a `func`, which can only lend to other `func`s
-// that can't change it, `self`, `&` parameters and what references point at
-// can be lent too.
-check_lendable :: proc(c: ^Checker, x: ast.Expr) -> bool {
+// check_referable reports whether `x` can be passed by reference, as `&x`:
+// what can be assigned can. In a `func`, which can only pass to other `func`s
+// that can't change it, so can `self`, `&` parameters and what references
+// point at.
+check_referable :: proc(c: ^Checker, x: ast.Expr) -> bool {
 	if e := entity_of(c.info, x); e != nil {
 		pos, name := ast.expr_pos(x), selector_text(c, x)
 		switch {
 		case e.kind == .Constant:
-			errorf(c, pos, "`%s` can't be lent: it is a `const`", name)
+			errorf(c, pos, "`%s` can't be passed by reference: it is a `const`", name)
 		case e.kind != .Variable:
 			error_at(c, pos, "expected a variable after `&`")
 		case e.is_self || e.by_ref:
 			return true
 		case e.loop_var:
-			errorf(c, pos, "`%s` can't be lent: it is a loop variable", name)
+			errorf(c, pos, "`%s` can't be passed by reference: it is a loop variable", name)
 		case e.param:
-			errorf(c, pos, "`%s` can't be lent: it is a parameter", name)
+			errorf(c, pos, "`%s` can't be passed by reference: it is a parameter", name)
 		case e.immutable:
-			errorf(c, pos, "`%s` can't be lent: it is declared with `::`", name)
+			errorf(c, pos, "`%s` can't be passed by reference: it is declared with `::`", name)
 		case:
 			return true
 		}
@@ -3102,15 +3129,17 @@ check_lendable :: proc(c: ^Checker, x: ast.Expr) -> bool {
 			return true
 		case .Reported:
 		case .Loop_Var, .Param, .Immutable:
-			errorf(c, pos, "`%s` can't be lent: `%s` %s", selector_text(c, x), root, unchangeable_text[why])
+			errorf(c, pos, "`%s` can't be passed by reference: `%s` %s", selector_text(c, x), root, unchangeable_text[why])
 		case .Call_Result:
-			errorf(c, pos, "%s of a call's result can't be lent", part_kind(x))
+			errorf(c, pos, "%s of a call's result can't be passed by reference", part_kind(x))
 		case .Not_Variable:
 			error_at(c, pos, "expected a variable after `&`")
 		}
 		return false
 	case ^ast.Deref_Expr:
-		return true
+		// A `^T` is passed to a `&T` parameter as it is.
+		errorf(c, n.pos, "`%s` can't be passed by reference: `%s` is already %s", selector_text(c, n), selector_text(c, n.expr), a_type(c, c.info.types[expr_key(n.expr)]))
+		return false
 	}
 	error_at(c, ast.expr_pos(x), "expected a variable after `&`")
 	return false
@@ -3200,7 +3229,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 			error_at(c, lit.pos, LIT_HAS_NO_TYPE)
 			return t_invalid
 		case to.kind == .Pointer:
-			// It could only be a literal of the struct; `new` makes the `^`.
+			// It could only be a literal of the type; `new` makes the `^`.
 			errorf(c, lit.pos, "expected %s%s, got %s", a_type(c, to), place, a_type(c, to.elem))
 			return t_invalid
 		case to.kind != .Struct && !is_sequence(to):
@@ -3212,13 +3241,13 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 		return t
 	}
 	if n, is_new := e.(^ast.New_Expr); is_new {
-		// `new {…}`: a literal of the struct the expected `^T` points at.
+		// `new {…}`: a literal of the type the expected `^T` points at.
 		switch {
 		case to.kind == .Zero || is_untyped(to):
 			error_at(c, n.pos, NEW_HAS_NO_TYPE)
 			return t_invalid
-		case to.kind == .Struct:
-			// It could only be a `new` of that struct.
+		case can_be_shared(to):
+			// It could only be a `new` of that type.
 			errorf(c, n.pos, "expected %s%s, got %s", a_type(c, to), place, a_type(c, pointer_to(c, to)))
 			return t_invalid
 		case to.kind != .Pointer:
@@ -3457,16 +3486,16 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 			if lt == t_invalid {
 				return t_invalid
 			}
-			if lt.kind != .Struct {
-				errorf(c, n.lit.pos, "expected a struct type in `new(…)`, got the type `%s`", lt.name)
+			if !can_be_shared(lt) {
+				errorf(c, n.lit.pos, "expected a struct or list type in `new(…)`, got the type `%s`", lt.name)
 				return t_invalid
 			}
 		} else {
 			lt := resolve_type(c, n.lit.type)
-			if lt != t_invalid && lt.kind != .Struct {
-				errorf(c, n.lit.pos, "expected a struct type before `{{`, got the type `%s`", lt.name)
+			if lt != t_invalid && !can_be_shared(lt) {
+				errorf(c, n.lit.pos, "expected a struct or list type before `{{`, got the type `%s`", lt.name)
 			}
-			if lt == t_invalid || lt.kind != .Struct {
+			if lt == t_invalid || !can_be_shared(lt) {
 				for elem in n.lit.elems {
 					check_value(c, elem.value)
 				}
@@ -3669,7 +3698,7 @@ check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 		report_no_type(c, n.expr)
 		return t_invalid
 	}
-	if t.kind == .Pointer {
+	if t.kind == .Pointer && t.elem.kind == .Struct {
 		t = t.elem // `.` reads through a reference
 	}
 	if t.kind != .Struct {

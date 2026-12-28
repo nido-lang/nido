@@ -877,8 +877,8 @@ dereferences :: proc(t: ^testing.T) {
 }
 
 @(test)
-lending :: proc(t: ^testing.T) {
-	// Trees: (& T) for a `&` parameter's type, and (& x) for lending `x`.
+by_reference :: proc(t: ^testing.T) {
+	// Trees: (& T) for a `&` parameter's type, and (& x) for passing `x` by reference.
 	expect_ast(t, "move :: proc(p: &Pos, dx, dy: int)\n\tp.X += dx\n;", "(file (proc move (params (p (& Pos)) (dx int) (dy int)) (+= (. p X) dx)))")
 	expect_ast(t, in_main("move(&p, &a.b, &q^, &self)"), main_tree("(call move (& p) (& (. a b)) (& (deref q)) (& self))"))
 	// Between two values, `&` is still bitwise and.
@@ -989,6 +989,7 @@ lists :: proc(t: ^testing.T) {
 	// Trees: ([*] Elem), and (.. x) for a spread argument.
 	expect_ast(t, "a: [*]int\nb: [*][]^Pos\nc := [*]int{1}\nd := [*]rune(s)", "(file (var a : ([*] int)) (var b : ([*] ([] (^ Pos)))) (var c = (lit ([*] int) 1)) (var d = (call ([*] rune) s)))")
 	expect_ast(t, "a := f(&b, ..c[1:])", "(file (var a = (call f (& b) (.. (slice c 1 _)))))")
+	expect_ast(t, "a: ^[*]int = new {1}\nb := new [*]int{1}\nc := new([*]int)\nd := a^[0]", "(file (var a : (^ ([*] int)) = (new (lit {} 1))) (var b = (new (lit ([*] int) 1))) (var c = (new (([*] int)))) (var d = (index (deref a) 0)))")
 	expect_message(t, "x: [*int", 1, 6, "expected `]`, got `int`")
 	expect_message(t, "x := ..a", 1, 6, "expected an expression, got `..`")
 	expect_message(t, in_main("for i in 0..5 do f(i)"), 2, 12, "expected `..<` or `..=` in the range, got `..`")

@@ -904,7 +904,7 @@ hoist_if_list_moves :: proc(e: ^Emitter, place: ast.Expr, values: []ast.Expr) {
 		case ^ast.Selector_Expr:
 			return !is_reference(e, n.expr) && in_list(e, n.expr)
 		case ^ast.Index_Expr:
-			return checker.type_of(e.info, n.expr).kind == .List
+			return checker.sequence_in(checker.type_of(e.info, n.expr)).kind == .List
 		}
 		return false
 	}
@@ -1327,9 +1327,8 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 		case .Len:
 			arg := call.args[0]
 			t := checker.type_of(e.info, arg)
-			if checker.is_sequence(t) {
-				write_expr(e, arg)
-				write_len(e, t)
+			if checker.sequence_in(t) != nil {
+				write_len(e, write_sequence(e, arg))
 				return
 			}
 			write_base(e, arg)
@@ -1357,12 +1356,16 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 // write_list_change writes a call to `append`, `pop`, `delete` or `clear`,
 // which take the list's address.
 write_list_change :: proc(e: ^Emitter, call: ^ast.Call_Expr, target: checker.Builtin) {
-	list := call.args[0].(^ast.Unary_Expr).operand
-	t := checker.type_of(e.info, list)
-	ty := il_type(e, t)
 	values := call.args[1:]
-	hoist_if_list_moves(e, list, values)
-	write_address(e, list)
+	t: ^checker.Type
+	if ref, is_ref := call.args[0].(^ast.Unary_Expr); is_ref {
+		t = checker.type_of(e.info, ref.operand)
+		hoist_if_list_moves(e, ref.operand, values)
+	} else {
+		t = checker.type_of(e.info, call.args[0]).elem
+	}
+	write_reference(e, call.args[0])
+	ty := il_type(e, t)
 	#partial switch target {
 	case .Pop:
 		opf(e, 0, "call !0 %s::'pop'(valuetype '__List'<!0>&)", ty)
@@ -1407,6 +1410,19 @@ write_elements :: proc(e: ^Emitter, elem: ^checker.Type, values: []ast.Expr) {
 		opf(e, -3, "stelem %s", ty)
 	}
 	opf(e, 0, "call valuetype '__Slice'<!0> %s::'of'(!0[])", il_type(e, slice_type(e, elem)))
+}
+
+// write_sequence pushes the slice or list an expression gives, through a
+// `^[*]T` too, and returns its type.
+write_sequence :: proc(e: ^Emitter, expr: ast.Expr) -> ^checker.Type {
+	t := checker.sequence_in(checker.type_of(e.info, expr))
+	if is_reference(e, expr) {
+		write_struct_address(e, expr)
+		opf(e, 0, "ldobj %s", il_type(e, t))
+	} else {
+		write_expr(e, expr)
+	}
+	return t
 }
 
 // write_len replaces the slice or list on the stack with its length.
@@ -1468,15 +1484,25 @@ param_type :: proc(e: ^Emitter, param: ^checker.Entity) -> string {
 	return il_type(e, param.type)
 }
 
-// write_args pushes a call's arguments, left to right: for `&x`, the
-// address of `x`.
+// write_args pushes a call's arguments, left to right.
 write_args :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
-	for arg in call.args {
-		if lend, is_lend := arg.(^ast.Unary_Expr); is_lend && lend.op.kind == .And {
-			write_address(e, lend.operand)
+	params := e.info.params[e.info.calls[call].(^ast.Proc_Decl)]
+	for arg, i in call.args {
+		if params[i].by_ref {
+			write_reference(e, arg)
 		} else {
 			write_expr(e, arg)
 		}
+	}
+}
+
+// write_reference pushes the address a `&` parameter gets: that of `x` for `&x`,
+// and for a `^T`, the one inside its box.
+write_reference :: proc(e: ^Emitter, arg: ast.Expr) {
+	if ref, is_ref := arg.(^ast.Unary_Expr); is_ref {
+		write_address(e, ref.operand)
+	} else {
+		write_struct_address(e, arg)
 	}
 }
 
@@ -1620,7 +1646,7 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 		opf(e, 0, "br L%d", done)
 		write_label(e, some)
 		e.stack -= 1 // this path arrives without the "nil"
-		opf(e, +1, "ldstr %s", il_string_literal(fmt.aprintf("new %s{{...}}", printed_name(e, t.elem), allocator = e.allocator), e.allocator))
+		opf(e, +1, "ldstr %s", il_string_literal(fmt.aprintf("new %s{{...}}", t.elem.name if t.elem.kind == .List else printed_name(e, t.elem), allocator = e.allocator), e.allocator))
 		write_label(e, done)
 	}
 }
@@ -1784,8 +1810,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		opf(e, 0, "ldobj %s", il_type(e, t))
 
 	case ^ast.Slice_Expr:
-		write_expr(e, n.expr)
-		if from := checker.type_of(e.info, n.expr); from.kind == .List {
+		if from := write_sequence(e, n.expr); from.kind == .List {
 			write_all(e, from)
 		}
 		if n.low == nil && n.high == nil {
@@ -1985,9 +2010,8 @@ write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 		write_struct_address(e, n.expr)
 	case ^ast.Index_Expr:
 		// Checked against the slice's length on the way.
-		write_expr(e, n.expr)
+		t := write_sequence(e, n.expr)
 		suffix, number := write_position(e, n.index)
-		t := checker.type_of(e.info, n.expr)
 		opf(e, -1, "call !0& %s::'at%s'(valuetype '%s'<!0>, %s)", il_type(e, t), suffix, "__List" if t.kind == .List else "__Slice", number)
 	case:
 		panic("emitter: the address of something that has none")

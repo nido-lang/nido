@@ -1433,7 +1433,7 @@ parse_index :: proc(p: ^Parser, expr: ast.Expr) -> ast.Expr {
 	return n
 }
 
-// NewExpr = "new" ( "(" Type ")" | [ TypeName ] LiteralValue ) .
+// NewExpr = "new" ( "(" Type ")" | [ Type ] LiteralValue ) .
 // Without a type (`new {…}`), the checker gives the literal one.
 parse_new_expr :: proc(p: ^Parser) -> ^ast.New_Expr {
 	n := new_node(p, ast.New_Expr)
