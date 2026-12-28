@@ -360,7 +360,7 @@ unary_op     = "-" | "+" | "!" | "~" | "&" .
 PrimaryExpr  = Operand { Selector | Index | Slice | Arguments | LiteralValue | "^" } .
 Index        = "[" Expr "]" .
 Slice        = "[" [ Expr ] ":" [ Expr ] "]" .
-Operand      = identifier | "self" | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" [ "*" ] "]" Type | "(" Expr ")" .
+Operand      = identifier | "self" | int_lit | float_lit | string_lit | rune_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" [ "*" ] "]" Type | "(" Expr ")" .
 NewExpr      = "new" ( "(" Type ")" | [ Type ] LiteralValue ) .
 Selector     = "." identifier .
 Arguments    = "(" [ Argument { "," Argument } [ "," ] ] ")" .
@@ -391,7 +391,6 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 7a, slices and text** (all of its syntax is done, above): rune literals in expressions, loops over strings, slices and lists, with `&` too, and slices and lists, also after `new`. After `[`, a `*` followed by `]` can only be a list type, since `*` is never a prefix operator.
 - **Milestone 7b, fixed arrays:** fixed-array types and literals, and `u8"…"` strings.
 - **Milestone 7c, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
 - **Milestone 8, .NET bindings:** `foreign "Assembly"` blocks; `class`, `struct` and `enum` declarations inside them; the `static`, `readonly` and `new` modifiers before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10. The forms are in NIDO_DESIGN.md, ".NET bindings".

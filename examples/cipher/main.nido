@@ -1,0 +1,26 @@
+import "core:fmt"
+
+Main :: proc()
+	secret := encode("Hello, Café!", 3)
+	fmt.Println(secret)
+	fmt.Println(encode(secret, 26 - 3))
+;
+
+// encode moves each letter `by` places along the alphabet.
+encode :: func(text: string, by: int) -> string
+	out: [*]rune
+	for r in text
+		append(&out, shift(r, by))
+	;
+	return string(out)
+;
+
+shift :: func(r: rune, by: int) -> rune
+	if r >= 'a' && r <= 'z'
+		return 'a' + (r - 'a' + by) % 26
+	;
+	if r >= 'A' && r <= 'Z'
+		return 'A' + (r - 'A' + by) % 26
+	;
+	return r
+;
