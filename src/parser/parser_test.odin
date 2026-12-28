@@ -960,3 +960,18 @@ types_from_other_packages :: proc(t: ^testing.T) {
 	expect_message(t, "p := new combat.Player", 1, 23, "expected `{` after `new combat.Player`, got a new line")
 	expect_message(t, "p := new(combat.Player", 1, 23, "expected `)` after `new(combat.Player`, got the end of the file")
 }
+
+@(test)
+slices :: proc(t: ^testing.T) {
+	// Trees: ([] Elem), (index value i).
+	expect_ast(t, "a: []int\nb: [][]^combat.Player\nInts as []int", "(file (var a : ([] int)) (var b : ([] ([] (^ (. combat Player))))) (as Ints ([] int)))")
+	expect_ast(t, "a := []int{1, 2}\nb := make([]int, 3)\nc := s[1].x[i + 1][0]", "(file (var a = (lit ([] int) 1 2)) (var b = (call make ([] int) 3)) (var c = (index (index (. (index s 1) x) (+ i 1)) 0)))")
+	expect_ast(t, "a := s[\n\t1\n\t+ 2\n]", "(file (var a = (index s (+ 1 2))))")
+
+	expect_message(t, in_main("x := s[1"), 3, 1, "expected `]`, got `;`")
+	expect_message(t, in_main("x := s[]"), 2, 9, "expected an expression, got `]`")
+	expect_message(t, "x: []", 1, 6, "expected a type, got a new line")
+	expect_message(t, "x: [int", 1, 4, "fixed arrays are not supported in this version of Nido")
+	expect_message(t, "x: [3]int", 1, 4, "fixed arrays are not supported in this version of Nido")
+	expect_message(t, "x: [*]int", 1, 4, "lists are not supported in this version of Nido")
+}

@@ -2761,3 +2761,213 @@ methods_named_like_a_hidden_field :: proc(t: ^testing.T) {
 		"/main.nido:5:8: error: `hp` is private to the package `heroes`",
 	})
 }
+
+// --- Slices -----------------------------------------------------------------
+
+@(test)
+build_and_run_slices :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:fmt"
+
+Pos :: struct
+	X: int
+	Y: int
+;
+Node :: struct
+	n: int
+	children: []Node
+;
+HP as distinct int
+Ints as []int
+
+Pos.Move :: proc(by: int)
+	self.X += by
+;
+Pos.Sum :: func() -> int => self.X + self.Y
+
+bump :: proc(n: &int)
+	n += 100
+;
+sum :: func(s: []int, n: int) -> int
+	t := 0
+	for i in 0..<n
+		t += s[i]
+	;
+	return t
+;
+index :: proc() -> int
+	fmt.Println("index")
+	return 1
+;
+pair :: proc() -> (int, int)
+	return 7, 8
+;
+
+grid: [][]int = {{1, 2}, {3, 4}}
+
+Main :: proc()
+	s := []int{1, 2, 3}
+	t := s
+	t[0] = 10
+	fmt.Println(s[0], len(s), sum(s, len(s)))
+	s[index()] += 5
+	fmt.Println(s[1])
+	s[0], s[2] = s[2], s[0]
+	fmt.Println(s[0], s[2])
+	i := 0
+	i, s[i] = 1, 42
+	fmt.Println(i, s[0], s[1])
+	i, s[i] = pair()
+	fmt.Println(i, s[1])
+	ps := []Pos{{1, 2}, {X = 3}, zero}
+	ps[1].Move(4)
+	ps[2].Y = 9
+	bump(&ps[2].X)
+	bump(&s[2])
+	fmt.Println(ps[0], ps[1], ps[2], ps[1].Sum(), s[2])
+	r := []^Pos{new {1, 1}, nil}
+	r[0].X = 5
+	r[0].Move(1)
+	fmt.Println(r[0], r[1], r[1] == nil)
+	e: []string
+	fmt.Println(e == zero, s != zero, zero == s, len(e), len([]int{}), []int{} == zero)
+	w := make([]string, 2)
+	w[1] += "hi"
+	fmt.Println(w[0] == "", w[1], len(w[0]), len("Café"))
+	h := make([]HP, 2)
+	h[1] += 3
+	fmt.Println(h[1], h[0] == 0)
+	n := Node{1, {{2, zero}, {3, {{4, {}}}}}}
+	n.children[1].children[0].n += 1
+	fmt.Println(n.children[1].children[0].n, len(n.children))
+	grid[1][0] = 30
+	fmt.Println(grid[1][0], grid[0][1])
+	a: Ints = {5}
+	b := make(Ints, 2)
+	rs := []rune{'a', 'b'}
+	rs[0] += 1
+	fs := []f32{1, 2.5}
+	bs := []u8{250}
+	bs[0] += 10
+	at: u8 = 0
+	fmt.Println(a[0], b[1], rs[0], rs[0] == rs[1], fs[1], bs[at])
+	for j in 0..<2
+		z: []int
+		fmt.Println(len(z))
+		z = make([]int, j + 1)
+	;
+;
+`}}, `10 3 15
+index
+7
+3 10
+1 42 7
+7 8
+Pos{X = 1, Y = 2} Pos{X = 7, Y = 0} Pos{X = 100, Y = 9} 7 110
+new Pos{X = 6, Y = 1} nil true
+true true false 0 0 true
+true hi 0 4
+3 true
+5 2
+30 2
+5 0 b true 2.5 4
+0
+0
+`)
+}
+
+@(test)
+structs_inside_themselves_through_slices :: proc(t: ^testing.T) {
+	// .NET can't load a `Bag` of `Item`s that each hold a `Bag` if their
+	// fields name each other's types through a generic one.
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:fmt"
+Bag :: struct
+	name: string
+	items: []Item
+;
+Item :: struct
+	bag: Bag
+	n: int
+;
+Case as distinct Bag
+Deep :: struct
+	kids: [][]Deep
+	n: int
+	refs: []^Deep
+;
+set :: proc(s: &[]Item)
+	s = {zero, {{"in", {{n = 9}}}, 4}}
+;
+Bag.Fill :: proc(n: int)
+	self.items = make([]Item, n)
+;
+Main :: proc()
+	b: Bag = {"b", {{n = 1}}}
+	set(&b.items)
+	fmt.Println(len(b.items), b.items[1].n, b.items[1].bag.name, b.items[1].bag.items[0].n)
+	b.items[0].bag.Fill(3)
+	b.items[0].bag.items[2].n += 5
+	fmt.Println(len(b.items[0].bag.items), b.items[0].bag.items[2].n)
+	c := Case(b)
+	c.items[0].n = 77
+	fmt.Println(b.items[0].n, c.name, c.items == zero, b.items[1].bag.items[0].bag.items == zero)
+	b.items, c.items = c.items, {}
+	fmt.Println(len(b.items), len(c.items))
+	d := new Deep{kids = {{{n = 1}, {n = 2}}, {}}, n = 3}
+	d.refs = {d}
+	d.refs[0].refs[0].kids[0][1].n = 50
+	k := d.kids
+	fmt.Println(k[0][1].n, len(k), len(k[1]))
+;
+`}}, `2 4 in 9
+3 5
+77 b false true
+2 0
+50 2 0
+`)
+}
+
+@(test)
+slices_across_packages :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	COMBAT :: "Player :: struct\n\tName: string\n\thp: int\n;\nTeam :: func() -> []Player => {{\"Sam\", 7}, {\"Tausy\", 9}}\nHeal :: proc(team: []Player)\n\tteam[1].hp += 1\n;\nPlayer.HP :: func -> int => self.hp\n"
+	expect_output(t, {
+		{"main.nido", "import \"core:fmt\"\nimport \"combat\"\nMain :: proc()\n\tteam := combat.Team()\n\tcombat.Heal(team)\n\tfmt.Println(team[1].Name, team[1].HP(), len([]combat.Player{zero}))\n;\n"},
+		{"combat/c.nido", COMBAT},
+	}, "Tausy 10 1\n")
+	expect_problems(t, {
+		{"main.nido", "import \"combat\"\nMain :: proc()\n\tx: [][]int = combat.Team()\n\tcombat.Team()[0].hp = 1\n;\n"},
+		{"combat/c.nido", COMBAT},
+	}, {
+		"/main.nido:3:15: error: expected a `[][]int`, got a `[]combat.Player`",
+		"/main.nido:4:19: error: `hp` is private to the package `combat`",
+	})
+}
+
+@(test)
+slice_panics :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	Case :: struct {
+		body, message: string,
+	}
+	for c in ([]Case{
+		{"s := []int{1, 2, 3}\n\ti := 3\n\ts[i] = 1", "expected an index from 0 to 2, got 3"},
+		{"s := []int{1, 2, 3}\n\ti: i64 = -4294967296\n\ts[i] += 1", "expected an index from 0 to 2, got -4294967296"},
+		{"s := []int{1}\n\ti: u64 = 18000000000000000000\n\ts[i] = 1", "expected an index from 0 to 0, got 18000000000000000000"},
+		{"s: []int\n\ts[0] = 1", "got index 0, but the slice is empty"},
+		{"n := -1\n\t_ = make([]int, n)", "expected a size from 0 to 2147483647, got -1"},
+	}) {
+		_, stderr, code, ok := run_program(t, strings.concatenate({"Main :: proc()\n\t", c.body, "\n;\n"}, context.temp_allocator))
+		if ok {
+			testing.expectf(t, code != 0 && strings.contains(stderr, c.message), "exit code %d\nwant: %s\ngot: %s", code, c.message, stderr)
+		}
+	}
+}
+
+@(test)
+assigning_several_works_out_places_first :: proc(t: ^testing.T) {
+	// `p.X` is the old `p`'s, and `s[i]` is at the old `i`.
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", "import \"core:fmt\"\nPos :: struct\n\tX: int\n;\nMain :: proc()\n\tp := new Pos{1}\n\told := p\n\tp, p.X = new Pos{2}, 9\n\tfmt.Println(old.X, p.X)\n\ts := []int{0, 0}\n\ti := 0\n\ti, s[i], s[i + 1] = 1, 5, 6\n\tfmt.Println(i, s[0], s[1])\n;\n"}}, "9 2\n1 5 6\n")
+}

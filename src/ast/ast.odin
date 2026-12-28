@@ -196,6 +196,22 @@ Expr :: union {
 	^Pointer_Type,
 	^Deref_Expr,
 	^Ref_Type,
+	^Slice_Type,
+	^Index_Expr,
+}
+
+// []Type, a slice.
+Slice_Type :: struct {
+	pos:  Pos, // `[`
+	elem: Expr,
+}
+
+// expr[index], an element of a slice.
+Index_Expr :: struct {
+	pos:   Pos, // start of `expr`
+	expr:  Expr,
+	index: Expr,
+	open:  Pos, // `[`
 }
 
 // &Type, the type of a parameter that is lent the caller's variable.
@@ -308,6 +324,8 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Pointer_Type:  return n.pos
 	case ^Deref_Expr:    return n.pos
 	case ^Ref_Type:      return n.pos
+	case ^Slice_Type:    return n.pos
+	case ^Index_Expr:    return n.pos
 	}
 	return {}
 }

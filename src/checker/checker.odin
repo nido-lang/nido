@@ -41,6 +41,7 @@ Type_Kind :: enum u8 {
 	Tuple, // the results of a proc with several, such as `(int, string)`
 	Struct,
 	Pointer, // `^T`, a reference to a `T` in a box on the heap
+	Slice,   // `[]T`, a view of some elements
 	Ref,     // `&T`, a variable lent to a `&` parameter; named only in messages
 }
 
@@ -49,7 +50,7 @@ Type :: struct {
 	name:  string,  // as error messages show it; once its package is checked, with the package: `combat.Player`
 	declared: string, // a struct's or distinct type's name as declared: `Player`
 	elems: []^Type, // a tuple's types
-	elem:  ^Type,   // the type a `^T` points at, or a `&T` lends
+	elem:  ^Type,   // the type a `^T` points at, a `&T` lends, or a `[]T` holds
 
 	// A distinct type (`HP as distinct int`) has the kind of the type it is
 	// made from, so it works like it, and keeps that type in `original`.
@@ -172,6 +173,9 @@ t_rune          := &t_rune_value
 t_zero          := &t_zero_value
 
 ZERO_HAS_NO_TYPE :: "`zero` has no type of its own, and nothing here gives it one"
+NEGATIVE_INDEX :: "expected an index of 0 or more, got %d"
+MAX_SIZE :: i128(max(i32)) // the most elements a slice can have
+BAD_SIZE :: "expected a size from 0 to 2147483647, got %d"
 LIT_HAS_NO_TYPE :: "a `{…}` literal has no type of its own, and nothing here gives it one"
 NIL_HAS_NO_TYPE :: "`nil` has no type of its own, and nothing here gives it one"
 NEW_HAS_NO_TYPE :: "`new {…}` has no type of its own, and nothing here gives it one"
@@ -458,6 +462,8 @@ Call_Target :: union {
 
 Builtin :: enum u8 {
 	Println, // fmt.Println
+	Len,
+	Make,
 }
 
 // Info holds the checker's results.
@@ -524,6 +530,8 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Pointer_Type:  return n
 	case ^ast.Deref_Expr:    return n
 	case ^ast.Ref_Type:      return n
+	case ^ast.Slice_Type:    return n
+	case ^ast.Index_Expr:    return n
 	}
 	return nil
 }
@@ -563,6 +571,7 @@ Checker :: struct {
 	allocator: mem.Allocator,
 	pointers:  map[^Type]^Type, // `^T` for each `T`, made once so types compare by pointer
 	refs:      map[^Type]^Type, // `&T` for each `T`, for messages
+	slices:    map[^Type]^Type, // each `[]T` made, by its `T`
 	tuples:    [dynamic]^Type,  // every tuple made, whose names hold their types' names
 
 	packages:   []^ast.Package,  // the whole program, dependencies first
@@ -639,6 +648,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		can_be_unused = make([dynamic]^Entity, allocator),
 		pointers  = make(map[^Type]^Type, allocator),
 		refs      = make(map[^Type]^Type, allocator),
+		slices    = make(map[^Type]^Type, allocator),
 		chain     = make([dynamic]Link, allocator),
 		global_decls  = make([dynamic]^ast.Var_Decl, allocator),
 		globals_typed = make(map[^ast.Var_Decl]bool, allocator),
@@ -660,6 +670,16 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		{"f32", t_f32}, {"f64", t_f64}, {"bool", t_bool}, {"string", t_string}, {"rune", t_rune},
 	}) {
 		declare(&c, c.universe, new_entity(&c, .Type, b.name, {}, b.type))
+	}
+
+	Builtin_Proc :: struct {
+		name:    string,
+		builtin: Builtin,
+	}
+	for b in ([]Builtin_Proc{{"len", .Len}, {"make", .Make}}) {
+		e := new_entity(&c, .Proc, b.name, {}, nil)
+		e.builtin = b.builtin
+		declare(&c, c.universe, e)
 	}
 
 	// core:fmt, whose one proc is built in.
@@ -795,11 +815,20 @@ name_with_package :: proc(c: ^Checker, structs, distincts: []^Type) {
 			t.name = strings.concatenate({name, ".", t.declared}, c.allocator)
 		}
 	}
-	for elem, p in c.pointers {
-		p.name = strings.concatenate({"^", elem.name}, c.allocator)
+	// The types made from others are named again, from the inside out:
+	// `[]^combat.Player`.
+	name_of :: proc(c: ^Checker, t: ^Type) -> string {
+		#partial switch t.kind {
+		case .Pointer: return strings.concatenate({"^", name_of(c, t.elem)}, c.allocator)
+		case .Ref:     return strings.concatenate({"&", name_of(c, t.elem)}, c.allocator)
+		case .Slice:   return strings.concatenate({"[]", name_of(c, t.elem)}, c.allocator)
+		}
+		return t.name
 	}
-	for elem, r in c.refs {
-		r.name = strings.concatenate({"&", elem.name}, c.allocator)
+	for made in ([]map[^Type]^Type{c.pointers, c.refs, c.slices}) {
+		for _, t in made {
+			t.name = name_of(c, t)
+		}
 	}
 	for t in c.tuples {
 		t.name = tuple_name(c, t.elems)
@@ -822,7 +851,7 @@ warnf :: proc(c: ^Checker, pos: lexer.Pos, format: string, args: ..any) {
 // `int := 5`, an `x: int` no longer finds the type. This is reported in a
 // program with errors too, since they may come from it.
 check_hidden_type :: proc(c: ^Checker, name: string, pos: lexer.Pos) {
-	if name in c.universe.names {
+	if e, found := c.universe.names[name]; found && e.kind == .Type {
 		warnf(c, pos, "`%s` hides the built-in type of the same name", name)
 	}
 }
@@ -1298,7 +1327,7 @@ check_func_reads :: proc(c: ^Checker, name: ast.Expr, e: ^Entity) -> bool {
 // holds_reference reports whether a type is a `^T`, or a struct with one in
 // it at any depth.
 holds_reference :: proc(t: ^Type) -> bool {
-	if t.kind == .Pointer {
+	if t.kind == .Pointer || t.kind == .Slice {
 		return true
 	}
 	if t.kind == .Struct && !t.cyclic {
@@ -1753,6 +1782,9 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 		if check_call(c, call) {
 			// A func has no side effects, so a call that drops its result
 			// can't do anything.
+			if target, is_builtin := c.info.calls[call].(Builtin); is_builtin && target != .Println {
+				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", selector_text(c, call.callee))
+			}
 			if target, is_proc := c.info.calls[call].(^ast.Proc_Decl); is_proc && target.is_func && result_of(c, target) != nil {
 				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", proc_name(c, target))
 			}
@@ -2152,6 +2184,13 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		return pointer_to(c, elem)
 	}
+	if slice, is_slice := e.(^ast.Slice_Type); is_slice {
+		elem := resolve_type(c, slice.elem)
+		if elem == t_invalid {
+			return t_invalid
+		}
+		return slice_of(c, elem)
+	}
 	entity, is_name := resolve_name(c, e)
 	if !is_name {
 		report_no_package(c, e, "expected a type")
@@ -2194,6 +2233,17 @@ pointer_to :: proc(c: ^Checker, t: ^Type) -> ^Type {
 	p^ = Type{kind = .Pointer, name = fmt.aprintf("^%s", t.name, allocator = c.allocator), elem = t}
 	c.pointers[t] = p
 	return p
+}
+
+// slice_of returns the type `[]t`, the same one every time.
+slice_of :: proc(c: ^Checker, t: ^Type) -> ^Type {
+	if s, ok := c.slices[t]; ok {
+		return s
+	}
+	s := new(Type, c.allocator)
+	s^ = Type{kind = .Slice, name = fmt.aprintf("[]%s", t.name, allocator = c.allocator), elem = t}
+	c.slices[t] = s
+	return s
 }
 
 // ref_to returns the type `&t`, which only messages use: "expected a
@@ -2279,6 +2329,16 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 			}
 		case ^ast.Deref_Expr:
 			// `p^ = v` changes the value `p` points at.
+			tt = check_value(c, n)
+			if tt == t_invalid {
+				continue
+			}
+			if in_func(c) {
+				errorf(c, n.pos, "`%s` can't be changed in a `func`", selector_text(c, n))
+				continue
+			}
+		case ^ast.Index_Expr:
+			// `s[i] = v` changes an element.
 			tt = check_value(c, n)
 			if tt == t_invalid {
 				continue
@@ -2380,6 +2440,10 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 		if t := c.info.types[expr_key(root)]; is_deref || (t != nil && t.kind == .Pointer) {
 			return .In_Func if in_func(c) else .Changeable, ""
 		}
+		// So can the elements a slice looks at, which aren't its own.
+		if _, is_index := root.(^ast.Index_Expr); is_index {
+			return .In_Func if in_func(c) else .Changeable, ""
+		}
 		inner, is_sel := root.(^ast.Selector_Expr)
 		if !is_sel || entity_of(c.info, inner) != nil {
 			break // not a field: `combat.Origin` is a name
@@ -2415,6 +2479,13 @@ selector_text :: proc(c: ^Checker, e: ast.Expr) -> string {
 		return strings.concatenate({selector_text(c, n.expr), ".", n.field.name}, c.allocator)
 	case ^ast.Deref_Expr:
 		return strings.concatenate({selector_text(c, n.expr), "^"}, c.allocator)
+	case ^ast.Index_Expr:
+		index := "…"
+		#partial switch i in n.index {
+		case ^ast.Ident:     index = i.name
+		case ^ast.Basic_Lit: index = i.text
+		}
+		return strings.concatenate({selector_text(c, n.expr), "[", index, "]"}, c.allocator)
 	}
 	return "…"
 }
@@ -2485,14 +2556,27 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		return false
 	}
 	builtin, is_builtin := e.builtin.?
-	if in_func(c) && (is_builtin || !e.proc_decl.is_func) {
+	if in_func(c) && (is_builtin && builtin == .Println || !is_builtin && !e.proc_decl.is_func) {
 		errorf(c, call.pos, "`%s` is a `proc`, and a `func` can only call `func`s", selector_text(c, call.callee))
 		return false
+	}
+	if is_builtin && builtin != .Println {
+		t := check_builtin(c, call, builtin)
+		if t == t_invalid {
+			return false
+		}
+		c.info.calls[call] = builtin
+		c.info.types[call] = t
+		return true
 	}
 	if is_builtin {
 		ok := true
 		for arg in call.args {
-			if use_value(c, arg, check_value(c, arg)) == t_invalid {
+			t := use_value(c, arg, check_value(c, arg))
+			if t == t_invalid {
+				ok = false
+			} else if prints_slice(t) {
+				errorf(c, ast.expr_pos(arg), "printing a slice is not supported in this version of Nido")
 				ok = false
 			}
 		}
@@ -2502,6 +2586,126 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 	c.info.calls[call] = e.proc_decl
 	add_use(c, {node = e.proc_decl})
 	return check_arguments(c, call, e.proc_decl)
+}
+
+// check_builtin checks a call to a built-in proc that gives a value, and
+// returns its type.
+check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> ^Type {
+	name := "len" if builtin == .Len else "make"
+	want := 1 if builtin == .Len else 2
+	if len(call.args) != want {
+		pos := call.close
+		if len(call.args) > want {
+			pos = ast.expr_pos(call.args[want])
+		}
+		errorf(c, pos, "expected %s to `%s`, got %s", count_of(c, want, "argument"), name, number_or_none(c, len(call.args)))
+		return t_invalid
+	}
+
+	arg := call.args[0]
+	#partial switch builtin {
+	case .Len:
+		t := check_value(c, arg)
+		switch {
+		case t == t_invalid:
+			return t_invalid
+		case t == t_zero:
+			report_no_type(c, arg)
+			return t_invalid
+		case t.kind != .String && t.kind != .Slice:
+			errorf(c, ast.expr_pos(arg), "expected a string or a slice in `len`, got %s", a_type(c, t))
+			return t_invalid
+		}
+		return t_int
+
+	case .Make:
+		t := resolve_type(c, arg)
+		size := call.args[1]
+		st := check_value(c, size)
+		if t == t_invalid || st == t_invalid {
+			return t_invalid
+		}
+		if t.kind != .Slice {
+			errorf(c, ast.expr_pos(arg), "expected a slice type in `make`, got the type `%s`", t.name)
+			return t_invalid
+		}
+		if !check_position(c, size, st, "an integer size in `make`", MAX_SIZE, BAD_SIZE) {
+			return t_invalid
+		}
+		return t
+	}
+	return t_invalid
+}
+
+// check_position checks a value of type `t` used as an index or a size: any
+// integer, which must be from 0 to `most` if it is known. `what` is what was
+// expected, and `wrong` the message for a number outside that.
+check_position :: proc(c: ^Checker, e: ast.Expr, t: ^Type, what: string, most: i128, wrong: string) -> bool {
+	if t == t_zero {
+		return convert_zero(c, e, t_int) != t_invalid
+	}
+	if !is_integer(t) {
+		errorf(c, ast.expr_pos(e), "expected %s, got %s", what, a_type(c, t))
+		return false
+	}
+	if v, is_constant := value_of(c.info, e); is_constant && !(0 <= v.(i128) && v.(i128) <= most) {
+		errorf(c, ast.expr_pos(e), wrong, v.(i128))
+		return false
+	}
+	return use_value(c, e, t) != t_invalid
+}
+
+// check_index checks `s[i]`, an element of a slice, and returns its type.
+check_index :: proc(c: ^Checker, n: ^ast.Index_Expr) -> ^Type {
+	t := check_value(c, n.expr)
+	it := check_value(c, n.index)
+	if t == t_invalid || it == t_invalid {
+		return t_invalid
+	}
+	if t == t_zero {
+		report_no_type(c, n.expr)
+		return t_invalid
+	}
+	if t.kind != .Slice {
+		errorf(c, ast.expr_pos(n.expr), "expected a slice before `[`, got %s", a_type(c, t))
+		return t_invalid
+	}
+	if !check_position(c, n.index, it, "an integer index", i128(max(u64)), NEGATIVE_INDEX) {
+		return t_invalid
+	}
+	return t.elem
+}
+
+// prints_slice reports whether printing a value would print a slice.
+prints_slice :: proc(t: ^Type) -> bool {
+	t := t.elem if t.kind == .Pointer else t
+	if t.kind == .Struct && !t.cyclic {
+		for f in t.fields {
+			if f.type.kind != .Pointer && prints_slice(f.type) {
+				return true
+			}
+		}
+	}
+	return t.kind == .Slice
+}
+
+// find_slice finds a slice inside a struct, which then can't be compared: the
+// path to the field, as in `bag.items`, and its type, or nil if there is none.
+find_slice :: proc(c: ^Checker, t: ^Type) -> (path: string, type: ^Type) {
+	if t.cyclic {
+		return "", nil
+	}
+	for f in t.fields {
+		if f.type.kind == .Slice {
+			return f.name, f.type
+		}
+		if f.type.kind == .Struct {
+			if inner, inner_type := find_slice(c, f.type); inner_type != nil {
+				return strings.concatenate({f.name, ".", inner}, c.allocator), inner_type
+			}
+		}
+	}
+	return "", nil
 }
 
 // check_method_call checks `value.Method(args)`. A `proc` method may change
@@ -2622,13 +2826,13 @@ check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) ->
 }
 
 // describe_value names a value's type for a message, or for a value with no
-// type of its own, the value itself: "a `Pos`", "`nil`", "a struct literal".
+// type of its own, the value itself: "a `Pos`", "`nil`", "a `{…}` literal".
 describe_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> string {
 	if t != t_zero {
 		return a_type(c, t)
 	}
 	if lit, is_lit := e.(^ast.Composite_Lit); is_lit && lit.type == nil {
-		return "a struct literal"
+		return "a `{…}` literal"
 	}
 	if _, is_new := e.(^ast.New_Expr); is_new {
 		return "`new {…}`"
@@ -2677,7 +2881,7 @@ check_lendable :: proc(c: ^Checker, x: ast.Expr) -> bool {
 			error_at(c, n.pos, "expected a variable after `&`")
 		}
 		return false
-	case ^ast.Deref_Expr:
+	case ^ast.Deref_Expr, ^ast.Index_Expr:
 		return true
 	}
 	error_at(c, ast.expr_pos(x), "expected a variable after `&`")
@@ -2744,6 +2948,12 @@ report_no_type :: proc(c: ^Checker, e: ast.Expr) {
 	}
 }
 
+// is_zero reports whether an expression is the literal `zero`.
+is_zero :: proc(e: ast.Expr) -> bool {
+	lit, is_lit := e.(^ast.Basic_Lit)
+	return is_lit && lit.kind == .Zero
+}
+
 // is_nil reports whether an expression is the literal `nil`.
 is_nil :: proc(e: ast.Expr) -> bool {
 	lit, is_lit := e.(^ast.Basic_Lit)
@@ -2765,8 +2975,8 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 			// It could only be a literal of the struct; `new` makes the `^`.
 			errorf(c, lit.pos, "expected %s%s, got %s", a_type(c, to), place, a_type(c, to.elem))
 			return t_invalid
-		case to.kind != .Struct:
-			errorf(c, lit.pos, "expected %s%s, got a struct literal", a_type(c, to), place)
+		case to.kind != .Struct && to.kind != .Slice:
+			errorf(c, lit.pos, "expected %s%s, got a `{{…}}` literal", a_type(c, to), place)
 			return t_invalid
 		}
 		t := check_lit_elems(c, lit, to)
@@ -2814,7 +3024,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 	case .Zero:
 		report_no_type(c, e)
 		return t_invalid
-	case .Struct, .Pointer:
+	case .Struct, .Pointer, .Slice:
 		// Not a constant: the emitter makes a zeroed value, or a null
 		// reference.
 		c.info.types[key] = to
@@ -2990,6 +3200,9 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 					return result
 				}
 			}
+			if target, is_builtin := c.info.calls[n].(Builtin); is_builtin && target != .Println {
+				return c.info.types[n]
+			}
 			// fmt.Println never returns anything.
 			error_at(c, n.pos, "expected a value, got a call that returns nothing")
 		}
@@ -3011,6 +3224,17 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 				errorf(c, n.lit.pos, "expected a struct type in `new(…)`, got the type `%s`", lt.name)
 				return t_invalid
 			}
+		} else {
+			lt := resolve_type(c, n.lit.type)
+			if lt != t_invalid && lt.kind != .Struct {
+				errorf(c, n.lit.pos, "expected a struct type before `{{`, got the type `%s`", lt.name)
+			}
+			if lt == t_invalid || lt.kind != .Struct {
+				for elem in n.lit.elems {
+					check_value(c, elem.value)
+				}
+				return t_invalid
+			}
 		}
 		t := check_value(c, n.lit)
 		if t == t_invalid {
@@ -3018,7 +3242,10 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		return pointer_to(c, t)
 
-	case ^ast.Pointer_Type, ^ast.Ref_Type:
+	case ^ast.Index_Expr:
+		return check_index(c, n)
+
+	case ^ast.Pointer_Type, ^ast.Ref_Type, ^ast.Slice_Type:
 		error_at(c, ast.expr_pos(n), "expected a value, got a type")
 		return t_invalid
 
@@ -3083,17 +3310,20 @@ check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
 	}
 	t := t_invalid
 	type_ok := false
-	if entity, is_name := resolve_name(c, lit.type); is_name {
+	if _, is_slice := lit.type.(^ast.Slice_Type); is_slice {
+		t = resolve_type(c, lit.type)
+		type_ok = t != t_invalid
+	} else if entity, is_name := resolve_name(c, lit.type); is_name {
 		switch {
 		case entity == nil: // reported
-		case entity.kind != .Type || entity.type.kind != .Struct:
-			errorf(c, ast.expr_pos(lit.type), "expected a struct type before `{{`, got %s", describe_entity(c, entity))
+		case entity.kind != .Type || entity.type.kind != .Struct && entity.type.kind != .Slice:
+			errorf(c, ast.expr_pos(lit.type), "expected a struct or slice type before `{{`, got %s", describe_entity(c, entity))
 		case:
 			t = entity.type
 			type_ok = true
 		}
 	} else {
-		report_no_package(c, lit.type, "expected a struct type before `{`")
+		report_no_package(c, lit.type, "expected a struct or slice type before `{`")
 	}
 	if !type_ok {
 		for elem in lit.elems {
@@ -3109,6 +3339,18 @@ check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
 // zero.
 check_lit_elems :: proc(c: ^Checker, lit: ^ast.Composite_Lit, t: ^Type) -> ^Type {
 	ok := true
+	if t.kind == .Slice {
+		for elem in lit.elems {
+			vt := check_value(c, elem.value)
+			if elem.key != nil {
+				errorf(c, ast.expr_pos(elem.key), "expected only values in a literal of %s, got one with a name", a_type(c, t))
+				ok = false
+			} else if assign_to(c, elem.value, vt, t.elem) == t_invalid {
+				ok = false
+			}
+		}
+		return t if ok else t_invalid
+	}
 	if len(lit.elems) > 0 && lit.elems[0].key == nil {
 		// By position: every field, in order, so it can't be done where some
 		// of them are private.
@@ -3433,6 +3675,7 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		return t_invalid
 	}
 	lt, rt := lt, rt
+	with_zero := is_zero(left) || is_zero(right)
 
 	// `zero` takes the type of the other side, which must have one.
 	if lt == t_zero || rt == t_zero {
@@ -3567,10 +3810,23 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 
 	case .Cmp_Eq, .Not_Eq:
 		// Structs compare field by field; both sides must be the same one.
-		// Every field type so far can be compared, so every struct can.
+		// One that holds a slice can't be compared.
 		if lt.kind == .Struct || rt.kind == .Struct {
 			if !identical(lt, rt) {
 				errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op_text, a_type(c, rt))
+				return t_invalid
+			}
+			if path, t := find_slice(c, lt); t != nil {
+				errorf(c, ast.expr_pos(left), "%s can't be compared: its field `%s` is %s", a_type(c, lt), path, a_type(c, t))
+				return t_invalid
+			}
+			return t_bool
+		}
+		if lt.kind == .Slice && identical(lt, rt) {
+			// It could mean the same elements or the same memory, so only
+			// `s == zero`, which asks whether it is empty, is allowed.
+			if !with_zero {
+				errorf(c, ast.expr_pos(right), "%s can only be compared with `zero`", a_type(c, lt))
 				return t_invalid
 			}
 			return t_bool

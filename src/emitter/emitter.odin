@@ -33,6 +33,7 @@ Emitter :: struct {
 	last:       string, // the last instruction written, or "" after a label
 
 	helpers: bit_set[Helper], // the helper methods the program uses
+	slices:  bool, // the program uses a slice, so it needs SLICE
 	equals:  map[^checker.Type]bool, // the structs compared with `==` or `!=`
 	texts:   map[^checker.Type]bool, // the structs printed
 	ref_texts: map[^checker.Type]bool, // the structs printed through a `^T`
@@ -48,11 +49,20 @@ Emitter :: struct {
 }
 
 // Where an assignment stores a value: a variable, a struct's field, the
-// value a reference points at (`p^`), or nowhere (nil, for `_`).
+// value a reference points at (`p^`), an element of a slice, or nowhere (nil,
+// for `_`).
 Target :: union {
 	^checker.Entity,
 	^ast.Selector_Expr,
 	^ast.Deref_Expr,
+	^ast.Index_Expr,
+	Address,
+}
+
+// An address already worked out, waiting in a hidden local.
+Address :: struct {
+	temp: int,
+	type: ^checker.Type, // of the value there
 }
 
 Temp :: struct {
@@ -192,6 +202,10 @@ emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator :=
 		}
 		strings.write_string(&il_text, strings.to_string(text.types))
 		strings.write_string(&il_text, strings.to_string(e.b))
+	}
+	if e.slices {
+		strings.write_byte(&il_text, '\n')
+		strings.write_string(&il_text, SLICE)
 	}
 	return strings.to_string(il_text)
 }
@@ -348,8 +362,8 @@ write_struct :: proc(e: ^Emitter, t: ^checker.Type) {
 	if len(t.fields) == 0 {
 		strings.write_string(&e.b, "  .pack 0\n  .size 1\n")
 	}
-	for f in t.fields {
-		fmt.sbprintf(&e.b, "  .field %s %s ", "public" if is_public(f.name) else "assembly", il_type(e, f.type))
+	for &f in t.fields {
+		fmt.sbprintf(&e.b, "  .field %s %s ", "public" if is_public(f.name) else "assembly", field_type(e, t, &f))
 		write_name(e, f.name)
 		strings.write_byte(&e.b, '\n')
 	}
@@ -563,6 +577,10 @@ il_kind_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	case .String: return "string"
 	case .Rune:   return RUNE
 	case .Struct: return fmt.aprintf("valuetype %s", type_name(e, t), allocator = e.allocator)
+	case .Slice:
+		e.slices = true
+		return fmt.aprintf("valuetype '__Slice'<%s>", il_type(e, t.elem), allocator = e.allocator)
+	case .Ref:    return fmt.aprintf("%s&", il_type(e, t.elem), allocator = e.allocator)
 	case .Pointer: return "object" // a boxed struct (NIDO_DESIGN.md, ".NET interop")
 	}
 	panic("emitter: a type with no IL name")
@@ -645,7 +663,7 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 				if entity == nil {
 					continue
 				}
-				if entity.type.kind == .Struct {
+				if entity.type.kind == .Struct || entity.type.kind == .Slice {
 					// Zeroed in place, so a declaration in a loop starts at
 					// zero on every pass.
 					opf(e, +1, "ldloca %d", entity.local)
@@ -758,10 +776,26 @@ write_assign :: proc(e: ^Emitter, s: ^ast.Assign_Stmt, d: ^ast.Proc_Decl) {
 	for target, i in s.targets {
 		targets[i] = target_of(e, target)
 		#partial switch t in targets[i] {
-		case ^ast.Selector_Expr, ^ast.Deref_Expr:
+		case ^ast.Selector_Expr, ^ast.Deref_Expr, ^ast.Index_Expr:
 			has_field = true // stored through an address
 		case ^checker.Entity:
 			has_field = has_field || through_address(t)
+		}
+	}
+	if len(targets) > 1 {
+		// The places are worked out first, so in `i, s[i] = 1, 2` the
+		// element is the one at the old `i`.
+		for target, i in s.targets {
+			#partial switch _ in targets[i] {
+			case ^ast.Selector_Expr, ^ast.Deref_Expr, ^ast.Index_Expr:
+				t := checker.type_of(e.info, target)
+				ref := new(checker.Type, e.allocator)
+				ref^ = {kind = .Ref, elem = t}
+				write_address(e, target)
+				temp := new_temp(e, d, "__place", ref)
+				opf(e, -1, "stloc %d", temp)
+				targets[i] = Address{temp, t}
+			}
 		}
 	}
 	if len(s.values) == 1 && len(s.targets) > 1 {
@@ -834,6 +868,14 @@ write_compound :: proc(e: ^Emitter, s: ^ast.Assign_Stmt) {
 		opf(e, 0, "ldfld %s", field_ref(e, n))
 		write_compound_op(e, kind, t, value)
 		opf(e, -2, "stfld %s", field_ref(e, n))
+	case ^ast.Index_Expr:
+		// So is the element's, so the index is worked out once.
+		t := checker.type_of(e.info, n)
+		write_address(e, n)
+		op(e, "dup", +1)
+		opf(e, 0, "ldobj %s", il_type(e, t))
+		write_compound_op(e, kind, t, value)
+		opf(e, -2, "stobj %s", il_type(e, t))
 	}
 }
 
@@ -846,6 +888,8 @@ target_of :: proc(e: ^Emitter, target: ast.Expr) -> Target {
 	case ^ast.Selector_Expr:
 		return n
 	case ^ast.Deref_Expr:
+		return n
+	case ^ast.Index_Expr:
 		return n
 	}
 	return nil // `_`
@@ -863,6 +907,10 @@ store_begin :: proc(e: ^Emitter, target: Target) {
 		write_struct_address(e, t.expr)
 	case ^ast.Deref_Expr:
 		write_address(e, t)
+	case ^ast.Index_Expr:
+		write_address(e, t)
+	case Address:
+		opf(e, +1, "ldloc %d", t.temp)
 	}
 }
 
@@ -877,9 +925,13 @@ store_end :: proc(e: ^Emitter, target: Target) {
 			write_store(e, t)
 		}
 	case ^ast.Selector_Expr:
-		opf(e, -2, "stfld %s", field_ref(e, t))
+		write_store_field(e, struct_of(e, t), field_of(e, t))
 	case ^ast.Deref_Expr:
 		opf(e, -2, "stobj %s", il_type(e, checker.type_of(e.info, t)))
+	case ^ast.Index_Expr:
+		opf(e, -2, "stobj %s", il_type(e, checker.type_of(e.info, t)))
+	case Address:
+		opf(e, -2, "stobj %s", il_type(e, t.type))
 	case:
 		op(e, "pop", -1)
 	}
@@ -1168,12 +1220,48 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 		switch target {
 		case .Println:
 			write_println(e, call)
+		case .Len:
+			arg := call.args[0]
+			t := checker.type_of(e.info, arg)
+			if t.kind == .Slice {
+				write_expr(e, arg)
+				write_slice_len(e, t)
+				return
+			}
+			write_base(e, arg)
+			if _, is_constant := checker.value_of(e.info, arg); !is_constant {
+				call_helper(e, .Str)
+			}
+			op(e, "callvirt instance int32 [System.Runtime]System.String::get_Length()", 0)
+		case .Make:
+			t := checker.type_of(e.info, call)
+			suffix, number := write_position(e, call.args[1])
+			opf(e, 0, "call valuetype '__Slice'<!0> %s::'make%s'(%s)", il_type(e, t), suffix, number)
 		}
 	case ^checker.Type:
 		panic("emitter: a conversion used as a statement")
 	case:
 		panic("emitter: a call the checker didn't resolve")
 	}
+}
+
+// write_slice_len replaces the slice on the stack with its length.
+write_slice_len :: proc(e: ^Emitter, t: ^checker.Type) {
+	opf(e, 0, "ldfld int32 %s::'len'", il_type(e, t))
+}
+
+// write_position pushes an index or a size as 64 bits, so that none is cut
+// short before it is checked. It returns the ending of the SLICE method that
+// takes it, and the type that method takes.
+write_position :: proc(e: ^Emitter, expr: ast.Expr) -> (suffix, number: string) {
+	write_base(e, expr)
+	#partial switch checker.type_of(e.info, expr).kind {
+	case .I64:
+	case .U64: return "_u64", "uint64"
+	case .U8, .U16, .U32: op(e, "conv.u8", 0)
+	case:      op(e, "conv.i8", 0)
+	}
+	return "", "int64"
 }
 
 // write_method_call writes `value.Method(args)`: the value's address, then
@@ -1479,13 +1567,27 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			op(e, "ldnull", +1)
 			return
 		}
-		// Only `zero` for a struct isn't a constant: a zeroed hidden local.
+		// Only `zero` for a struct or a slice isn't a constant: a zeroed hidden local.
 		temp := new_temp(e, e.proc_decl, "__zero", t)
 		opf(e, +1, "ldloca %d", temp)
 		opf(e, -1, "initobj %s", il_type(e, t))
 		opf(e, +1, "ldloc %d", temp)
 
 	case ^ast.Composite_Lit:
+		if t.kind == .Slice {
+			// A new array, filled in order, and a slice of all of it.
+			elem := il_type(e, t.elem)
+			opf(e, +1, "ldc.i4 %d", len(n.elems))
+			opf(e, 0, "newarr %s", elem)
+			for value, i in n.elems {
+				op(e, "dup", +1)
+				opf(e, +1, "ldc.i4 %d", i)
+				write_expr(e, value.value)
+				opf(e, -3, "stelem %s", elem)
+			}
+			opf(e, 0, "call valuetype '__Slice'<!0> %s::'of'(!0[])", il_type(e, t))
+			return
+		}
 		// Built in a zeroed hidden local, field by field in the order
 		// written, so it can read the variable it is then stored in.
 		temp := new_temp(e, e.proc_decl, "__lit", t)
@@ -1498,7 +1600,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			}
 			opf(e, +1, "ldloca %d", temp)
 			write_expr(e, elem.value)
-			opf(e, -2, "stfld %s %s::'%s'", il_type(e, f.type), il_type(e, t), f.name)
+			write_store_field(e, t, f)
 		}
 		opf(e, +1, "ldloc %d", temp)
 
@@ -1512,6 +1614,10 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		write_address(e, n)
 		opf(e, 0, "ldobj %s", il_type(e, t))
 
+	case ^ast.Index_Expr:
+		write_address(e, n)
+		opf(e, 0, "ldobj %s", il_type(e, t))
+
 	case ^ast.Selector_Expr:
 		// A field is read through its struct's address when it has one, so
 		// the struct isn't copied first; otherwise from the value itself.
@@ -1520,7 +1626,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		} else {
 			write_expr(e, n.expr)
 		}
-		opf(e, 0, "ldfld %s", field_ref(e, n))
+		write_load_field(e, struct_of(e, n), field_of(e, n))
 
 	case ^ast.Unary_Expr:
 		write_base(e, n.operand)
@@ -1550,6 +1656,14 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		case .Cmp_Eq, .Not_Eq, .Lt, .Lt_Eq, .Gt, .Gt_Eq:
 			if left_type.kind == .String {
 				write_string_comparison(e, n)
+				return
+			}
+			if left_type.kind == .Slice {
+				// Only with `zero`: whether it is empty.
+				write_expr(e, n.right if checker.is_zero(n.left) else n.left)
+				write_slice_len(e, left_type)
+				op(e, "ldc.i4 0", +1)
+				op(e, "ceq" if n.op.kind == .Cmp_Eq else "cgt.un", -1)
 				return
 			}
 			if left_type.kind == .Struct {
@@ -1612,8 +1726,8 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 }
 
 // addressable reports whether an expression is a variable, a field of one,
-// or the value a reference points at (`p^`, `p.hp`), which has an address of
-// its own.
+// the value a reference points at (`p^`, `p.hp`), or an element of a slice,
+// which has an address of its own.
 addressable :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 	if entity := checker.entity_of(e.info, expr); entity != nil {
 		return entity.kind == .Variable
@@ -1621,6 +1735,8 @@ addressable :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 	#partial switch n in expr {
 	case ^ast.Selector_Expr:
 		return is_reference(e, n.expr) || addressable(e, n.expr)
+	case ^ast.Index_Expr:
+		return true
 	case ^ast.Deref_Expr:
 		return true
 	}
@@ -1646,7 +1762,7 @@ write_struct_address :: proc(e: ^Emitter, expr: ast.Expr) {
 	write_address(e, expr)
 }
 
-// write_address pushes the address of a variable or of a field inside one,
+// write_address pushes the address of a variable, a field or an element,
 // which must be addressable.
 write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 	if entity := checker.entity_of(e.info, expr); entity != nil {
@@ -1664,6 +1780,11 @@ write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 		opf(e, 0, "ldflda %s", field_ref(e, n))
 	case ^ast.Deref_Expr:
 		write_struct_address(e, n.expr)
+	case ^ast.Index_Expr:
+		// Checked against the slice's length on the way.
+		write_expr(e, n.expr)
+		suffix, number := write_position(e, n.index)
+		opf(e, -1, "call !0& %s::'at%s'(valuetype '__Slice'<!0>, %s)", il_type(e, checker.type_of(e.info, n.expr)), suffix, number)
 	case:
 		panic("emitter: the address of something that has none")
 	}
@@ -1672,12 +1793,78 @@ write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 // field_ref names a field for `ldfld` and the like: its type, then its
 // struct and name, as in `int32 'Bank'.'Date'::'Day'`.
 field_ref :: proc(e: ^Emitter, sel: ^ast.Selector_Expr) -> string {
+	return field_name(e, struct_of(e, sel), field_of(e, sel))
+}
+
+// struct_of is the struct a field is reached in, through a `^T` or not.
+struct_of :: proc(e: ^Emitter, sel: ^ast.Selector_Expr) -> ^checker.Type {
 	st := checker.type_of(e.info, sel.expr)
-	if st.kind == .Pointer {
-		st = st.elem
+	return st.elem if st.kind == .Pointer else st
+}
+
+field_of :: proc(e: ^Emitter, sel: ^ast.Selector_Expr) -> ^checker.Field {
+	f, _ := checker.find_field(struct_of(e, sel), sel.field.name)
+	return f
+}
+
+field_name :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) -> string {
+	return fmt.aprintf("%s %s::'%s'", field_type(e, st, f), il_type(e, st), f.name, allocator = e.allocator)
+}
+
+// field_type is the IL type a field is declared with: its own, except that a
+// slice through which the struct can contain itself is an untyped one. .NET
+// can't load two structs that need each other through a generic one
+// (`Bag{items: []Item}` and `Item{bag: Bag}`).
+field_type :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) -> string {
+	if is_untyped_slice(e, st, f) {
+		return UNTYPED_SLICE
 	}
-	f, _ := checker.find_field(st, sel.field.name)
-	return fmt.aprintf("%s %s::'%s'", il_type(e, f.type), il_type(e, st), f.name, allocator = e.allocator)
+	return il_type(e, f.type)
+}
+
+is_untyped_slice :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) -> bool {
+	reaches :: proc(t, target: ^checker.Type, seen: ^map[^checker.Type]bool) -> bool {
+		#partial switch t.kind {
+		case .Slice:
+			return reaches(t.elem, target, seen)
+		case .Struct:
+			if t == target {
+				return true
+			}
+			if seen[t] {
+				return false
+			}
+			seen[t] = true
+			for inner in t.fields {
+				if reaches(inner.type, target, seen) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if f.type.kind != .Slice {
+		return false
+	}
+	seen := make(map[^checker.Type]bool, e.allocator)
+	return reaches(f.type, st, &seen)
+}
+
+// write_load_field replaces a struct, or its address, with a field's value.
+write_load_field :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) {
+	opf(e, 0, "ldfld %s", field_name(e, st, f))
+	if is_untyped_slice(e, st, f) {
+		opf(e, 0, "call valuetype '__Slice'<!0> %s::'typed'(%s)", il_type(e, f.type), UNTYPED_SLICE)
+	}
+}
+
+// write_store_field stores the value on top of the stack in a field of the
+// struct whose address is beneath it.
+write_store_field :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) {
+	if is_untyped_slice(e, st, f) {
+		opf(e, 0, "call %s %s::'untyped'(valuetype '__Slice'<!0>)", UNTYPED_SLICE, il_type(e, f.type))
+	}
+	opf(e, -2, "stfld %s", field_name(e, st, f))
 }
 
 // write_logical writes `a && b` and `a || b`, which only work out `b` when
@@ -1938,11 +2125,11 @@ write_struct_conversion :: proc(e: ^Emitter, from, to: ^checker.Type) {
 	opf(e, -1, "stloc %d", source)
 	opf(e, +1, "ldloca %d", result)
 	opf(e, -1, "initobj %s", il_type(e, to))
-	for f in to.fields {
+	for &f, i in to.fields {
 		opf(e, +1, "ldloca %d", result)
 		opf(e, +1, "ldloca %d", source)
-		opf(e, 0, "ldfld %s %s::'%s'", il_type(e, f.type), il_type(e, from), f.name)
-		opf(e, -2, "stfld %s %s::'%s'", il_type(e, f.type), il_type(e, to), f.name)
+		write_load_field(e, from, &from.fields[i])
+		write_store_field(e, to, &f)
 	}
 	opf(e, +1, "ldloc %d", result)
 }
@@ -1993,6 +2180,183 @@ write_zero :: proc(e: ^Emitter, t: ^checker.Type) {
 	case:                      op(e, "ldc.i4 0", +1)
 	}
 }
+
+// --- Slices -----------------------------------------------------------------
+
+// UNTYPED_SLICE is laid out exactly like a slice, without naming its elements'
+// type, so the memory of one can be used as the other (see field_type).
+UNTYPED_SLICE :: "valuetype '__Untyped_Slice'"
+
+// SLICE is the .NET type of every slice: `len` elements of an array, from
+// `start` on. A zeroed one, with no array, is an empty slice. An index or a
+// size arrives as 64 bits, and compared without a sign, a negative one is too
+// big as well; the `_u64` methods only differ in how they show the number.
+SLICE :: `.class private sequential ansi sealed beforefieldinit '__Slice'<T>
+  extends [System.Runtime]System.ValueType
+{
+  .field assembly !0[] 'array'
+  .field assembly int32 'start'
+  .field assembly int32 'len'
+
+  .method assembly static valuetype '__Slice'<!0> 'typed'(valuetype '__Untyped_Slice' s) cil managed
+  {
+    .maxstack 8
+    ldarga 0
+    ldobj valuetype '__Slice'<!0>
+    ret
+  }
+
+  .method assembly static valuetype '__Untyped_Slice' 'untyped'(valuetype '__Slice'<!0> s) cil managed
+  {
+    .maxstack 8
+    ldarga 0
+    ldobj valuetype '__Untyped_Slice'
+    ret
+  }
+
+  .method assembly static valuetype '__Slice'<!0> 'of'(!0[] a) cil managed
+  {
+    .maxstack 8
+    .locals init (valuetype '__Slice'<!0> s)
+    ldloca 0
+    ldarg.0
+    stfld !0[] valuetype '__Slice'<!0>::'array'
+    ldloca 0
+    ldarg.0
+    ldlen
+    conv.i4
+    stfld int32 valuetype '__Slice'<!0>::'len'
+    ldloc 0
+    ret
+  }
+
+  .method assembly static valuetype '__Slice'<!0> 'make'(int64 n) cil managed
+  {
+    .maxstack 8
+    ldarg.0
+    ldc.i8 2147483647
+    ble.un L0
+    ldarga 0
+    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()
+    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)
+    call void valuetype '__Slice'<!0>::'bad_size'(string)
+  L0:
+    ldarg.0
+    conv.i4
+    newarr !0
+    call valuetype '__Slice'<!0> valuetype '__Slice'<!0>::'of'(!0[])
+    ret
+  }
+
+  .method assembly static valuetype '__Slice'<!0> 'make_u64'(uint64 n) cil managed
+  {
+    .maxstack 8
+    ldarg.0
+    ldc.i8 2147483647
+    ble.un L0
+    ldarga 0
+    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()
+    call instance string [System.Runtime]System.UInt64::ToString(class [System.Runtime]System.IFormatProvider)
+    call void valuetype '__Slice'<!0>::'bad_size'(string)
+  L0:
+    ldarg.0
+    call valuetype '__Slice'<!0> valuetype '__Slice'<!0>::'make'(int64)
+    ret
+  }
+
+  .method assembly static !0& 'at'(valuetype '__Slice'<!0> s, int64 i) cil managed
+  {
+    .maxstack 8
+    ldarg.1
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'len'
+    conv.i8
+    blt.un L0
+    ldarga 1
+    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()
+    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'len'
+    call void valuetype '__Slice'<!0>::'bad_index'(string, int32)
+  L0:
+    ldarg.0
+    ldfld !0[] valuetype '__Slice'<!0>::'array'
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'start'
+    ldarg.1
+    conv.i4
+    add
+    ldelema !0
+    ret
+  }
+
+  .method assembly static !0& 'at_u64'(valuetype '__Slice'<!0> s, uint64 i) cil managed
+  {
+    .maxstack 8
+    ldarg.1
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'len'
+    conv.i8
+    blt.un L0
+    ldarga 1
+    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()
+    call instance string [System.Runtime]System.UInt64::ToString(class [System.Runtime]System.IFormatProvider)
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'len'
+    call void valuetype '__Slice'<!0>::'bad_index'(string, int32)
+  L0:
+    ldarg.0
+    ldarg.1
+    call !0& valuetype '__Slice'<!0>::'at'(valuetype '__Slice'<!0>, int64)
+    ret
+  }
+
+  .method assembly static void 'bad_index'(string i, int32 len) cil managed
+  {
+    .maxstack 8
+    ldarg.1
+    brtrue L0
+    ldstr "got index "
+    ldarg.0
+    ldstr ", but the slice is empty"
+    call string [System.Runtime]System.String::Concat(string, string, string)
+    newobj instance void [System.Runtime]System.IndexOutOfRangeException::.ctor(string)
+    throw
+  L0:
+    ldarg.1
+    ldc.i4 1
+    sub
+    starg 1
+    ldstr "expected an index from 0 to "
+    ldarga 1
+    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()
+    call instance string [System.Runtime]System.Int32::ToString(class [System.Runtime]System.IFormatProvider)
+    ldstr ", got "
+    ldarg.0
+    call string [System.Runtime]System.String::Concat(string, string, string, string)
+    newobj instance void [System.Runtime]System.IndexOutOfRangeException::.ctor(string)
+    throw
+  }
+
+  .method assembly static void 'bad_size'(string n) cil managed
+  {
+    .maxstack 8
+    ldstr "expected a size from 0 to 2147483647, got "
+    ldarg.0
+    call string [System.Runtime]System.String::Concat(string, string)
+    newobj instance void [System.Runtime]System.OverflowException::.ctor(string)
+    throw
+  }
+}
+
+.class private sequential ansi sealed beforefieldinit '__Untyped_Slice'
+  extends [System.Runtime]System.ValueType
+{
+  .field assembly object 'array'
+  .field assembly int32 'start'
+  .field assembly int32 'len'
+}
+`
 
 // --- Helper methods ---------------------------------------------------------
 

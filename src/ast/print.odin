@@ -317,6 +317,18 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		strings.write_string(b, "(& ")
 		write_expr(b, e.elem)
 		strings.write_byte(b, ')')
+	case ^Slice_Type:
+		// ([] elem)
+		strings.write_string(b, "([] ")
+		write_expr(b, e.elem)
+		strings.write_byte(b, ')')
+	case ^Index_Expr:
+		// (index expr i)
+		strings.write_string(b, "(index ")
+		write_expr(b, e.expr)
+		strings.write_byte(b, ' ')
+		write_expr(b, e.index)
+		strings.write_byte(b, ')')
 	case ^Deref_Expr:
 		strings.write_string(b, "(deref ")
 		write_expr(b, e.expr)

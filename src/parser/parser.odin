@@ -422,6 +422,27 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 		}
 		return ptr
 	}
+	if p.tok.kind == .Open_Bracket {
+		slice := new_node(p, ast.Slice_Type)
+		slice.pos = p.tok.pos
+		next(p) // [
+		if p.tok.kind == .Int || p.tok.kind == .Ident {
+			error_at(p, slice.pos, "fixed arrays are not supported in this version of Nido")
+			return nil
+		}
+		if p.tok.kind == .Mul {
+			error_at(p, slice.pos, "lists are not supported in this version of Nido")
+			return nil
+		}
+		if !expect(p, .Close_Bracket, "`]`") {
+			return nil
+		}
+		slice.elem = parse_type(p)
+		if slice.elem == nil {
+			return nil
+		}
+		return slice
+	}
 	if p.tok.kind != .Ident {
 		error_here(p, fmt.aprintf("expected a type, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
@@ -1274,7 +1295,7 @@ parse_unary_expr :: proc(p: ^Parser) -> ast.Expr {
 	return parse_primary_expr(p)
 }
 
-// PrimaryExpr = Operand { Selector | Arguments | LiteralValue } .
+// PrimaryExpr = Operand { Selector | Index | Arguments | LiteralValue } .
 // Operand     = identifier | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "(" Expr ")" .
 // Selector    = "." identifier .
 parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
@@ -1305,6 +1326,12 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 			return nil
 		}
 		expr = lit
+	case .Open_Bracket:
+		// A slice type: before a literal, or as the first argument of `make`.
+		expr = parse_type(p)
+		if expr == nil {
+			return nil
+		}
 	case:
 		error_here(p, fmt.aprintf("expected an expression, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
@@ -1337,6 +1364,12 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 				return nil
 			}
 			expr = call
+		case .Open_Bracket:
+			index := parse_index(p, expr)
+			if index == nil {
+				return nil
+			}
+			expr = index
 		case .Open_Brace:
 			// A composite literal: the checker makes sure `expr` is a type.
 			lit := parse_literal_value(p, expr)
@@ -1348,6 +1381,28 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 			return expr
 		}
 	}
+}
+
+// Index = "[" Expr "]" .
+// Newlines inside the brackets are skipped, as in a call.
+parse_index :: proc(p: ^Parser, expr: ast.Expr) -> ^ast.Index_Expr {
+	n := new_node(p, ast.Index_Expr)
+	n.pos = ast.expr_pos(expr)
+	n.expr = expr
+	n.open = p.tok.pos
+	p.bracket_depth += 1
+	defer p.bracket_depth -= 1
+	next(p) // [
+	skip_newlines(p)
+	n.index = parse_expr(p)
+	if n.index == nil {
+		return nil
+	}
+	skip_newlines(p)
+	if !expect(p, .Close_Bracket, "`]`") {
+		return nil
+	}
+	return n
 }
 
 // NewExpr = "new" ( "(" Type ")" | [ TypeName ] LiteralValue ) .
@@ -1390,11 +1445,11 @@ parse_new_expr :: proc(p: ^Parser) -> ^ast.New_Expr {
 		}
 		return n
 	}
-	if p.tok.kind != .Ident {
+	if p.tok.kind != .Ident && p.tok.kind != .Open_Bracket {
 		error_here(p, fmt.aprintf("expected a type, `(` or `{{` after `new`, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
-	type := parse_type_name(p)
+	type := parse_type(p)
 	if type == nil {
 		return nil
 	}
@@ -1415,6 +1470,7 @@ type_text :: proc(p: ^Parser, e: ast.Expr) -> string {
 	case ^ast.Ident:        return n.name
 	case ^ast.Pointer_Type: return fmt.aprintf("^%s", type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.Ref_Type:     return fmt.aprintf("&%s", type_text(p, n.elem), allocator = p.allocator)
+	case ^ast.Slice_Type:   return fmt.aprintf("[]%s", type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.Selector_Expr: return fmt.aprintf("%s.%s", type_text(p, n.expr), n.field.name, allocator = p.allocator)
 	}
 	return "…"
