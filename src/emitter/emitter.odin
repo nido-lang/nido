@@ -35,6 +35,7 @@ Emitter :: struct {
 	helpers: bit_set[Helper], // the helper methods the program uses
 	slices:  bool, // the program uses a slice, so it needs SLICE
 	lists:   bool, // and a list, so it needs LIST
+	printing: bool, // it prints a slice that can hold itself, so it needs PRINTING
 	generated:   [dynamic]Generated,
 	slice_types: map[^checker.Type]^checker.Type, // slice_type's, by element type
 
@@ -42,7 +43,7 @@ Emitter :: struct {
 	// are in (see hoist).
 	hoisted: map[rawptr]int,
 	equals:  map[^checker.Type]bool, // the structs and lists compared with `==` or `!=`
-	texts:   map[^checker.Type]bool, // the structs printed
+	texts:   map[^checker.Type]bool, // the structs printed, and the slices and lists, for the structs in them
 	ref_texts: map[^checker.Type]bool, // the structs printed through a `^T`
 
 	// Each loop's labels: where `again` jumps (the next pass) and where
@@ -213,6 +214,10 @@ emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator :=
 		strings.write_byte(&il_text, '\n')
 		strings.write_string(&il_text, SLICE)
 	}
+	if e.printing {
+		strings.write_byte(&il_text, '\n')
+		strings.write_string(&il_text, PRINTING)
+	}
 	if e.lists {
 		strings.write_byte(&il_text, '\n')
 		strings.write_string(&il_text, LIST)
@@ -221,11 +226,11 @@ emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator :=
 }
 
 // close_over_fields adds to a set of structs every struct inside them,
-// through their fields, at any depth.
+// through their fields and the elements of slices and lists, at any depth.
 close_over_fields :: proc(set: ^map[^checker.Type]bool) {
 	todo := make([dynamic]^checker.Type, set.allocator)
 	add :: proc(set: ^map[^checker.Type]bool, todo: ^[dynamic]^checker.Type, t: ^checker.Type) {
-		if (t.kind == .Struct || t.kind == .List) && !set[t] {
+		if (t.kind == .Struct || checker.is_sequence(t)) && !set[t] {
 			set[t] = true
 			append(todo, t)
 		}
@@ -235,7 +240,7 @@ close_over_fields :: proc(set: ^map[^checker.Type]bool) {
 	}
 	for len(todo) > 0 {
 		t := pop(&todo)
-		if t.kind == .List {
+		if checker.is_sequence(t) {
 			add(set, &todo, t.elem)
 		}
 		for f in t.fields {
@@ -1707,7 +1712,18 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 	case .Struct:
 		e.texts[t] = true
 		opf(e, 0, "call string %s", text_name(e, t))
+	case .Slice, .List:
+		e.texts[t] = true
+		if t.kind == .List {
+			write_all(e, t)
+		}
+		opf(e, 0, "call %s", generated_name(e, {.Text, slice_type(e, t.elem)}))
 	case .Pointer:
+		if !inside && t.elem.kind == .List {
+			e.texts[t.elem] = true
+			opf(e, 0, "call %s", generated_name(e, {.Ref_Text, t.elem}))
+			return
+		}
 		if !inside {
 			e.ref_texts[t.elem] = true
 			opf(e, 0, "call string %s::'__text_ref_%s'(object)", class_at(e, t.elem.pos), t.elem.declared)
@@ -1721,7 +1737,8 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 		opf(e, 0, "br L%d", done)
 		write_label(e, some)
 		e.stack -= 1 // this path arrives without the "nil"
-		opf(e, +1, "ldstr %s", il_string_literal(fmt.aprintf("new %s{{...}}", t.elem.name if t.elem.kind == .List else printed_name(e, t.elem), allocator = e.allocator), e.allocator))
+		short := "new [...]" if t.elem.kind == .List else fmt.aprintf("new %s{{...}}", printed_name(e, t.elem), allocator = e.allocator)
+		opf(e, +1, "ldstr %s", il_string_literal(short, e.allocator))
 		write_label(e, done)
 	}
 }
@@ -1754,14 +1771,14 @@ write_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 			opf(e, +1, "ldc.i4 %d", part^)
 			part^ += 1
 		}
-		for f, i in t.fields {
+		for &f, i in t.fields {
 			label := fmt.aprintf("%s{{%s = ", printed_name(e, t), f.name, allocator = e.allocator) if i == 0 else fmt.aprintf(", %s = ", f.name, allocator = e.allocator)
 			begin(e, &part)
 			opf(e, +1, "ldstr %s", il_string_literal(label, e.allocator))
 			op(e, "stelem.ref", -3)
 			begin(e, &part)
 			op(e, "ldarga 0", +1)
-			opf(e, 0, "ldfld %s %s::'%s'", il_type(e, f.type), ty, f.name)
+			write_load_field(e, t, &f)
 			write_text(e, f.type, inside = true)
 			op(e, "stelem.ref", -3)
 		}
@@ -2798,6 +2815,85 @@ SLICE :: `.class private sequential ansi sealed beforefieldinit '__Slice'<T>
 }
 `
 
+// PRINTING keeps the slices being printed whose elements are `T`, the innermost
+// first, to find one that is inside itself. `enter` adds one, or returns false
+// if it is already there: the same array, start and length.
+PRINTING :: `.class private auto ansi sealed beforefieldinit '__Printing'<T>
+  extends [System.Runtime]System.Object
+{
+  .field assembly static class '__Printing'<!0> 'top'
+  .custom instance void [System.Runtime]System.ThreadStaticAttribute::.ctor() = (01 00 00 00)
+  .field assembly valuetype '__Slice'<!0> 'items'
+  .field assembly class '__Printing'<!0> 'outer'
+
+  .method assembly hidebysig specialname rtspecialname instance void .ctor() cil managed
+  {
+    .maxstack 8
+    ldarg.0
+    call instance void [System.Runtime]System.Object::.ctor()
+    ret
+  }
+
+  .method assembly static bool 'enter'(valuetype '__Slice'<!0> s) cil managed
+  {
+    .maxstack 8
+    .locals init (class '__Printing'<!0> p)
+    ldsfld class '__Printing'<!0> class '__Printing'<!0>::'top'
+    stloc 0
+  L0:
+    ldloc 0
+    brfalse L2
+    ldloc 0
+    ldflda valuetype '__Slice'<!0> class '__Printing'<!0>::'items'
+    ldfld !0[] valuetype '__Slice'<!0>::'array'
+    ldarg.0
+    ldfld !0[] valuetype '__Slice'<!0>::'array'
+    bne.un L1
+    ldloc 0
+    ldflda valuetype '__Slice'<!0> class '__Printing'<!0>::'items'
+    ldfld int32 valuetype '__Slice'<!0>::'start'
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'start'
+    bne.un L1
+    ldloc 0
+    ldflda valuetype '__Slice'<!0> class '__Printing'<!0>::'items'
+    ldfld int32 valuetype '__Slice'<!0>::'len'
+    ldarg.0
+    ldfld int32 valuetype '__Slice'<!0>::'len'
+    bne.un L1
+    ldc.i4 0
+    ret
+  L1:
+    ldloc 0
+    ldfld class '__Printing'<!0> class '__Printing'<!0>::'outer'
+    stloc 0
+    br L0
+  L2:
+    newobj instance void class '__Printing'<!0>::.ctor()
+    stloc 0
+    ldloc 0
+    ldarg.0
+    stfld valuetype '__Slice'<!0> class '__Printing'<!0>::'items'
+    ldloc 0
+    ldsfld class '__Printing'<!0> class '__Printing'<!0>::'top'
+    stfld class '__Printing'<!0> class '__Printing'<!0>::'outer'
+    ldloc 0
+    stsfld class '__Printing'<!0> class '__Printing'<!0>::'top'
+    ldc.i4 1
+    ret
+  }
+
+  .method assembly static void 'leave'() cil managed
+  {
+    .maxstack 8
+    ldsfld class '__Printing'<!0> class '__Printing'<!0>::'top'
+    ldfld class '__Printing'<!0> class '__Printing'<!0>::'outer'
+    stsfld class '__Printing'<!0> class '__Printing'<!0>::'top'
+    ret
+  }
+}
+`
+
 // LIST is the .NET type of every list: `len` elements at the start of an
 // array, with room to grow in the rest. A zeroed one, with no array, is empty.
 // It is a value, but assigning it in .NET copies only the reference to the
@@ -3190,10 +3286,11 @@ LIST :: `.class private sequential ansi sealed beforefieldinit '__List'<T>
 // --- Copying and comparing lists ---------------------------------------------
 
 // A method the emitter writes for one type: a struct that holds lists, or a
-// slice whose elements do, to copy one, or a list, to compare two. They go on
-// the root's class, named by their place in `generated`.
+// slice whose elements do, to copy one; a list, to compare two; a slice, to
+// print one; and a list, to print a `^` to one. They go on the root's class,
+// named by their place in `generated`.
 Generated :: struct {
-	kind: enum u8 {Copy, Equal},
+	kind: enum u8 {Copy, Equal, Text, Ref_Text},
 	type: ^checker.Type,
 }
 
@@ -3210,7 +3307,12 @@ generated_name :: proc(e: ^Emitter, g: Generated) -> string {
 		append(&e.generated, g)
 	}
 	ty := il_type(e, g.type)
-	if g.kind == .Equal {
+	#partial switch g.kind {
+	case .Text:
+		return fmt.aprintf("string '%s'::'__text_%d'(%s)", e.name, index, ty, allocator = e.allocator)
+	case .Ref_Text:
+		return fmt.aprintf("string '%s'::'__text_ref_%d'(object)", e.name, index, allocator = e.allocator)
+	case .Equal:
 		return fmt.aprintf("bool '%s'::'__equal_%d'(%s, %s)", e.name, index, ty, ty, allocator = e.allocator)
 	}
 	return fmt.aprintf("%s '%s'::'__copy_%d'(%s)", ty, e.name, index, ty, allocator = e.allocator)
@@ -3316,6 +3418,92 @@ write_list_of :: proc(e: ^Emitter, t: ^checker.Type) {
 	opf(e, 0, "call valuetype '__List'<!0> %s::'of'(valuetype '__Slice'<!0>)", il_type(e, t))
 }
 
+// write_sequence_text writes the body of a slice's printing method:
+// `[1, 2, 3]`, joined in a StringBuilder. A slice that can hold itself is
+// noted while it is printed, so that it prints as `[...]` inside itself.
+write_sequence_text :: proc(e: ^Emitter, t: ^checker.Type) {
+	ty, elem := il_type(e, t), il_type(e, t.elem)
+	APPEND :: "callvirt instance class [System.Runtime]System.Text.StringBuilder [System.Runtime]System.Text.StringBuilder::Append(string)"
+	some, again, first := new_label(e), new_label(e), new_label(e)
+	op(e, "ldarg 0", +1)
+	write_len(e, t)
+	opf(e, -1, "brtrue L%d", some)
+	op(e, `ldstr "[]"`, +1)
+	op(e, "ret", -1)
+	write_label(e, some)
+	nests := can_hold_itself(e, t)
+	if nests {
+		e.printing = true
+		new_one := new_label(e)
+		op(e, "ldarg 0", +1)
+		opf(e, 0, "call bool class '__Printing'<%s>::'enter'(valuetype '__Slice'<!0>)", elem)
+		opf(e, -1, "brtrue L%d", new_one)
+		op(e, `ldstr "[...]"`, +1)
+		op(e, "ret", -1)
+		write_label(e, new_one)
+	}
+	op(e, `ldstr "["`, +1)
+	op(e, "newobj instance void [System.Runtime]System.Text.StringBuilder::.ctor(string)", 0)
+	op(e, "stloc 0", -1)
+	write_label(e, again)
+	op(e, "ldloc 1", +1)
+	opf(e, -1, "brfalse L%d", first)
+	op(e, "ldloc 0", +1)
+	op(e, `ldstr ", "`, +1)
+	op(e, APPEND, -1)
+	op(e, "pop", -1)
+	write_label(e, first)
+	op(e, "ldloc 0", +1)
+	op(e, "ldarg 0", +1)
+	opf(e, 0, "ldfld !0[] %s::'array'", ty)
+	op(e, "ldarg 0", +1)
+	opf(e, 0, "ldfld int32 %s::'start'", ty)
+	op(e, "ldloc 1", +1)
+	op(e, "add", -1)
+	opf(e, -1, "ldelem %s", elem)
+	write_text(e, t.elem, inside = true)
+	op(e, APPEND, -1)
+	op(e, "pop", -1)
+	op(e, "ldloc 1", +1)
+	op(e, "ldc.i4 1", +1)
+	op(e, "add", -1)
+	op(e, "dup", +1)
+	op(e, "stloc 1", -1)
+	op(e, "ldarg 0", +1)
+	write_len(e, t)
+	opf(e, -2, "blt L%d", again)
+	if nests {
+		opf(e, 0, "call void class '__Printing'<%s>::'leave'()", elem)
+	}
+	op(e, "ldloc 0", +1)
+	op(e, `ldstr "]"`, +1)
+	op(e, APPEND, -1)
+	op(e, "callvirt instance string [System.Runtime]System.Object::ToString()", 0)
+}
+
+// can_hold_itself reports whether a slice of this type can end up inside one
+// of its own elements: whether they hold a slice or list of the same elements.
+// A `^T` doesn't count, since printing doesn't follow one inside a value.
+can_hold_itself :: proc(e: ^Emitter, t: ^checker.Type) -> bool {
+	reaches :: proc(t, elem: ^checker.Type, seen: ^map[^checker.Type]bool) -> bool {
+		if seen[t] {
+			return false
+		}
+		seen[t] = true
+		if checker.is_sequence(t) {
+			return t.elem == elem || reaches(t.elem, elem, seen)
+		}
+		for f in t.fields {
+			if reaches(f.type, elem, seen) {
+				return true
+			}
+		}
+		return false
+	}
+	seen := make(map[^checker.Type]bool, e.allocator)
+	return reaches(t.elem, t.elem, &seen)
+}
+
 // write_generated writes the methods in `generated`. Writing one can add more.
 write_generated :: proc(e: ^Emitter) {
 	for i := 0; i < len(e.generated); i += 1 {
@@ -3326,6 +3514,21 @@ write_generated :: proc(e: ^Emitter) {
 		e.last = ""
 		locals := ""
 		switch {
+		case g.kind == .Text:
+			locals = "class [System.Runtime]System.Text.StringBuilder, int32"
+			write_sequence_text(e, g.type)
+		case g.kind == .Ref_Text:
+			some := new_label(e)
+			op(e, "ldarg 0", +1)
+			opf(e, -1, "brtrue L%d", some)
+			op(e, `ldstr "nil"`, +1)
+			op(e, "ret", -1)
+			write_label(e, some)
+			op(e, `ldstr "new "`, +1)
+			op(e, "ldarg 0", +1)
+			opf(e, 0, "unbox.any %s", ty)
+			write_text(e, g.type)
+			op(e, "call string [System.Runtime]System.String::Concat(string, string)", -1)
 		case g.kind == .Equal:
 			// The lengths, then each pair of elements until two differ.
 			locals = "int32"
@@ -3413,9 +3616,14 @@ write_generated :: proc(e: ^Emitter) {
 		}
 		op(e, "ret", -1)
 
-		if g.kind == .Equal {
+		#partial switch g.kind {
+		case .Text:
+			fmt.sbprintf(&e.b, "  .method assembly static string '__text_%d'(%s v) cil managed\n  {{\n", i, ty)
+		case .Ref_Text:
+			fmt.sbprintf(&e.b, "  .method assembly static string '__text_ref_%d'(object v) cil managed\n  {{\n", i)
+		case .Equal:
 			fmt.sbprintf(&e.b, "  .method assembly static bool '__equal_%d'(%s a, %s b) cil managed\n  {{\n", i, ty, ty)
-		} else {
+		case:
 			fmt.sbprintf(&e.b, "  .method assembly static %s '__copy_%d'(%s v) cil managed\n  {{\n", ty, i, ty)
 		}
 		fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))

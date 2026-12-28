@@ -2718,9 +2718,6 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 			t := use_value(c, arg, check_value(c, arg))
 			if t == t_invalid {
 				ok = false
-			} else if prints_slice(t) {
-				errorf(c, ast.expr_pos(arg), "printing a slice or a list is not supported in this version of Nido")
-				ok = false
 			}
 		}
 		c.info.calls[call] = builtin
@@ -2957,11 +2954,6 @@ check_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> ^Type {
 		}
 	}
 	return t
-}
-
-// prints_slice reports whether printing a value would print a slice or a list.
-prints_slice :: proc(t: ^Type) -> bool {
-	return contains(t.elem if t.kind == .Pointer else t, {.Slice, .List})
 }
 
 // find_slice finds a slice inside a struct, which then can't be compared: the

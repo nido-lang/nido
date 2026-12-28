@@ -1681,6 +1681,94 @@ Main :: proc()
 }
 
 @(test)
+build_and_run_printing_sequences :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:fmt"
+import "geo"
+Meters as distinct f64
+Empty :: struct
+;
+Bag :: struct
+	name: string
+	items: [*]string
+	marks: []rune
+;
+Node :: struct
+	id: int
+	kids: []Node
+;
+Tree :: struct
+	id: int
+	kids: [*]Tree
+;
+Owner :: struct
+	bag: ^Bag
+	shared: ^[*]int
+	bags: [*]Bag
+;
+Main :: proc()
+	nums := []int{10, 20, 30}
+	fmt.Println(nums)
+	fmt.Println(nums[1:], nums[:0], len(nums))
+	fmt.Println([]string{"red", "say \"hi\""}, []rune("a'é"), []bool{true, false})
+	fmt.Println([]u8{255}, []f64{0.5, 2}, []Meters{1.5}, []u64{18446744073709551615})
+	a: [*]int
+	fmt.Println(a)
+	append(&a, 1, 2)
+	fmt.Println(a, [*][]int{nums, {}, {1}}, []Empty{zero, zero})
+	fmt.Println(Bag{}, Bag{"b", {"x"}, {'y'}})
+	fmt.Println([*]Bag{{"c", {"x", "y"}, zero}})
+	fmt.Println([]geo.Pos{{1, 2}}, geo.Line{})
+
+	shared := new [*]int{4, 5}
+	fmt.Println(shared)
+	fmt.Println(shared^, []^[*]int{shared, nil})
+	shared = nil
+	fmt.Println(shared)
+	fmt.Println([]^Bag{new Bag{}, nil}, new Owner{new Bag{}, new [*]int{1}, {zero}})
+
+	fmt.Println(Tree{1, {{2, {{3, zero}}}, {4, zero}}})
+	nodes := []Node{{1, zero}, {2, zero}}
+	nodes[0].kids = nodes[1:]
+	fmt.Println(nodes)
+	nodes[1].kids = nodes
+	fmt.Println(nodes)
+	fmt.Println(nodes[1])
+	list := [*]Node{{1, zero}}
+	list[0].kids = list[:]
+	fmt.Println(list)
+	fmt.Println(list, list)
+;
+`}, {"geo/geo.nido", `
+Pos :: struct
+	X, Y: int
+;
+Line :: struct
+	Points: [*]Pos
+;
+`}}, `[10, 20, 30]
+[20, 30] [] 3
+["red", "say \"hi\""] ['a', '\'', 'é'] [true, false]
+[255] [0.5, 2] [1.5] [18446744073709551615]
+[]
+[1, 2] [[10, 20, 30], [], [1]] [Empty{}, Empty{}]
+Bag{name = "", items = [], marks = []} Bag{name = "b", items = ["x"], marks = ['y']}
+[Bag{name = "c", items = ["x", "y"], marks = []}]
+[geo.Pos{X = 1, Y = 2}] geo.Line{Points = []}
+new [4, 5]
+[4, 5] [new [...], nil]
+nil
+[new Bag{...}, nil] new Owner{bag = new Bag{...}, shared = new [...], bags = [Bag{name = "", items = [], marks = []}]}
+Tree{id = 1, kids = [Tree{id = 2, kids = [Tree{id = 3, kids = []}]}, Tree{id = 4, kids = []}]}
+[Node{id = 1, kids = [Node{id = 2, kids = []}]}, Node{id = 2, kids = []}]
+[Node{id = 1, kids = [Node{id = 2, kids = [...]}]}, Node{id = 2, kids = [...]}]
+Node{id = 2, kids = [Node{id = 1, kids = [Node{id = 2, kids = [...]}]}, Node{id = 2, kids = [...]}]}
+[Node{id = 1, kids = [...]}]
+[Node{id = 1, kids = [...]}] [Node{id = 1, kids = [...]}]
+`)
+}
+
+@(test)
 a_bad_rune_panics :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	Case :: struct {
@@ -3517,7 +3605,7 @@ true 5 1 2 true
 2
 6 true true
 1 2
-Tree{kids = new [*]Tree{...}, n = 3}
+Tree{kids = new [...], n = 3}
 new Tree{kids = nil, n = 4}
 `)
 }
