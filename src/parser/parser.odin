@@ -852,23 +852,46 @@ parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 			return nil
 		}
 	}
-	// After a setup with values, `i in …` arrives as the name `i`.
-	range_var, is_name := after_setup.(^ast.Ident)
-	starts_range := is_name && p.tok.kind == .In
-	has_index := p.tok.kind == .Ident && peek_kind(p, 1) == .Comma && peek_kind(p, 2) == .Ident && peek_kind(p, 3) == .In
+	// After a setup with values, `i in …` arrives as the name `i`, and
+	// `&v in …` as `&v`.
+	range_var, by_ref := loop_var(after_setup)
+	starts_range := range_var != nil && p.tok.kind == .In
+	if after_setup == nil && p.tok.kind == .And {
+		next(p) // &, which can't start a condition
+		by_ref = true
+	}
+	has_index := p.tok.kind == .Ident && peek_kind(p, 1) == .Comma // no condition has a comma
 	if after_setup != nil && !starts_range {
 		s.cond = after_setup
-	} else if starts_range || has_index || (p.tok.kind == .Ident && peek_kind(p, 1) == .In) {
+	} else if starts_range || has_index || by_ref && after_setup == nil || (p.tok.kind == .Ident && peek_kind(p, 1) == .In) {
+		if !starts_range && p.tok.kind != .Ident {
+			error_here(p, fmt.aprintf("expected a name after `&`, got %s", describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
 		s.var = range_var if starts_range else parse_ident(p)
+		s.by_ref = by_ref
 		if has_index {
 			next(p) // ,
+			if p.tok.kind != .Ident {
+				error_here(p, fmt.aprintf("expected a name after `,`, got %s", describe(p, p.tok), allocator = p.allocator))
+				return nil
+			}
 			s.index = parse_ident(p)
 		} else if starts_range && len(s.setup.values) == len(s.setup.names) + 1 {
 			// `for n := 3, r, i in s`: `r` arrived as one value too many.
-			if var, var_is_name := s.setup.values[len(s.setup.values) - 1].(^ast.Ident); var_is_name {
-				s.var, s.index = var, range_var
+			if var, var_by_ref := loop_var(s.setup.values[len(s.setup.values) - 1]); var != nil {
+				if by_ref {
+					error_at(p, ast.expr_pos(after_setup), "expected a name after `,`, got `&`")
+					return nil
+				}
+				s.var, s.by_ref, s.index = var, var_by_ref, range_var
 				pop(&s.setup.values)
 			}
+		}
+		if p.tok.kind != .In {
+			last := s.index if s.index != nil else s.var
+			error_here(p, fmt.aprintf("expected `in` after `%s`, got %s", last.name, describe(p, p.tok), allocator = p.allocator))
+			return nil
 		}
 		next(p) // in
 		s.low = parse_expr(p)
@@ -881,6 +904,10 @@ parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 		}
 		if p.tok.kind != .Range_Half && p.tok.kind != .Range_Full {
 			error_here(p, fmt.aprintf("expected `..<` or `..=` in the range, got %s", describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+		if s.by_ref {
+			error_at(p, ast.expr_pos(s.low), "expected a slice or a list after `in`, got a range")
 			return nil
 		}
 		if s.index != nil {
@@ -907,6 +934,20 @@ parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 		}
 	}
 	return parse_for_body(p, s)
+}
+
+// loop_var takes apart a loop's variable that was parsed as an expression:
+// `v`, or `&v`. The name is nil if it is anything else.
+loop_var :: proc(e: ast.Expr) -> (name: ^ast.Ident, by_ref: bool) {
+	#partial switch n in e {
+	case ^ast.Ident:
+		return n, false
+	case ^ast.Unary_Expr:
+		if ident, is_name := n.operand.(^ast.Ident); is_name && n.op.kind == .And {
+			return ident, true
+		}
+	}
+	return nil, false
 }
 
 // parse_for_body parses a loop's body, after its header.

@@ -66,8 +66,9 @@ Target :: union {
 }
 
 Temp :: struct {
-	name: string, // starting with `__`, which no Nido name can
-	type: ^checker.Type,
+	name:   string, // starting with `__`, which no Nido name can
+	type:   ^checker.Type,
+	by_ref: bool, // it holds the address of one
 }
 
 Loop_Labels :: struct {
@@ -486,7 +487,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
 	all_locals := make([dynamic]Temp, e.allocator)
 	for local in locals {
-		append(&all_locals, Temp{local.name, local.type})
+		append(&all_locals, Temp{local.name, local.type, local.by_ref})
 	}
 	append(&all_locals, ..e.temps[:])
 	if len(all_locals) > 0 {
@@ -500,6 +501,9 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 				strings.write_string(&e.b, ", ")
 			}
 			strings.write_string(&e.b, il_type(e, local.type))
+			if local.by_ref {
+				strings.write_byte(&e.b, '&')
+			}
 			strings.write_byte(&e.b, ' ')
 			seen[local.name] += 1
 			if n := seen[local.name]; n > 1 {
@@ -740,7 +744,11 @@ write_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 		write_statement(e, s.setup, d)
 	}
 	if s.over != nil {
-		write_string_for(e, s, d)
+		if checker.sequence_in(checker.type_of(e.info, s.over)) != nil {
+			write_each_for(e, s, d)
+		} else {
+			write_string_for(e, s, d)
+		}
 		return
 	}
 	if s.var != nil {
@@ -1162,8 +1170,8 @@ write_unpack :: proc(e: ^Emitter, d: ^ast.Proc_Decl, t: ^checker.Type, targets: 
 	}
 }
 
-new_temp :: proc(e: ^Emitter, d: ^ast.Proc_Decl, name: string, t: ^checker.Type) -> int {
-	append(&e.temps, Temp{name, t})
+new_temp :: proc(e: ^Emitter, d: ^ast.Proc_Decl, name: string, t: ^checker.Type, by_ref := false) -> int {
+	append(&e.temps, Temp{name, t, by_ref})
 	return len(e.info.locals[d]) + len(e.temps) - 1
 }
 
@@ -1288,6 +1296,72 @@ write_string_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 		op(e, "add", -1)
 		opf(e, -1, "stloc %d", index.local)
 	}
+	write_block(e, s.body, d)
+	opf(e, 0, "br L%d", labels.again)
+	write_label(e, labels.done)
+}
+
+// write_each_for writes a loop over a slice or a list. A hidden local holds
+// what it goes over as a slice, so it is worked out once and isn't copied. For
+// a list with an address, two more hold that and how often its size had
+// changed, to check before each pass that it is still the same.
+write_each_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
+	var := e.info.loop_vars[s]
+	index, has_index := e.info.loop_indexes[s]
+	t := checker.sequence_in(checker.type_of(e.info, s.over))
+	all := slice_type(e, t.elem)
+	slice_il, list_il := il_type(e, all), il_type(e, t)
+	items := new_temp(e, d, "__items", all)
+	at := index.local if has_index else new_temp(e, d, "__at", checker.t_int)
+	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
+	e.loop_labels[s] = labels
+
+	list, changes := -1, -1
+	if t.kind == .List && (is_reference(e, s.over) || addressable(e, s.over)) {
+		list = new_temp(e, d, "__list", t, true)
+		changes = new_temp(e, d, "__changes", checker.t_int)
+		write_struct_address(e, s.over)
+		op(e, "dup", +1)
+		opf(e, -1, "stloc %d", list)
+		op(e, "dup", +1)
+		opf(e, 0, "ldfld int32 %s::'changes'", list_il)
+		opf(e, -1, "stloc %d", changes)
+		opf(e, 0, "ldobj %s", list_il)
+	} else {
+		write_sequence(e, s.over)
+	}
+	if t.kind == .List {
+		write_all(e, t)
+	}
+	opf(e, -1, "stloc %d", items)
+	// Each pass, `again` ones included, starts by adding 1.
+	op(e, "ldc.i4 -1", +1)
+	opf(e, -1, "stloc %d", at)
+
+	write_label(e, labels.again)
+	if list >= 0 {
+		opf(e, +1, "ldloc %d", list)
+		opf(e, +1, "ldloc %d", items)
+		opf(e, +1, "ldloc %d", changes)
+		opf(e, -3, "call void %s::'check_loop'(valuetype '__List'<!0>&, valuetype '__Slice'<!0>, int32)", list_il)
+	}
+	opf(e, +1, "ldloc %d", at)
+	op(e, "ldc.i4 1", +1)
+	op(e, "add", -1)
+	op(e, "dup", +1)
+	opf(e, -1, "stloc %d", at)
+	opf(e, +1, "ldloc %d", items)
+	write_len(e, all)
+	opf(e, -2, "bge L%d", labels.done)
+
+	opf(e, +1, "ldloc %d", items)
+	opf(e, 0, "ldfld !0[] %s::'array'", slice_il)
+	opf(e, +1, "ldloc %d", items)
+	opf(e, 0, "ldfld int32 %s::'start'", slice_il)
+	opf(e, +1, "ldloc %d", at)
+	op(e, "add", -1)
+	opf(e, -1, "%s %s", "ldelema" if var.by_ref else "ldelem", il_type(e, t.elem))
+	opf(e, -1, "stloc %d", var.local)
 	write_block(e, s.body, d)
 	opf(e, 0, "br L%d", labels.again)
 	write_label(e, labels.done)
@@ -1507,17 +1581,18 @@ write_reference :: proc(e: ^Emitter, arg: ast.Expr) {
 }
 
 // through_address reports whether a variable is stored through an address:
-// `self` and `&` parameters, which are the caller's variable.
+// `self` and `&` parameters, which are the caller's variable, and the variable
+// of a `for &v` loop, which is the element.
 through_address :: proc(entity: ^checker.Entity) -> bool {
 	return entity.is_self || entity.by_ref
 }
 
-// write_variable_address pushes the address `self` or a `&` parameter holds.
+// write_variable_address pushes the address such a variable holds.
 write_variable_address :: proc(e: ^Emitter, entity: ^checker.Entity) {
 	if entity.is_self {
 		op(e, "ldarg 0", +1)
 	} else {
-		opf(e, +1, "ldarg %d", entity.local)
+		opf(e, +1, "%s %d", "ldarg" if entity.param else "ldloc", entity.local)
 	}
 }
 
@@ -2728,11 +2803,33 @@ SLICE :: `.class private sequential ansi sealed beforefieldinit '__Slice'<T>
 // It is a value, but assigning it in .NET copies only the reference to the
 // array, so the emitter calls `copy` wherever Nido copies one (write_owned).
 // The place of an element that is removed is zeroed, so nothing is kept alive.
+// `changes` counts the changes of its size, for `check_loop`: a loop over the
+// list calls it before each pass.
 LIST :: `.class private sequential ansi sealed beforefieldinit '__List'<T>
   extends [System.Runtime]System.ValueType
 {
   .field assembly !0[] 'array'
   .field assembly int32 'len'
+  .field assembly int32 'changes'
+
+  .method assembly static void 'check_loop'(valuetype '__List'<!0>& l, valuetype '__Slice'<!0> s, int32 changes) cil managed
+  {
+    .maxstack 8
+    ldarg.0
+    ldfld !0[] valuetype '__List'<!0>::'array'
+    ldarg.1
+    ldfld !0[] valuetype '__Slice'<!0>::'array'
+    bne.un L0
+    ldarg.0
+    ldfld int32 valuetype '__List'<!0>::'changes'
+    ldarg.2
+    bne.un L0
+    ret
+  L0:
+    ldstr "the list was resized or replaced inside a loop over it"
+    newobj instance void [System.Runtime]System.InvalidOperationException::.ctor(string)
+    throw
+  }
 
   .method assembly static valuetype '__List'<!0> 'typed'(valuetype '__Untyped_List' l) cil managed
   {
@@ -2904,6 +3001,12 @@ LIST :: `.class private sequential ansi sealed beforefieldinit '__List'<T>
     ldc.i4 1
     add
     stfld int32 valuetype '__List'<!0>::'len'
+    ldarg.0
+    dup
+    ldfld int32 valuetype '__List'<!0>::'changes'
+    ldc.i4 1
+    add
+    stfld int32 valuetype '__List'<!0>::'changes'
     ret
   }
 
@@ -2937,6 +3040,12 @@ LIST :: `.class private sequential ansi sealed beforefieldinit '__List'<T>
     ldfld int32 valuetype '__Slice'<!0>::'len'
     add
     stfld int32 valuetype '__List'<!0>::'len'
+    ldarg.0
+    dup
+    ldfld int32 valuetype '__List'<!0>::'changes'
+    ldc.i4 1
+    add
+    stfld int32 valuetype '__List'<!0>::'changes'
     ret
   }
 
@@ -2957,6 +3066,12 @@ LIST :: `.class private sequential ansi sealed beforefieldinit '__List'<T>
     ldc.i4 1
     sub
     stfld int32 valuetype '__List'<!0>::'len'
+    ldarg.0
+    dup
+    ldfld int32 valuetype '__List'<!0>::'changes'
+    ldc.i4 1
+    add
+    stfld int32 valuetype '__List'<!0>::'changes'
     ldarg.0
     ldfld !0[] valuetype '__List'<!0>::'array'
     ldarg.0
@@ -3053,6 +3168,12 @@ LIST :: `.class private sequential ansi sealed beforefieldinit '__List'<T>
     ldarg.0
     ldc.i4 0
     stfld int32 valuetype '__List'<!0>::'len'
+    ldarg.0
+    dup
+    ldfld int32 valuetype '__List'<!0>::'changes'
+    ldc.i4 1
+    add
+    stfld int32 valuetype '__List'<!0>::'changes'
     ret
   }
 }
@@ -3062,6 +3183,7 @@ LIST :: `.class private sequential ansi sealed beforefieldinit '__List'<T>
 {
   .field assembly object 'array'
   .field assembly int32 'len'
+  .field assembly int32 'changes'
 }
 `
 

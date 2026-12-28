@@ -213,7 +213,10 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 		}
 		if s.var != nil {
 			// (for i in low ..< high [step s] (body))
-			// or (for r[, i] in s (body))
+			// or (for [&]r[, i] in s (body))
+			if s.by_ref {
+				strings.write_byte(b, '&')
+			}
 			strings.write_string(b, s.var.name)
 			if s.index != nil {
 				strings.write_string(b, ", ")

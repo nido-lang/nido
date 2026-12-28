@@ -1560,13 +1560,43 @@ runes :: proc(t: ^testing.T) {
 @(test)
 loops_over_strings :: proc(t: ^testing.T) {
 	expect_ok(t, with_procs("s := \"abc\"\n\tfor r, i in s\n\t\tx: rune = r\n\t\tn: int = i\n\t\tfmt.Println(x, n)\n\t;\n\tfor _ in s do fmt.Println()\n\tfor _, _ in \"x\" + s do fmt.Println()\n\tfor r in Name(s) do fmt.Println(r, count(s))", "Name as distinct string\ncount :: func(s: string) -> int\n\tn := 0\n\tfor _ in s do n += 1\n\treturn n\n;\n"))
-	expect_message(t, with_procs("for x in 5 do fmt.Println(x)", ""), 3, 11, "expected a range or a string after `in`, got an `int`")
-	expect_message(t, with_procs("for x in 'a' do fmt.Println(x)", ""), 3, 11, "expected a range or a string after `in`, got a `rune`")
+	expect_message(t, with_procs("for x in 5 do fmt.Println(x)", ""), 3, 11, "expected a range, a string, a slice or a list after `in`, got an `int`")
+	expect_message(t, with_procs("for x in 'a' do fmt.Println(x)", ""), 3, 11, "expected a range, a string, a slice or a list after `in`, got a `rune`")
 	expect_message(t, with_procs("for x in zero do fmt.Println(x)", ""), 3, 11, ZERO_HAS_NO_TYPE)
 	expect_message(t, with_procs("for r in \"a\"\n\t\tr = 'b'\n\t;", ""), 4, 3, "`r` can't be changed: it is a loop variable")
 	expect_message(t, with_procs("for r, i in \"a\"\n\t\ti += 1\n\t\tfmt.Println(r)\n\t;", ""), 4, 3, "`i` can't be changed: it is a loop variable")
 	expect_message(t, with_procs("for r, r in \"a\" do fmt.Println(r)", ""), 3, 9, "`r` is already declared")
 	expect_message(t, with_procs("for r in \"a\" do fmt.Println(r)\n\tfmt.Println(r)", ""), 4, 14, "`r` is not declared")
+}
+
+LOOP_DECLS :: "Bag :: struct\n\titems: [*]int\n;\nadd :: proc(n: &int)\n\tn += 1\n;\nmake_list :: func() -> [*]int => {1}\nmake_slice :: func() -> []int => {1}\n"
+
+@(test)
+loops_over_sequences :: proc(t: ^testing.T) {
+	expect_ok(t, with_procs("a := [*]int{1, 2}\n\tfor x, i in a\n\t\ty: int = x\n\t\tz: int = i\n\t\tfmt.Println(y, z)\n\t;\n\tfor x in a[:] do fmt.Println(x)\n\tfor x in make_list() do fmt.Println(x)\n\tfor x in []string{\"a\"} do fmt.Println(x + \"b\")\n\tb :: new [*]int{1}\n\tfor x in b do fmt.Println(x)\n\tfor _, _ in a do fmt.Println()", LOOP_DECLS))
+	expect_ok(t, with_procs("a := [*]int{1, 2}\n\tfor &x, i in a\n\t\tx += i\n\t\tadd(&x)\n\t;\n\tfor &x in a[:] do x = 5\n\tfor &x in make_slice() do x *= 2\n\tb :: new [*]Bag{zero}\n\tfor &bag in b\n\t\tappend(&bag.items, 1)\n\t\tfor &n in bag.items do n = 3\n\t;", LOOP_DECLS))
+	// A list that can't change can still be looped over, without the `&`.
+	expect_ok(t, with_procs("a :: [*]int{1, 2}\n\tfor x in a do fmt.Println(x)", LOOP_DECLS + "f :: proc(s: [*]int, b: Bag)\n\tfor x in s do fmt.Println(x)\n\tfor x in b.items do fmt.Println(x)\n;\n"))
+	// In a `func`, the elements of a list it made can change, others are only read.
+	expect_ok(t, with_procs("", LOOP_DECLS + "f :: func(s: []int, b: &Bag) -> int\n\ta := [*]int{1, 2}\n\tfor &x in a do x *= 2\n\tn := 0\n\tfor &x in s do n += x\n\tfor &x in b.items do n += x\n\tfor x in a do n += x\n\treturn n\n;\n"))
+	expect_message(t, with_procs("", LOOP_DECLS + "f :: func(s: []int)\n\tfor &x in s do x = 1\n;\n"), 14, 17, "`x` can't be changed in a `func`")
+	expect_message(t, with_procs("", LOOP_DECLS + "f :: func(s: []Bag)\n\tfor &x in s do append(&x.items, 1)\n;\n"), 14, 25, "`x.items` can't be changed in a `func`")
+}
+
+@(test)
+loops_over_sequences_errors :: proc(t: ^testing.T) {
+	expect_message(t, with_procs("a := [*]int{1}\n\tfor x in a do x = 1", LOOP_DECLS), 4, 16, "`x` can't be changed: it is a loop variable")
+	expect_message(t, with_procs("a := []Bag{zero}\n\tfor x in a do x.items = zero", LOOP_DECLS), 4, 16, "`x.items` can't be changed: `x` is a loop variable")
+	expect_message(t, with_procs("a := [*]int{1}\n\tfor x in a do add(&x)", LOOP_DECLS), 4, 21, "`x` can't be passed by reference: it is a loop variable")
+	expect_message(t, with_procs("a := [*]int{1}\n\tfor &x, i in a\n\t\tx = 1\n\t\ti = 2\n\t;", LOOP_DECLS), 6, 3, "`i` can't be changed: it is a loop variable")
+	expect_message(t, with_procs("a :: [*]int{1}\n\tfor &x in a do x = 1", LOOP_DECLS), 4, 12, "the elements of `a` can't be changed: `a` is declared with `::`")
+	expect_message(t, with_procs("a :: Bag{}\n\tfor &x in a.items do x = 1", LOOP_DECLS), 4, 12, "the elements of `a.items` can't be changed: `a` is declared with `::`")
+	expect_message(t, with_procs("for &x in make_list() do x = 1", LOOP_DECLS), 3, 12, "an element of a call's result can't be changed")
+	expect_message(t, with_procs("for &x in [*]int{1} do x = 1", LOOP_DECLS), 3, 12, "only the elements of a list in a variable can be changed")
+	expect_message(t, with_procs("for &r in \"abc\" do fmt.Println(r)", LOOP_DECLS), 3, 12, "expected a slice or a list after `in`, got a `string`")
+	expect_message(t, with_procs("for &r in 5 do fmt.Println(r)", LOOP_DECLS), 3, 12, "expected a slice or a list after `in`, got an `int`")
+	expect_message(t, with_procs("for x in Bag{} do fmt.Println(x)", LOOP_DECLS), 3, 11, "expected a range, a string, a slice or a list after `in`, got a `Bag`")
+	expect_message(t, with_procs("", LOOP_DECLS + "f :: proc(s: [*]int)\n\tfor &x in s do x = 1\n;\n"), 14, 12, "the elements of `s` can't be changed: `s` is a parameter")
 }
 
 @(test)

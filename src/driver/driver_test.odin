@@ -1551,6 +1551,136 @@ first :: func(s: string) -> rune
 }
 
 @(test)
+build_and_run_loops_over_sequences :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:fmt"
+Player :: struct
+	name: string
+	hp: int
+	scores: [*]int
+;
+Node :: struct
+	id: int
+	children: [*]Node
+;
+Player.Heal :: proc()
+	self.hp += 10
+;
+add :: proc(n: &int, by: int)
+	n += by
+;
+team :: proc() -> [*]string
+	fmt.Println("once")
+	return {"x", "y"}
+;
+total :: func(n: Node) -> int
+	sum := n.id
+	for child in n.children do sum += total(child)
+	return sum
+;
+doubled :: func(s: []int) -> int
+	a := [*]int(s)
+	for &x in a do x *= 2
+	sum := 0
+	for x in a do sum += x
+	return sum
+;
+find :: func(s: [*]int, want: int) -> int
+	for x, i in s do if x == want do return i
+	return -1
+;
+all: [*]int = {7, 8}
+Main :: proc()
+	nums := [*]int{1, 2, 3, 4, 5}
+	for x, i in nums
+		if x == 2 do again
+		if i == 4 do break
+		fmt.Println(i, x)
+	;
+	for &x, i in nums
+		if i == 0 do again
+		x *= 10
+		add(&x, i)
+	;
+	for x in nums[1:3] do fmt.Println(x)
+	for name in team() do fmt.Println(name)
+	for _ in [*]int{} do fmt.Println("never")
+	none: []int
+	for _ in none do fmt.Println("never")
+
+	players := [*]Player{{"Ana", 5, {1}}, {"Bo", 6, {2, 3}}}
+	for &p, i in players
+		p.Heal()
+		append(&p.scores, i)
+		for &s in p.scores do s += 100
+	;
+	kept: [*]int
+	for p in players
+		fmt.Println(p.name, p.hp, len(p.scores), p.scores[0])
+		kept = p.scores
+	;
+	kept[0] = 0
+	fmt.Println(players[1].scores[0])
+	for &p in players[1:] do p = Player{name = "Cy"}
+	fmt.Println(players[1].name)
+
+	shared := new [*]int{1, 2}
+	for &x in shared do x += 1
+	for x in shared do fmt.Println(x)
+	refs := []^Player{new Player{name = "Di"}}
+	for r in refs do r.hp = 3
+	for &r in refs do fmt.Println(r.name, r.hp)
+	tree := Node{1, {{2, {{3, zero}}}, {4, zero}}}
+	for &n in tree.children do n.id += 10
+	fmt.Println(total(tree), doubled(nums[:2]), find(nums, 54))
+	for &x in all do x += 1
+	for g := [*]int{5}, &x, i in g
+		x += i
+		fmt.Println(x, all[0])
+	;
+	grid := [][]int{{1, 2}, {3}}
+	outer: for row in grid
+		for &n in row
+			if n == 2 do again outer
+			n = 9
+		;
+	;
+	fmt.Println(grid[0][0], grid[0][1], grid[1][0])
+;
+`}}, "0 1\n2 3\n3 4\n21\n32\nonce\nx\ny\nAna 15 2 101\nBo 16 3 102\n102\nCy\n2\n3\nDi 3\n30 44 4\n5 8\n9 2 9\n")
+}
+
+@(test)
+build_and_run_size_changes_in_loops :: proc(t: ^testing.T) {
+	// Leaving the loop after a change is fine, and so is a loop over `[:]`.
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:fmt"
+drop :: proc(s: &[*]int, want: int)
+	for x, i in s
+		if x == want
+			delete(&s, i)
+			return
+		;
+	;
+;
+Main :: proc()
+	a := [*]int{1, 2, 3}
+	drop(&a, 2)
+	for x in a
+		append(&a, x)
+		break
+	;
+	for x in a[:] do append(&a, x)
+	for i := len(a) - 1, i >= 0
+		if a[i] == 3 do delete(&a, i)
+		i -= 1
+	;
+	fmt.Println(len(a))
+;
+`}}, "4\n")
+}
+
+@(test)
 a_bad_rune_panics :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	Case :: struct {
@@ -2963,6 +3093,18 @@ slice_panics :: proc(t: ^testing.T) {
 		{"a: ^[*]int\n\tappend(a, 1)", "NullReferenceException"},
 		{"a := new [*]int{1}\n\ti := 1\n\ta[i] = 1", "expected an index from 0 to 0, got 1"},
 		{"a: [*]int\n\tpop(&a)", "expected an element to `pop`, but the list is empty"},
+		{"a := [*]int{1, 2}\n\tfor x in a do append(&a, x)", "the list was resized or replaced inside a loop over it"},
+		{"a := [*]int{1, 2}\n\tfor _ in a do pop(&a)", "the list was resized or replaced inside a loop over it"},
+		{"a := [*]int{1, 2}\n\tfor _ in a do clear(&a)", "the list was resized or replaced inside a loop over it"},
+		{"a := [*]int{1, 2}\n\tfor _, i in a do delete(&a, i)", "the list was resized or replaced inside a loop over it"},
+		{"a := [*]int{1, 2}\n\tfor &x in a do append(&a, x)", "the list was resized or replaced inside a loop over it"},
+		{"a := [*]int{1, 2}\n\tfor x in a\n\t\tpop(&a)\n\t\tappend(&a, x)\n\t;", "the list was resized or replaced inside a loop over it"},
+		{"a := [*]int{1, 2}\n\tfor _ in a do append(&a, ..[]int{4})", "the list was resized or replaced inside a loop over it"},
+		{"a := [*]int{1, 2}\n\tfor _ in a do a = zero", "the list was resized or replaced inside a loop over it"},
+		{"a := [*]int{1, 2}\n\tfor _ in a do a = {3, 4}", "the list was resized or replaced inside a loop over it"},
+		{"a := [*]int{1, 2}\n\tfor x, i in a\n\t\tif i == len(a) - 1 do append(&a, x)\n\t;", "the list was resized or replaced inside a loop over it"},
+		{"a := new [*]int{1, 2}\n\tfor x in a do append(a, x)", "the list was resized or replaced inside a loop over it"},
+		{"a: ^[*]int\n\tfor _ in a do append(a, 1)", "NullReferenceException"},
 		{"s := []int{1, 2}\n\ti := 3\n\t_ = s[:i]", "expected an end from 0 to 2, got 3"},
 		{"s := []int{1, 2}\n\ti := 3\n\t_ = s[i:]", "expected a start from 0 to 2, got 3"},
 		{"s := []int{1, 2}\n\ti := 2\n\t_ = s[i:i - 1]", "expected a start from 0 to 1, got 2"},

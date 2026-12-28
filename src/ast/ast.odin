@@ -138,9 +138,10 @@ For_Stmt :: struct {
 	cond:  Expr,   // nil for a loop that runs forever, or a range loop
 	body:  ^Block,
 
-	// A range loop, or a loop over the characters of a string: `var` is
-	// non-nil, and `over` is the string.
+	// A range loop, or a loop over a string, a slice or a list: `var` is
+	// non-nil, and `over` is what it goes over.
 	var:       ^Ident,
+	by_ref:    bool,   // `for &v in s`: `v` is the element itself
 	index:     ^Ident, // `i` in `for r, i in s`; nil if not asked for
 	over:      Expr,   // nil for a range
 	low, high: Expr,

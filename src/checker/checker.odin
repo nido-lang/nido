@@ -301,7 +301,8 @@ Entity :: struct {
 	loop_var:  bool,           // the variable of a `for … in` loop, which can't be assigned
 	param:     bool,           // a proc's parameter, which can't be assigned unless it is `by_ref`
 	global:    bool,           // a variable declared at the top level, stored in a static field
-	by_ref:    bool,           // a `&` parameter: the address of the caller's variable
+	by_ref:    bool,           // a `&` parameter, or the variable of a `for &v` loop: the address of the caller's variable or of the element
+	owned:     bool,           // a `for &v` variable over elements a `func` may change, those of a list it made
 	is_self:   bool,           // a method's `self`: the address of its value, in argument 0
 	local:     int,            // a variable: its index among its proc's locals, or a parameter's among the parameters
 	decl:      ^ast.Var_Decl,  // variables and constants declared in the source
@@ -1343,9 +1344,9 @@ holds_reference :: proc(t: ^Type) -> bool {
 // order_globals works out the order to set the globals up in, so each one
 // has its value before anything that uses it runs. A global needs every
 // global its value uses, directly or through the procs it calls, whether it
-// reads, assigns or passes it by reference. As in Go, the next one is always the earliest
-// declared that needs nothing more. A global without a value needs nothing,
-// and is zero from the start.
+// reads, assigns or passes it by reference. As in Go, the next one is always
+// the earliest declared that needs nothing more. A global without a value
+// needs nothing, and is zero from the start.
 order_globals :: proc(c: ^Checker) {
 	Need :: struct {
 		decl: ^ast.Var_Decl,
@@ -1896,24 +1897,56 @@ declare_loop_var :: proc(c: ^Checker, name: ^ast.Ident, t: ^Type) -> ^Entity {
 	return e
 }
 
-// check_each checks a loop over the characters of a string, `for r in s` or
-// `for r, i in s`, and declares its variables: a `rune` and its position.
+// check_each checks a loop over the characters of a string or the elements of
+// a slice or list, `for v in s` or `for v, i in s`, and declares its
+// variables: a `rune` or an element, and its position. In `for &v in s`, `v`
+// is the element itself, and works like a `&` parameter.
 check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 	elem := t_invalid
+	owned := false
 	t := check_value(c, s.over)
 	switch {
 	case t == t_invalid:
 	case t == t_zero:
 		report_no_type(c, s.over)
+	case sequence_in(t) != nil:
+		elem = sequence_in(t).elem
+		if s.by_ref && t.kind == .List {
+			owned = check_elements_changeable(c, s.over)
+		}
+	case s.by_ref:
+		errorf(c, ast.expr_pos(s.over), "expected a slice or a list after `in`, got %s", a_type(c, t))
 	case t.kind == .String:
 		elem = t_rune
 	case:
-		errorf(c, ast.expr_pos(s.over), "expected a range or a string after `in`, got %s", a_type(c, t))
+		errorf(c, ast.expr_pos(s.over), "expected a range, a string, a slice or a list after `in`, got %s", a_type(c, t))
 	}
-	c.info.loop_vars[s] = declare_loop_var(c, s.var, elem)
+	var := declare_loop_var(c, s.var, elem)
+	var.by_ref, var.owned = s.by_ref, owned
+	c.info.loop_vars[s] = var
 	if s.index != nil {
 		c.info.loop_indexes[s] = declare_loop_var(c, s.index, t_int)
 	}
+}
+
+// check_elements_changeable checks that `for &v` can go over a list: only one
+// that can change, since its elements are part of it. In a `func`, a list it
+// didn't make is fine too, but its elements can only be read, and false is
+// returned.
+check_elements_changeable :: proc(c: ^Checker, list: ast.Expr) -> bool {
+	pos := ast.expr_pos(list)
+	switch why, root := why_unchangeable(c, list); why {
+	case .Changeable:
+		return true
+	case .Reported, .In_Func:
+	case .Loop_Var, .Param, .Immutable:
+		errorf(c, pos, "the elements of `%s` can't be changed: `%s` %s", selector_text(c, list), root, unchangeable_text[why])
+	case .Call_Result:
+		error_at(c, pos, "an element of a call's result can't be changed")
+	case .Not_Variable:
+		error_at(c, pos, "only the elements of a list in a variable can be changed")
+	}
+	return false
 }
 
 check_range_bounds :: proc(c: ^Checker, s: ^ast.For_Stmt) -> ^Type {
@@ -2552,7 +2585,7 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 			return .Reported, name
 		}
 		switch {
-		case entity.is_self || entity.by_ref: return .In_Func if in_func(c) else .Changeable, name
+		case entity.is_self || entity.by_ref: return .In_Func if in_func(c) && !entity.owned else .Changeable, name
 		case entity.loop_var:  return .Loop_Var, name
 		case entity.param:     return .Param, name
 		case entity.immutable: return .Immutable, name
@@ -2604,7 +2637,8 @@ check_changeable :: proc(c: ^Checker, target: ast.Expr, e: ^Entity, op_text: str
 		errorf(c, pos, "expected a variable on the left of `%s`, got %s", op_text, describe_entity(c, e))
 	case e.is_self || e.by_ref:
 		// Like the caller's variable: it can be assigned, except in a `func`.
-		if !in_func(c) {
+		if !in_func(c) || e.owned {
+			e.used = true // changing it is seen outside the loop
 			return true
 		}
 		errorf(c, pos, "`%s` can't be changed in a `func`", name)

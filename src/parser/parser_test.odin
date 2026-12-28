@@ -507,6 +507,27 @@ string_loops :: proc(t: ^testing.T) {
 }
 
 @(test)
+reference_loops :: proc(t: ^testing.T) {
+	// `for &v[, i] in s`, with a setup too, whose list of values takes in the `&v`.
+	expect_ast(t, in_main("for &v in s do f(&v)"), main_tree("(for &v in s ((call f (& v))))"))
+	expect_ast(t, in_main("for &v, i in s do f(i)"), main_tree("(for &v, i in s ((call f i)))"))
+	expect_ast(t, in_main("for s := g(), &v in s do f(v)"), main_tree("(for (var s = (call g)) &v in s ((call f v)))"))
+	expect_ast(t, in_main("for s := g(), &v, i in s do f(v)"), main_tree("(for (var s = (call g)) &v, i in s ((call f v)))"))
+	expect_ast(t, in_main("for n: int, &v, i in s do f(v)"), main_tree("(for (var n : int) &v, i in s ((call f v)))"))
+	expect_ast(t, in_main("for n: int, &v in s do f(v)"), main_tree("(for (var n : int) &v in s ((call f v)))"))
+	expect_message(t, in_main("for v, &i in s do f()"), 2, 9, "expected a name after `,`, got `&`")
+	expect_message(t, in_main("for &v, &i in s do f()"), 2, 10, "expected a name after `,`, got `&`")
+	expect_message(t, in_main("for v, 5 in s do f()"), 2, 9, "expected a name after `,`, got `5`")
+	expect_message(t, in_main("for n := 3, v, &i in s do f()"), 2, 17, "expected a name after `,`, got `&`")
+	expect_message(t, in_main("for n: int, v, &i in s do f()"), 2, 17, "expected a name after `,`, got `&`")
+	expect_message(t, in_main("for &5 in s do f()"), 2, 7, "expected a name after `&`, got `5`")
+	expect_message(t, in_main("for &v do f()"), 2, 9, "expected `in` after `v`, got `do`")
+	expect_message(t, in_main("for v, i do f()"), 2, 11, "expected `in` after `i`, got `do`")
+	expect_message(t, in_main("for &i in 0..<10 do f()"), 2, 12, "expected a slice or a list after `in`, got a range")
+	expect_message(t, in_main("for n := 1, &i in 0..<10 do f()"), 2, 20, "expected a slice or a list after `in`, got a range")
+}
+
+@(test)
 setup_declarations :: proc(t: ^testing.T) {
 	// Trees: the setup comes first inside the `if` or `for`.
 	expect_ast(t, in_main_lines("if x := f(), x > 10", "\tg(x)", "else", "\th()", ";"),
