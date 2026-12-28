@@ -74,6 +74,8 @@ Helper :: enum u8 {
 	F32_Text, F64_Text,                 // decimals in the shortest exact form
 	Str,                                // a null string as "", before comparing
 	Quote,                              // a string in quotes, with escapes, inside a printed struct
+	Rune,                               // a number as the rune it stands for, which must be a real character
+	Rune_Value, Rune_Text, Rune_Quote,  // a rune as a number, as text, and in quotes inside a printed struct
 }
 
 // emit_program writes IL for a whole program: its packages, dependencies
@@ -536,6 +538,11 @@ il_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	return il_kind_type(e, t)
 }
 
+// RUNE is the .NET type of a `rune`. NEW_RUNE makes one from its number,
+// which must already be known to be a real character.
+RUNE :: "valuetype [System.Runtime]System.Text.Rune"
+NEW_RUNE :: "newobj instance void " + RUNE + "::.ctor(int32)"
+
 // il_kind_type is the IL type for a type's kind: for a distinct number or
 // string, the type of the value inside it.
 il_kind_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
@@ -553,6 +560,7 @@ il_kind_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	case .F64:    return "float64"
 	case .Bool:   return "bool"
 	case .String: return "string"
+	case .Rune:   return RUNE
 	case .Struct: return fmt.aprintf("valuetype %s", type_name(e, t), allocator = e.allocator)
 	case .Pointer: return "object" // a boxed struct (NIDO_DESIGN.md, ".NET interop")
 	}
@@ -802,18 +810,12 @@ write_compound :: proc(e: ^Emitter, s: ^ast.Assign_Stmt) {
 			write_variable_address(e, entity)
 			op(e, "dup", +1)
 			opf(e, 0, "ldobj %s", il_type(e, entity.type))
-			unwrap(e, entity.type)
-			write_base(e, value)
-			write_binary_op(e, kind, entity.type, value)
-			wrap(e, entity.type)
+			write_compound_op(e, kind, entity.type, value)
 			opf(e, -2, "stobj %s", il_type(e, entity.type))
 			return
 		}
 		write_expr(e, s.targets[0])
-		unwrap(e, entity.type)
-		write_base(e, value)
-		write_binary_op(e, kind, entity.type, value)
-		wrap(e, entity.type)
+		write_compound_op(e, kind, entity.type, value)
 		write_store(e, entity)
 		return
 	}
@@ -825,10 +827,7 @@ write_compound :: proc(e: ^Emitter, s: ^ast.Assign_Stmt) {
 		write_struct_address(e, n.expr)
 		op(e, "dup", +1)
 		opf(e, 0, "ldfld %s", field_ref(e, n))
-		unwrap(e, t)
-		write_base(e, value)
-		write_binary_op(e, kind, t, value)
-		wrap(e, t)
+		write_compound_op(e, kind, t, value)
 		opf(e, -2, "stfld %s", field_ref(e, n))
 	}
 }
@@ -1299,6 +1298,11 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 		if inside {
 			call_helper(e, .Quote) // inside a value, strings are in quotes
 		}
+	case .Rune:
+		call_helper(e, .Rune_Quote if inside else .Rune_Text)
+		if inside {
+			e.helpers += {.Quote} // which it calls
+		}
 	case .Struct:
 		e.texts[t] = true
 		opf(e, 0, "call string %s", text_name(e, t))
@@ -1390,6 +1394,7 @@ constant_text :: proc(e: ^Emitter, value: checker.Constant) -> string {
 	case f64:    panic("emitter: decimals are formatted while running")
 	case bool:   return "true" if v else "false"
 	case string: return v
+	case rune:   return fmt.aprintf("%c", v, allocator = e.allocator)
 	}
 	return ""
 }
@@ -1487,6 +1492,10 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 
 	case ^ast.Binary_Expr:
 		left_type := checker.type_of(e.info, n.left)
+		if left_type.kind == .Rune || checker.type_of(e.info, n.right).kind == .Rune {
+			write_rune_op(e, n)
+			return
+		}
 		#partial switch n.op.kind {
 		case .Cmp_And, .Cmp_Or:
 			write_logical(e, n)
@@ -1751,6 +1760,49 @@ write_binary_op :: proc(e: ^Emitter, kind: lexer.Token_Kind, t: ^checker.Type, r
 	}
 }
 
+// write_rune_op writes an operator with a rune on either side, on the
+// numbers the runes stand for. A result that is a rune again is worked out
+// in 64 bits, where it can't wrap around, and must be a real character.
+write_rune_op :: proc(e: ^Emitter, n: ^ast.Binary_Expr) {
+	gives_rune := checker.type_of(e.info, n).kind == .Rune
+	for side in ([]ast.Expr{n.left, n.right}) {
+		value, is_constant := checker.value_of(e.info, side)
+		if r, is_rune := value.(rune); is_constant && is_rune {
+			opf(e, +1, "ldc.i4 %d", i32(r))
+		} else {
+			write_expr(e, side)
+			if checker.type_of(e.info, side).kind == .Rune {
+				call_helper(e, .Rune_Value)
+			}
+		}
+		if gives_rune {
+			op(e, "conv.i8", 0)
+		}
+	}
+	write_binary_op(e, n.op.kind, checker.t_i64 if gives_rune else checker.t_int, n.right)
+	if gives_rune {
+		call_helper(e, .Rune)
+	}
+}
+
+// write_compound_op works out `x op v` for the compound assignment `x op= v`,
+// with the value of `x`, of type `t`, already on the stack.
+write_compound_op :: proc(e: ^Emitter, kind: lexer.Token_Kind, t: ^checker.Type, value: ast.Expr) {
+	if t.kind == .Rune {
+		call_helper(e, .Rune_Value)
+		op(e, "conv.i8", 0)
+		write_expr(e, value)
+		op(e, "conv.i8", 0)
+		write_binary_op(e, kind, checker.t_i64, value)
+		call_helper(e, .Rune)
+		return
+	}
+	unwrap(e, t)
+	write_base(e, value)
+	write_binary_op(e, kind, t, value)
+	wrap(e, t)
+}
+
 // write_string_comparison compares two strings exactly, by character code
 // (UTF-16 code unit), never by the user's language settings. A string that
 // might be null first becomes "", since Nido treats them as the same.
@@ -1784,9 +1836,25 @@ write_string_comparison :: proc(e: ^Emitter, n: ^ast.Binary_Expr) {
 }
 
 // write_conversion converts the number on the stack from one type to
-// another. A decimal converted to an integer drops its fraction.
+// another. A decimal converted to an integer drops its fraction. It also
+// converts runes to integers and strings, and integers to runes.
 write_conversion :: proc(e: ^Emitter, from, to: ^checker.Type) {
 	if from == to {
+		return
+	}
+	if from.kind == .Rune {
+		if to.kind == .String {
+			call_helper(e, .Rune_Text)
+			return
+		}
+		call_helper(e, .Rune_Value)
+		write_conversion(e, checker.t_int, to)
+		return
+	}
+	if to.kind == .Rune {
+		// A u64 too big for an i64 is no character; .NET reports it.
+		op(e, "conv.ovf.i8.un" if from.kind == .U64 else "conv.u8" if checker.is_unsigned(from) else "conv.i8", 0)
+		call_helper(e, .Rune)
 		return
 	}
 	if checker.is_float(to) {
@@ -1855,6 +1923,9 @@ write_constant :: proc(e: ^Emitter, value: checker.Constant, t: ^checker.Type, i
 			opf(e, +1, "ldc.r8 float64(0x%016X)", transmute(u64)v)
 		}
 	case bool:   op(e, "ldc.i4 1" if v else "ldc.i4 0", +1)
+	case rune:
+		opf(e, +1, "ldc.i4 %d", i32(v))
+		op(e, NEW_RUNE, 0)
 	case string: op(e, strings.concatenate({"ldstr ", il_string_literal(v, e.allocator)}, e.allocator), +1)
 	}
 }
@@ -1868,6 +1939,9 @@ write_zero :: proc(e: ^Emitter, t: ^checker.Type) {
 	case .F32:                 op(e, "ldc.r4 0.0", +1)
 	case .F64:                 op(e, "ldc.r8 0.0", +1)
 	case .String, .Pointer:    op(e, "ldnull", +1)
+	case .Rune:
+		op(e, "ldc.i4 0", +1)
+		op(e, NEW_RUNE, 0)
 	case:                      op(e, "ldc.i4 0", +1)
 	}
 }
@@ -1895,6 +1969,10 @@ helper_info :: proc(h: Helper) -> Helper_Info {
 	case .F64_Text: return {"__f64_text", "string '%s'::'__f64_text'(float64)", 1}
 	case .Str:      return {"__str", "string '%s'::'__str'(string)", 1}
 	case .Quote:    return {"__quote", "string '%s'::'__quote'(string)", 1}
+	case .Rune:       return {"__rune", RUNE + " '%s'::'__rune'(int64)", 1}
+	case .Rune_Value: return {"__rune_value", "int32 '%s'::'__rune_value'(" + RUNE + ")", 1}
+	case .Rune_Text:  return {"__rune_text", "string '%s'::'__rune_text'(" + RUNE + ")", 1}
+	case .Rune_Quote: return {"__rune_quote", "string '%s'::'__rune_quote'(" + RUNE + ")", 1}
 	}
 	return {}
 }
@@ -1983,6 +2061,39 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		strings.write_string(b, "  L8:\n    ldloc 1\n    ldc.i4 1\n    add\n    stloc 1\n    br L0\n")
 		fmt.sbprintf(b, "  L9:\n    ldloc 0\n    ldc.i4 34\n    %s\n    callvirt instance string [System.Runtime]System.Object::ToString()\n    ret\n  }}\n", APPEND_CHAR)
 
+	case .Rune:
+		// Only a real character: from 0 to 0x10FFFF, outside the gap for
+		// UTF-16's surrogates.
+		strings.write_string(b, "  .method assembly static " + RUNE + " '__rune'(int64 n) cil managed\n  {\n    .maxstack 8\n")
+		strings.write_string(b, "    ldarg.0\n    ldc.i8 0\n    blt L0\n    ldarg.0\n    ldc.i8 0x10FFFF\n    bgt L0\n")
+		strings.write_string(b, "    ldarg.0\n    conv.i4\n    call bool " + RUNE + "::IsValid(int32)\n    brfalse L0\n")
+		strings.write_string(b, "    ldarg.0\n    conv.i4\n    " + NEW_RUNE + "\n    ret\n")
+		strings.write_string(b, "  L0:\n    ldstr \"`\"\n    ldarga 0\n    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()\n")
+		strings.write_string(b, "    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)\n    ldstr \"` doesn't fit in `rune`\"\n")
+		strings.write_string(b, "    call string [System.Runtime]System.String::Concat(string, string, string)\n    newobj instance void [System.Runtime]System.OverflowException::.ctor(string)\n    throw\n  }\n")
+
+	case .Rune_Value:
+		strings.write_string(b, "  .method assembly static int32 '__rune_value'(" + RUNE + " r) cil managed\n  {\n    .maxstack 8\n")
+		strings.write_string(b, "    ldarga 0\n    call instance int32 " + RUNE + "::get_Value()\n    ret\n  }\n")
+
+	case .Rune_Text:
+		strings.write_string(b, "  .method assembly static string '__rune_text'(" + RUNE + " r) cil managed\n  {\n    .maxstack 8\n")
+		strings.write_string(b, "    ldarga 0\n    call instance string " + RUNE + "::ToString()\n    ret\n  }\n")
+
+	case .Rune_Quote:
+		// As a rune literal, with a string's escapes, except that `'` has one
+		// and `"` doesn't.
+		quote := fmt.aprintf(helper_info(.Quote).signature, e.name, allocator = e.allocator)
+		strings.write_string(b, "  .method assembly static string '__rune_quote'(" + RUNE + " r) cil managed\n  {\n    .maxstack 8\n    .locals init (string)\n")
+		for special in ([]rune{'\'', '"'}) {
+			text := `'\''` if special == '\'' else `'"'`
+			label := 0 if special == '\'' else 1
+			fmt.sbprintf(b, "    ldarga 0\n    call instance int32 %s::get_Value()\n    ldc.i4 %d\n    bne.un L%d\n    ldstr %s\n    ret\n  L%d:\n", RUNE, i32(special), label, il_string_literal(text, e.allocator), label)
+		}
+		fmt.sbprintf(b, "    ldarga 0\n    call instance string %s::ToString()\n    call %s\n    stloc 0\n", RUNE, quote)
+		strings.write_string(b, "    ldstr \"'\"\n    ldloc 0\n    ldc.i4 1\n    ldloc 0\n    callvirt instance int32 [System.Runtime]System.String::get_Length()\n    ldc.i4 2\n    sub\n")
+		strings.write_string(b, "    callvirt instance string [System.Runtime]System.String::Substring(int32, int32)\n    ldstr \"'\"\n    call string [System.Runtime]System.String::Concat(string, string, string)\n    ret\n  }\n")
+
 	case .F32_Text, .F64_Text:
 		// .NET's shortest exact form with the invariant culture, with `e` for
 		// the exponent and Go's names for infinity and NaN
@@ -2031,6 +2142,9 @@ write_equals :: proc(e: ^Emitter, t: ^checker.Type) {
 			fmt.sbprintf(b, "    ldarga 0\n    ldfld %s\n    call %s\n", ref, str)
 			fmt.sbprintf(b, "    ldarga 1\n    ldfld %s\n    call %s\n", ref, str)
 			strings.write_string(b, "    call bool [System.Runtime]System.String::op_Equality(string, string)\n    brfalse L0\n")
+		case .Rune:
+			fmt.sbprintf(b, "    ldarga 0\n    ldfld %s\n    ldarga 1\n    ldfld %s\n", ref, ref)
+			strings.write_string(b, "    call bool " + RUNE + "::op_Equality(" + RUNE + ", " + RUNE + ")\n    brfalse L0\n")
 		case .Struct:
 			fmt.sbprintf(b, "    ldarga 0\n    ldfld %s\n    ldarga 1\n    ldfld %s\n", ref, ref)
 			fmt.sbprintf(b, "    call bool %s\n    brfalse L0\n", equals_name(e, f.type))

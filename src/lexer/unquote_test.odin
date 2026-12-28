@@ -60,3 +60,22 @@ unquote_rejects_unquoted_text :: proc(t: ^testing.T) {
 	expect_unquote_fails(t, "`abc")
 	expect_unquote_fails(t, `"`)
 }
+
+@(test)
+unquote_runes :: proc(t: ^testing.T) {
+	Case :: struct {
+		text: string,
+		want: rune,
+	}
+	for c in ([]Case{
+		{`'a'`, 'a'}, {`'é'`, 'é'}, {`'😀'`, '😀'}, {`'"'`, '"'}, {`'\''`, '\''}, {`'\\'`, '\\'}, {`'\n'`, '\n'}, {`'\0'`, 0},
+		{`'\x41'`, 'A'}, {`'\u00e9'`, 'é'}, {`'\U0001F600'`, '😀'},
+	}) {
+		got, ok := unquote_rune(c.text)
+		testing.expectf(t, ok && got == c.want, "%s: got %v, %v", c.text, got, ok)
+	}
+	for text in ([]string{`''`, `'ab'`, `'a`, `"a"`, `'\uD800'`}) {
+		_, ok := unquote_rune(text)
+		testing.expectf(t, !ok, "%s: should be malformed", text)
+	}
+}

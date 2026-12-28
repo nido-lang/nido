@@ -1,6 +1,8 @@
 package lexer
 
+import "core:mem"
 import "core:strings"
+import "core:unicode/utf8"
 
 // unquote_string turns the text of a String or Raw_String token into the
 // string it stands for: quotes removed and escapes processed. The lexer has
@@ -24,6 +26,24 @@ unquote_string :: proc(text: string, allocator := context.allocator) -> (value: 
 		return unquote_interpreted(body, allocator)
 	}
 	return "", false
+}
+
+// unquote_rune turns the text of a Rune token, such as `'a'` or `'\n'`, into
+// the character it stands for.
+unquote_rune :: proc(text: string) -> (value: rune, ok: bool) {
+	if len(text) < 3 || text[0] != '\'' || text[len(text) - 1] != '\'' {
+		return 0, false
+	}
+	buf: [16]u8 // room for the longest escape, which only gets shorter
+	arena: mem.Arena
+	mem.arena_init(&arena, buf[:])
+	body: string
+	body, ok = unquote_interpreted(text[1:len(text) - 1], mem.arena_allocator(&arena))
+	if !ok {
+		return 0, false
+	}
+	r, size := utf8.decode_rune_in_string(body)
+	return r, size == len(body)
 }
 
 // unquote_raw returns a raw string's body without carriage returns.

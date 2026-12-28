@@ -36,6 +36,7 @@ Type_Kind :: enum u8 {
 	F32, F64,
 	Bool,
 	String,
+	Rune,
 	Zero, // `zero` before its surroundings give it a type; it has none of its own
 	Tuple, // the results of a proc with several, such as `(int, string)`
 	Struct,
@@ -149,6 +150,7 @@ identical :: proc(a, b: ^Type) -> bool {
 @(rodata) t_f64_value           := Type{kind = .F64, name = "f64"}
 @(rodata) t_bool_value          := Type{kind = .Bool, name = "bool"}
 @(rodata) t_string_value        := Type{kind = .String, name = "string"}
+@(rodata) t_rune_value          := Type{kind = .Rune, name = "rune"}
 @(rodata) t_zero_value          := Type{kind = .Zero, name = "zero"}
 
 t_invalid       := &t_invalid_value
@@ -166,6 +168,7 @@ t_f32           := &t_f32_value
 t_f64           := &t_f64_value
 t_bool          := &t_bool_value
 t_string        := &t_string_value
+t_rune          := &t_rune_value
 t_zero          := &t_zero_value
 
 ZERO_HAS_NO_TYPE :: "`zero` has no type of its own, and nothing here gives it one"
@@ -262,12 +265,13 @@ a_type :: proc(c: ^Checker, t: ^Type) -> string {
 }
 
 // A constant's value: integers are kept with room beyond 64 bits so range
-// checks can't overflow; strings are already unquoted.
+// checks can't overflow; strings and runes are already unquoted.
 Constant :: union {
 	i128,
 	f64,
 	bool,
 	string,
+	rune,
 }
 
 // --- Names ------------------------------------------------------------------
@@ -651,7 +655,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	for b in ([]Builtin_Type{
 		{"int", t_int}, {"i8", t_i8}, {"i16", t_i16}, {"i32", t_i32}, {"i64", t_i64},
 		{"uint", t_uint}, {"u8", t_u8}, {"u16", t_u16}, {"u32", t_u32}, {"u64", t_u64},
-		{"f32", t_f32}, {"f64", t_f64}, {"bool", t_bool}, {"string", t_string},
+		{"f32", t_f32}, {"f64", t_f64}, {"bool", t_bool}, {"string", t_string}, {"rune", t_rune},
 	}) {
 		declare(&c, c.universe, new_entity(&c, .Type, b.name, {}, b.type))
 	}
@@ -2266,6 +2270,12 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 		// `x += v` is checked as `x + v`, which must give the target's type.
 		op := a.op
 		op.kind = compound_base(a.op.kind)
+		if (op.kind == .Add || op.kind == .Sub) && (tt.kind == .Rune && !is_number(vt) && vt != t_zero || is_number(tt) && vt.kind == .Rune) {
+			// `r - 'a'` is an `int`, so only an `int` can be added to a
+			// rune or taken from it in place.
+			errorf(c, ast.expr_pos(value), "expected %s on the right of `%s`, got %s", a_type(c, t_int if tt.kind == .Rune else tt), a.op.text, a_type(c, vt))
+			continue
+		}
 		result := check_binary_types(c, op.kind, a.op.text, target, tt, value, vt)
 		if result != t_invalid && result != tt {
 			errorf(c, ast.expr_pos(value), "expected %s, got %s", a_type(c, tt), a_type(c, result))
@@ -2768,6 +2778,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 	case .Untyped_Float, .F32, .F64: value = f64(0)
 	case .Bool:                      value = false
 	case .String:                    value = ""
+	case .Rune:                      value = rune(0)
 	case .Zero:
 		report_no_type(c, e)
 		return t_invalid
@@ -2793,7 +2804,7 @@ convert_value :: proc(c: ^Checker, e: ast.Expr, value: Constant, to: ^Type, trun
 		switch x in value {
 		case i128:   v = f64(x)
 		case f64:    v = x
-		case bool, string:
+		case bool, string, rune:
 			return nil, false
 		}
 		if to.kind == .F32 {
@@ -2822,6 +2833,8 @@ convert_value :: proc(c: ^Checker, e: ast.Expr, value: Constant, to: ^Type, trun
 		}
 		// Through u64 or i64, which hold these values exactly.
 		n = i128(u64(whole)) if whole >= 9223372036854775808.0 else i128(i64(whole))
+	case rune:
+		n = i128(x) // only in a conversion such as `int('a')`
 	case bool, string:
 		return nil, false
 	}
@@ -2844,6 +2857,7 @@ fits :: proc(t: ^Type, v: i128) -> bool {
 	case .U16:         return 0 <= v && v <= i128(max(u16))
 	case .U32:         return 0 <= v && v <= i128(max(u32))
 	case .U64:         return 0 <= v && v <= i128(max(u64))
+	case .Rune:        return 0 <= v && v <= 0x10FFFF && !(0xD800 <= v && v <= 0xDFFF) // a real character
 	}
 	return false
 }
@@ -2859,6 +2873,7 @@ describe_constant :: proc(c: ^Checker, e: ast.Expr, value: Constant) -> string {
 	case f64:    return fmt.aprintf("%v", v, allocator = c.allocator)
 	case bool:   return "true" if v else "false"
 	case string: return v
+	case rune:   return fmt.aprintf("'%c'", v, allocator = c.allocator)
 	}
 	return "?"
 }
@@ -3209,6 +3224,15 @@ check_literal :: proc(c: ^Checker, lit: ^ast.Basic_Lit) -> ^Type {
 		c.info.values[lit] = value
 		return t_string
 
+	case .Rune:
+		value, ok := lexer.unquote_rune(lit.text)
+		if !ok {
+			error_at(c, lit.pos, "malformed rune literal")
+			return t_invalid
+		}
+		c.info.values[lit] = value
+		return t_rune
+
 	case .UTF8_String:
 		error_at(c, lit.pos, "`u8` strings are not supported in this version of Nido")
 	case:
@@ -3217,9 +3241,9 @@ check_literal :: proc(c: ^Checker, lit: ^ast.Basic_Lit) -> ^Type {
 	return t_invalid
 }
 
-// check_conversion checks a conversion such as `f64(x)` or `int(d)` between
-// number types, and works out the value if it converts a constant. A decimal
-// converted to an integer drops its fraction, rounding toward zero.
+// check_conversion checks a conversion such as `f64(x)`, `int(d)`, `rune(n)`
+// or `string(r)`, and works out the value if it converts a constant. A
+// decimal converted to an integer drops its fraction, rounding toward zero.
 check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^Type) -> ^Type {
 	if len(call.args) != 1 {
 		errorf(c, call.pos, "a conversion to `%s` takes exactly one value", name)
@@ -3234,16 +3258,35 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 		report_no_type(c, arg)
 		return t_invalid
 	}
-	// Strings convert to strings, and a struct to the structs made from the
+	// Strings and runes convert to strings, and a struct to the structs made from the
 	// same one, by `distinct`, at any depth.
 	switch {
 	case to.kind == .String:
-		if from.kind != .String {
-			errorf(c, ast.expr_pos(arg), "expected a string to convert to `%s`, got %s", name, a_type(c, from))
+		if from.kind != .String && from.kind != .Rune {
+			errorf(c, ast.expr_pos(arg), "expected a string or a rune to convert to `%s`, got %s", name, a_type(c, from))
 			return t_invalid
 		}
 		if v, is_constant := value_of(c.info, arg); is_constant {
+			if r, is_rune := v.(rune); is_rune {
+				b := strings.builder_make(c.allocator)
+				strings.write_rune(&b, r)
+				v = strings.to_string(b)
+			}
 			c.info.values[call] = v
+		}
+		c.info.calls[call] = to
+		return to
+	case to.kind == .Rune:
+		if !is_integer(from) && from.kind != .Rune {
+			errorf(c, ast.expr_pos(arg), "expected an integer to convert to `%s`, got %s", name, a_type(c, from))
+			return t_invalid
+		}
+		if v, is_constant := value_of(c.info, arg); is_constant {
+			converted, ok := convert_value(c, arg, v, to)
+			if !ok {
+				return t_invalid
+			}
+			c.info.values[call] = rune(converted.(i128))
 		}
 		c.info.calls[call] = to
 		return to
@@ -3255,7 +3298,7 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 		c.info.calls[call] = to
 		return to
 	}
-	if !is_number(from) || !is_number(to) {
+	if !(is_number(from) || from.kind == .Rune && is_integer(to)) || !is_number(to) {
 		errorf(c, ast.expr_pos(arg), "expected a number to convert to `%s`, got %s", name, a_type(c, from))
 		return t_invalid
 	}
@@ -3400,6 +3443,13 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		}
 	}
 
+	if lt.kind == .Rune || rt.kind == .Rune {
+		#partial switch kind {
+		case .Add, .Sub, .Cmp_Eq, .Not_Eq, .Lt, .Lt_Eq, .Gt, .Gt_Eq:
+			return check_rune_types(c, kind, op_text, left, lt, right, rt)
+		}
+	}
+
 	require_number :: proc(c: ^Checker, e: ast.Expr, t: ^Type, side, op: string) -> bool {
 		if !is_number(t) {
 			errorf(c, ast.expr_pos(e), "expected a number on the %s of `%s`, got %s", side, op, a_type(c, t))
@@ -3515,6 +3565,49 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 	return t_invalid
 }
 
+// check_rune_types is check_binary_types for `+`, `-` and comparisons with a
+// rune on either side. Runes are characters, not numbers: two of them give
+// how far apart they are, an `int`, and a rune and an `int` the rune that
+// many characters along (NIDO_DESIGN.md, "Strings").
+check_rune_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string, left: ast.Expr, lt: ^Type, right: ast.Expr, rt: ^Type) -> ^Type {
+	// expect_int requires the other side of a rune to be an `int`.
+	expect_int :: proc(c: ^Checker, e: ast.Expr, t: ^Type, side, op: string) -> ^Type {
+		if is_untyped(t) {
+			return t_rune if convert_constant(c, e, t_int) != t_invalid else t_invalid
+		}
+		if t != t_int {
+			errorf(c, ast.expr_pos(e), "expected an `int` on the %s of `%s`, got %s", side, op, a_type(c, t))
+			return t_invalid
+		}
+		return t_rune
+	}
+
+	#partial switch kind {
+	case .Add:
+		if lt.kind == .Rune {
+			return expect_int(c, right, rt, "right", op_text)
+		}
+		return expect_int(c, left, lt, "left", op_text)
+	case .Sub:
+		switch {
+		case lt.kind != .Rune:
+			errorf(c, ast.expr_pos(left), "expected a `rune` on the left of `%s`, got %s", op_text, a_type(c, lt))
+			return t_invalid
+		case rt.kind == .Rune:
+			return t_int
+		case is_untyped(rt) || rt == t_int:
+			return expect_int(c, right, rt, "right", op_text)
+		}
+		errorf(c, ast.expr_pos(right), "expected an `int` or a `rune` on the right of `%s`, got %s", op_text, a_type(c, rt))
+		return t_invalid
+	}
+	if lt != rt {
+		errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op_text, a_type(c, rt))
+		return t_invalid
+	}
+	return t_bool
+}
+
 // common_number is the type of an operation on two numbers: an untyped
 // constant takes the other side's type, and two untyped constants give an
 // untyped decimal if either is one.
@@ -3553,6 +3646,29 @@ fold_binary :: proc(c: ^Checker, b: ^ast.Binary_Expr, result: ^Type, lv, rv: Con
 		case .Lt_Eq:  c.info.values[b] = compare_utf16(x, y) <= 0
 		case .Gt:     c.info.values[b] = compare_utf16(x, y) > 0
 		case .Gt_Eq:  c.info.values[b] = compare_utf16(x, y) >= 0
+		}
+		return true
+	}
+	left_rune, left_is_rune := lv.(rune)
+	right_rune, right_is_rune := rv.(rune)
+	if left_is_rune || right_is_rune {
+		x := i128(left_rune) if left_is_rune else lv.(i128)
+		y := i128(right_rune) if right_is_rune else rv.(i128)
+		#partial switch b.op.kind {
+		case .Cmp_Eq: c.info.values[b] = x == y
+		case .Not_Eq: c.info.values[b] = x != y
+		case .Lt:     c.info.values[b] = x < y
+		case .Lt_Eq:  c.info.values[b] = x <= y
+		case .Gt:     c.info.values[b] = x > y
+		case .Gt_Eq:  c.info.values[b] = x >= y
+		case .Add, .Sub:
+			value := x + y if b.op.kind == .Add else x - y
+			if !record_int(c, b, result, value, b.op) {
+				return false
+			}
+			if result.kind == .Rune {
+				c.info.values[b] = rune(value)
+			}
 		}
 		return true
 	}

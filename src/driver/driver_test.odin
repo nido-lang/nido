@@ -1431,6 +1431,90 @@ division_by_zero_panics :: proc(t: ^testing.T) {
 	testing.expectf(t, strings.has_prefix(stderr, "panic: System.DivideByZeroException"), "stderr %q", stderr)
 }
 
+// --- Runes (milestone 7a) ---------------------------------------------------
+
+@(test)
+build_and_run_runes :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	src := `import "core:fmt"
+
+const First := 'a'
+Letter := 'x'
+
+Key :: struct
+	letter: rune
+	size:   int
+;
+
+Main :: proc()
+	r := 'k'
+	n := 3
+	fmt.Println(r, r + n, n + r, r - n, r - First, 'c' - 'a')
+	fmt.Println(shift('a', n), shift('Y', n), shift('é', n), shift('y', 26 - n))
+	r += n
+	r -= 1
+	Letter += 1
+	fmt.Println(r, Letter, 'm', "text", 5)
+	bump(&r)
+	fmt.Println(r, r == 'n', r != 'n', r < 'z', r <= 'n', r > 'z', r >= 'o', First < 'b')
+	k := Key{'q', 2}
+	k.letter += n
+	fmt.Println(k, k == Key{'t', 2}, k == Key{'u', 2}, k == zero)
+	fmt.Println(Key{'\'', 1}, Key{'"', 1}, Key{'\n', 1}, Key{'\\', 1}, Key{'\x01', 1}, Key{'😀', 1})
+	fmt.Println(int(r), u8(r), i64('é'), int('😀'), rune(n + 62), rune(u8(66)), rune(i64(0x1F600)))
+	fmt.Println(string(r) + "!", string('😀'), string(r) == "n", 'a' < r ? 'y' : 'n')
+	z: rune
+	fmt.Println(int(z), z == '\0')
+;
+
+bump :: proc(r: &rune)
+	r += 1
+;
+
+shift :: func(r: rune, by: int) -> rune
+	if r >= 'a' && r <= 'z'
+		return 'a' + (r - 'a' + by) % 26
+	;
+	if r >= 'A' && r <= 'Z'
+		return 'A' + (r - 'A' + by) % 26
+	;
+	return r
+;
+`
+	expect_output(t, {{"main.nido", src}}, `k n n h 10 2
+d B é v
+m y m text 5
+n true false true true false false true
+Key{letter = 't', size = 2} true false false
+Key{letter = '\'', size = 1} Key{letter = '"', size = 1} Key{letter = '\n', size = 1} Key{letter = '\\', size = 1} Key{letter = '\x01', size = 1} Key{letter = '😀', size = 1}
+110 110 233 128512 A B 😀
+n! 😀 true y
+0 true
+`)
+}
+
+@(test)
+a_bad_rune_panics :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	Case :: struct {
+		value, want: string,
+	}
+	for c in ([]Case{
+		{"'a' - n", "`-199903` doesn't fit in `rune`"},
+		{"r + n * 10", "`2000097` doesn't fit in `rune`"},
+		{"rune(n * 10)", "`2000000` doesn't fit in `rune`"},
+		{"rune(n - 144704)", "`55296` doesn't fit in `rune`"},
+		{"r + 2147483647", "`2147483744` doesn't fit in `rune`"},
+	}) {
+		src := strings.concatenate({"import \"core:fmt\"\nMain :: proc()\n\tn := 200000\n\tr := 'a'\n\tfmt.Println(n, r)\n\tfmt.Println(", c.value, ")\n;\n"}, context.temp_allocator)
+		_, stderr, code, ok := run_program(t, src)
+		if ok {
+			want := strings.concatenate({"panic: System.OverflowException: ", c.want}, context.temp_allocator)
+			testing.expectf(t, code == 2 && strings.has_prefix(stderr, want), "%s: exit code %d, stderr %q", c.value, code, stderr)
+		}
+	}
+}
+
 // --- Several files ----------------------------------------------------------
 
 // expect_problems checks a program of several files and compares every

@@ -1261,7 +1261,7 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 	case .Self:
 		// `self` is a name the checker declares in each method.
 		expr = parse_ident(p)
-	case .Int, .Float, .String, .Raw_String, .UTF8_String, .True, .False, .Zero, .Nil:
+	case .Int, .Float, .Rune, .String, .Raw_String, .UTF8_String, .True, .False, .Zero, .Nil:
 		expr = parse_basic_lit(p)
 	case .New:
 		n := parse_new_expr(p)

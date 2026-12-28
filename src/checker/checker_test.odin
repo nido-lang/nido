@@ -1414,7 +1414,7 @@ distinct_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("m := Mine{}\n\tp: Player = m", DISTINCT), 4, 14, "expected a `Player`, got a `Mine`")
 	expect_message(t, with_procs("m := Mine{}\n\tfmt.Println(m == Player{})", DISTINCT), 4, 19, "expected a `Mine` on the right of `==`, got a `Player`")
 	// Conversions.
-	expect_message(t, with_procs("x := Name(5)", DISTINCT), 3, 12, "expected a string to convert to `Name`, got an `int`")
+	expect_message(t, with_procs("x := Name(5)", DISTINCT), 3, 12, "expected a string or a rune to convert to `Name`, got an `int`")
 	expect_message(t, with_procs("x := HP(\"5\")", DISTINCT), 3, 10, "expected a number to convert to `HP`, got a `string`")
 	expect_message(t, with_procs("x := Mine(5)", DISTINCT), 3, 12, "expected a `Player` to convert to `Mine`, got an `int`")
 	expect_message(t, with_procs("x := Mine(Pos{})", DISTINCT + "Pos :: struct\n;\n"), 3, 12, "expected a `Player` to convert to `Mine`, got a `Pos`")
@@ -1510,4 +1510,49 @@ hidden_built_in_types :: proc(t: ^testing.T) {
 	expect_warnings(t, "P :: struct\n\tint: i64\n;\nP.bool :: proc()\n;\nMain :: proc()\n;", {})
 	// It explains the error it causes.
 	expect_warnings(t, with_procs("int := 5\n\tx: int = int", ""), {"3:2 " + HIDES}, with_errors = true)
+}
+
+// --- Runes (milestone 7a) ---------------------------------------------------
+
+@(test)
+runes :: proc(t: ^testing.T) {
+	// A rune is a character: runes give their distance, and a rune and an
+	// `int` a rune further along.
+	expect_ok(t, with_procs("r := 'a'\n\tn := 3\n\tb: rune = r + n\n\tb = n + r\n\tb = r - n\n\td: int = b - r\n\tr += 1\n\tr -= n\n\tn += r - 'a'\n\tz: rune\n\tz = zero\n\tfmt.Println(b, d, z == zero, r < 'z', r == b, 'a' + (r - 'a' + n) % 26)", ""))
+	expect_ok(t, with_procs("n: i64 = 97\n\tr := rune(n)\n\tfmt.Println(int(r), u8(r), i64(r), rune(r), string(r), string('x') + \"y\", rune(65))", ""))
+	expect_ok(t, with_procs("fmt.Println(First, Last - First, shift('b', 1))", "const First := 'a'\nconst Last: rune = 'z'\nshift :: func(r: rune, by: int) -> rune => r + by\n"))
+
+	expect_message(t, with_procs("r := 'a' + 'b'", ""), 3, 13, "expected an `int` on the right of `+`, got a `rune`")
+	expect_message(t, with_procs("r := 'a'\n\tn: i64 = 1\n\tr = r + n", ""), 5, 10, "expected an `int` on the right of `+`, got an `i64`")
+	expect_message(t, with_procs("r := 'a' + 1.5", ""), 3, 13, "expected an `int`, got the decimal `1.5`")
+	expect_message(t, with_procs("r := 'a' + \"b\"", ""), 3, 13, "expected an `int` on the right of `+`, got a `string`")
+	expect_message(t, with_procs("r := \"b\" + 'a'", ""), 3, 13, "expected a `string` on the right of `+`, got a `rune`")
+	expect_message(t, with_procs("r := true + 'a'", ""), 3, 7, "expected an `int` on the left of `+`, got a `bool`")
+	expect_message(t, with_procs("r := 5 - 'a'", ""), 3, 7, "expected a `rune` on the left of `-`, got an `int`")
+	expect_message(t, with_procs("r := 'a' - \"b\"", ""), 3, 13, "expected an `int` or a `rune` on the right of `-`, got a `string`")
+	expect_message(t, with_procs("r := 'a' * 2", ""), 3, 7, "expected a number on the left of `*`, got a `rune`")
+	expect_message(t, with_procs("r := 2 * 'a'", ""), 3, 11, "expected a number on the right of `*`, got a `rune`")
+	expect_message(t, with_procs("r := -'a'", ""), 3, 8, "expected a number after `-`, got a `rune`")
+	expect_message(t, with_procs("b := 'a' == 97", ""), 3, 14, "expected a `rune` on the right of `==`, got an `int`")
+	expect_message(t, with_procs("b := 97 < 'a'", ""), 3, 12, "expected an `int` on the right of `<`, got a `rune`")
+	expect_message(t, with_procs("r: rune = 97", ""), 3, 12, "expected a `rune`, got an `int`")
+	expect_message(t, with_procs("n: int = 'a'", ""), 3, 11, "expected an `int`, got a `rune`")
+	expect_message(t, with_procs("r := 'a'\n\tr -= 'b'", ""), 4, 7, "expected an `int` on the right of `-=`, got a `rune`")
+	expect_message(t, with_procs("n := 5\n\tn += 'b'", ""), 4, 7, "expected an `int` on the right of `+=`, got a `rune`")
+	expect_message(t, with_procs("r := 'a'\n\tr += \"b\"", ""), 4, 7, "expected an `int` on the right of `+=`, got a `string`")
+
+	// Every rune is a real character.
+	expect_message(t, with_procs("r := 'a' - 200", ""), 3, 7, "`-103` doesn't fit in `rune`")
+	expect_message(t, with_procs("r := rune(5000000)", ""), 3, 12, "`5000000` doesn't fit in `rune`")
+	expect_message(t, with_procs("r := rune(0xD800)", ""), 3, 12, "`0xD800` doesn't fit in `rune`")
+	expect_message(t, with_procs("n := u8('😀')", ""), 3, 10, "`'😀'` doesn't fit in `u8`")
+
+	expect_message(t, with_procs("r := rune(\"a\")", ""), 3, 12, "expected an integer to convert to `rune`, got a `string`")
+	expect_message(t, with_procs("r := rune(65.0)", ""), 3, 12, "expected an integer to convert to `rune`, got an `f64`")
+	expect_message(t, with_procs("d := f64('a')", ""), 3, 11, "expected a number to convert to `f64`, got a `rune`")
+	expect_message(t, with_procs("s := string(65)", ""), 3, 14, "expected a string or a rune to convert to `string`, got an `int`")
+
+	expect_message(t, with_procs("for r in 'a'..='z'\n\t;", ""), 3, 11, "expected an integer at the start of the range, got a `rune`")
+	expect_message(t, with_procs("", "Letter as distinct rune\n"), 5, 20, "expected a number type, `string` or a struct after `distinct`, got the type `rune`")
+	expect_message(t, with_procs("r := \"a\" == 'a'", ""), 3, 14, "expected a `string` on the right of `==`, got a `rune`")
 }
