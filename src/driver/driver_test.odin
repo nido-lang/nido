@@ -1769,6 +1769,47 @@ Node{id = 2, kids = [Node{id = 1, kids = [Node{id = 2, kids = [...]}]}, Node{id 
 }
 
 @(test)
+build_and_run_slices_in_funcs :: proc(t: ^testing.T) {
+	// A `func` changes only memory it made, so the caller's never changes.
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:fmt"
+sorted :: func(nums: []int) -> []int
+	s := []int(nums)
+	for i in 1..<len(s)
+		for j in i..=1 step -1
+			if s[j] >= s[j - 1] do break
+			s[j], s[j - 1] = s[j - 1], s[j]
+		;
+	;
+	return s
+;
+squares :: func(n: int) -> []int
+	s := make([]int, n)
+	for &x, i in s do x = i * i
+	return s
+;
+backwards :: func(text: string) -> string
+	r := []rune(text)
+	last := len(r) - 1
+	for i in 0..<len(r) / 2 do r[i], r[last - i] = r[last - i], r[i]
+	return string(r)
+;
+evens :: func(nums: []int) -> [*]int
+	out: [*]int
+	for n in nums do if n % 2 == 0 do append(&out, n)
+	for &n in out do n *= 10
+	return out
+;
+Main :: proc()
+	nums := []int{4, 1, 3, 2}
+	fmt.Println(sorted(nums), nums)
+	fmt.Println(squares(4), squares(0), backwards("héllo"))
+	fmt.Println(evens(nums), nums)
+;
+`}}, "[1, 2, 3, 4] [4, 1, 3, 2]\n[0, 1, 4, 9] [] olléh\n[40, 20] [4, 1, 3, 2]\n")
+}
+
+@(test)
 a_bad_rune_panics :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	Case :: struct {

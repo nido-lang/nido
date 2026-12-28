@@ -303,6 +303,8 @@ Entity :: struct {
 	global:    bool,           // a variable declared at the top level, stored in a static field
 	by_ref:    bool,           // a `&` parameter, or the variable of a `for &v` loop: the address of the caller's variable or of the element
 	owned:     bool,           // a `for &v` variable over elements a `func` may change, those of a list it made
+	slice:     ast.Expr,       // a `for &v` variable: the slice whose elements it goes over in a `func`
+	not_made:  bool,           // a local variable that got a slice its proc may not have made
 	is_self:   bool,           // a method's `self`: the address of its value, in argument 0
 	local:     int,            // a variable: its index among its proc's locals, or a parameter's among the parameters
 	decl:      ^ast.Var_Decl,  // variables and constants declared in the source
@@ -594,6 +596,7 @@ Checker :: struct {
 	package_scope: ^Scope,       // the top level of the package being checked
 	scope:      ^Scope,          // the scope being checked
 	proc_decl:  ^ast.Proc_Decl,  // the proc being checked, if any
+	slice_changes: [dynamic]Slice_Change, // the elements the `func` being checked changes through its variables
 	loops:      [dynamic]^ast.For_Stmt, // the loops around the statement being checked, outermost first
 	global_decl: ^ast.Var_Decl,  // the global whose value is being checked, if any
 	broken:     map[^ast.For_Stmt]bool, // loops that a `break` leaves
@@ -655,6 +658,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		scopes    = make(map[^ast.Package]^Scope, allocator),
 		imports   = make(map[File_Name]^Entity, allocator),
 		can_be_unused = make([dynamic]^Entity, allocator),
+		slice_changes = make([dynamic]Slice_Change, allocator),
 		pointers  = make(map[^Type]^Type, allocator),
 		refs      = make(map[^Type]^Type, allocator),
 		slices    = make(map[^Type]^Type, allocator),
@@ -1563,8 +1567,15 @@ check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		return
 	}
 	enter_proc(c, d)
+	clear(&c.slice_changes)
 	for stmt in d.body.stmts {
 		check_statement(c, stmt)
+	}
+	// Only now is every value the variables get known.
+	for change in c.slice_changes {
+		if change.var.not_made {
+			report_slice_change(c, change.pos, change.slice)
+		}
 	}
 	if len(d.results) > 0 && !is_terminating_block(c, d.body) {
 		errorf(c, d.body.end, "missing `return` at the end of `%s`", proc_name(c, d))
@@ -1904,6 +1915,7 @@ declare_loop_var :: proc(c: ^Checker, name: ^ast.Ident, t: ^Type) -> ^Entity {
 check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 	elem := t_invalid
 	owned := false
+	slice: ast.Expr
 	t := check_value(c, s.over)
 	switch {
 	case t == t_invalid:
@@ -1912,7 +1924,9 @@ check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 	case sequence_in(t) != nil:
 		elem = sequence_in(t).elem
 		if s.by_ref && t.kind == .List {
-			owned = check_elements_changeable(c, s.over)
+			owned, slice = check_elements_changeable(c, s.over)
+		} else if s.by_ref && t.kind == .Slice {
+			slice = s.over
 		}
 	case s.by_ref:
 		errorf(c, ast.expr_pos(s.over), "expected a slice or a list after `in`, got %s", a_type(c, t))
@@ -1922,7 +1936,7 @@ check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 		errorf(c, ast.expr_pos(s.over), "expected a range, a string, a slice or a list after `in`, got %s", a_type(c, t))
 	}
 	var := declare_loop_var(c, s.var, elem)
-	var.by_ref, var.owned = s.by_ref, owned
+	var.by_ref, var.owned, var.slice = s.by_ref, owned, slice
 	c.info.loop_vars[s] = var
 	if s.index != nil {
 		c.info.loop_indexes[s] = declare_loop_var(c, s.index, t_int)
@@ -1932,12 +1946,14 @@ check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 // check_elements_changeable checks that `for &v` can go over a list: only one
 // that can change, since its elements are part of it. In a `func`, a list it
 // didn't make is fine too, but its elements can only be read, and false is
-// returned.
-check_elements_changeable :: proc(c: ^Checker, list: ast.Expr) -> bool {
+// returned, with the slice the list is reached through, if any.
+check_elements_changeable :: proc(c: ^Checker, list: ast.Expr) -> (owned: bool, slice: ast.Expr) {
 	pos := ast.expr_pos(list)
 	switch why, root := why_unchangeable(c, list); why {
 	case .Changeable:
-		return true
+		return true, nil
+	case .In_Slice:
+		return false, slice_reached(c, list)
 	case .Reported, .In_Func:
 	case .Loop_Var, .Param, .Immutable:
 		errorf(c, pos, "the elements of `%s` can't be changed: `%s` %s", selector_text(c, list), root, unchangeable_text[why])
@@ -1946,7 +1962,7 @@ check_elements_changeable :: proc(c: ^Checker, list: ast.Expr) -> bool {
 	case .Not_Variable:
 		error_at(c, pos, "only the elements of a list in a variable can be changed")
 	}
-	return false
+	return false, nil
 }
 
 check_range_bounds :: proc(c: ^Checker, s: ^ast.For_Stmt) -> ^Type {
@@ -2091,6 +2107,7 @@ check_local_decl :: proc(c: ^Checker, d: ^ast.Var_Decl) {
 		if existing, found := c.scope.names[name.name]; found && may_reuse {
 			c.info.defs[name] = existing
 			if check_changeable(c, name, existing, ":=") && counts_match {
+				note_slice(c, existing, values[i])
 				assign_to(c, values[i], value_types[i], existing.type)
 			}
 			continue
@@ -2103,6 +2120,9 @@ check_local_decl :: proc(c: ^Checker, d: ^ast.Var_Decl) {
 		e := new_entity(c, .Variable, name.name, name.pos, t)
 		e.immutable = d.kind == .Immutable
 		e.decl = d
+		if counts_match && len(values) > 0 {
+			note_slice(c, e, values[i])
+		}
 		locals := &c.info.locals[c.proc_decl]
 		e.local = len(locals)
 		append(locals, e)
@@ -2434,6 +2454,7 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 		#partial switch n in target {
 		case ^ast.Ident:
 			tt = use_variable(c, n, e)
+			note_slice(c, e, value)
 		case ^ast.Selector_Expr:
 			if is_name { // `combat.Hits`
 				tt = use_variable(c, n, e)
@@ -2513,6 +2534,8 @@ check_part_changeable :: proc(c: ^Checker, part, whole: ast.Expr, op_text: strin
 		errorf(c, pos, "`%s` can't be changed: `%s` %s", selector_text(c, part), root, unchangeable_text[why])
 	case .In_Func:
 		errorf(c, pos, "`%s` can't be changed in a `func`", selector_text(c, part))
+	case .In_Slice:
+		return check_slice_change(c, pos, slice_reached(c, whole))
 	case .Call_Result:
 		errorf(c, pos, "%s of a call's result can't be changed", part_kind(part))
 	case .Not_Variable:
@@ -2535,6 +2558,7 @@ Unchangeable :: enum u8 {
 	Param,
 	Immutable,    // declared with `::`
 	In_Func,      // `self` in a `func` method, or what a reference points at in a `func`
+	In_Slice,     // an element of a slice in a `func`, which must have made it
 	Call_Result,
 	Not_Variable, // a literal, a conditional expression and so on
 }
@@ -2545,7 +2569,8 @@ unchangeable_text := [Unchangeable]string {
 	.Loop_Var     = "is a loop variable",
 	.Param        = "is a parameter",
 	.Immutable    = "is declared with `::`",
-	.In_Func = "",
+	.In_Func      = "",
+	.In_Slice     = "",
 	.Call_Result  = "",
 	.Not_Variable = "",
 }
@@ -2567,7 +2592,7 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 		// list's are part of it, as a struct's fields are.
 		if index, is_index := root.(^ast.Index_Expr); is_index {
 			if t := c.info.types[expr_key(index.expr)]; t == nil || t.kind != .List {
-				return .In_Func if in_func(c) else .Changeable, ""
+				return .In_Slice if in_func(c) else .Changeable, ""
 			}
 			root = index.expr
 			continue
@@ -2585,7 +2610,12 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 			return .Reported, name
 		}
 		switch {
-		case entity.is_self || entity.by_ref: return .In_Func if in_func(c) && !entity.owned else .Changeable, name
+		case entity.is_self || entity.by_ref:
+			switch {
+			case !in_func(c) || entity.owned: return .Changeable, name
+			case entity.slice != nil:         return .In_Slice, name
+			}
+			return .In_Func, name
 		case entity.loop_var:  return .Loop_Var, name
 		case entity.param:     return .Param, name
 		case entity.immutable: return .Immutable, name
@@ -2595,6 +2625,82 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 		return .Call_Result, ""
 	}
 	return .Not_Variable, ""
+}
+
+// slice_reached returns the slice through which why_unchangeable found that
+// something is .In_Slice: `s` for `s[0].items[1]`.
+slice_reached :: proc(c: ^Checker, e: ast.Expr) -> ast.Expr {
+	root := e
+	for {
+		if entity := entity_of(c.info, root); entity != nil {
+			return entity.slice
+		}
+		#partial switch n in root {
+		case ^ast.Index_Expr:
+			if t := c.info.types[expr_key(n.expr)]; t == nil || t.kind != .List {
+				return n.expr
+			}
+			root = n.expr
+		case ^ast.Selector_Expr:
+			root = n.expr
+		case:
+			return nil
+		}
+	}
+}
+
+// A Slice_Change is a change a `func` makes to an element of the slice in a
+// local variable.
+Slice_Change :: struct {
+	pos:   lexer.Pos,
+	var:   ^Entity,
+	slice: ast.Expr,
+}
+
+// check_slice_change checks a change a `func` makes to an element of a slice,
+// which it must have made. For a local variable that depends on every value it
+// gets, even later ones, so check_proc finishes the check.
+check_slice_change :: proc(c: ^Checker, pos: lexer.Pos, slice: ast.Expr) -> bool {
+	if e := entity_of(c.info, slice); e != nil && !e.param && !e.global && !e.loop_var && !e.is_self {
+		append(&c.slice_changes, Slice_Change{pos, e, slice})
+		return true
+	}
+	if makes_slice(c, slice) {
+		return true
+	}
+	report_slice_change(c, pos, slice)
+	return false
+}
+
+report_slice_change :: proc(c: ^Checker, pos: lexer.Pos, slice: ast.Expr) {
+	got := fmt.aprintf("`%s`", selector_text(c, slice), allocator = c.allocator)
+	if _, is_call := slice.(^ast.Call_Expr); is_call {
+		got = "a call's result"
+	}
+	errorf(c, pos, "a `func` can only change the elements of a slice it made, got %s", got)
+}
+
+// note_slice notes that a variable gets a value, if it is a slice that may be
+// someone else's.
+note_slice :: proc(c: ^Checker, e: ^Entity, value: ast.Expr) {
+	if e.type != nil && e.type.kind == .Slice && !makes_slice(c, value) {
+		e.not_made = true
+	}
+}
+
+// makes_slice reports whether an expression gives a slice of new memory, or an
+// empty one: a literal, `zero`, `make` or a conversion, which copies.
+makes_slice :: proc(c: ^Checker, e: ast.Expr) -> bool {
+	#partial switch n in e {
+	case ^ast.Basic_Lit, ^ast.Composite_Lit:
+		return true
+	case ^ast.Call_Expr:
+		#partial switch target in c.info.calls[n] {
+		case Builtin: return target == .Make
+		case ^Type:   return true
+		}
+	}
+	return false
 }
 
 // position_text writes a position in brackets for selector_text: a name or a
@@ -2640,6 +2746,9 @@ check_changeable :: proc(c: ^Checker, target: ast.Expr, e: ^Entity, op_text: str
 		if !in_func(c) || e.owned {
 			e.used = true // changing it is seen outside the loop
 			return true
+		}
+		if e.slice != nil {
+			return check_slice_change(c, pos, e.slice)
 		}
 		errorf(c, pos, "`%s` can't be changed in a `func`", name)
 	case e.loop_var:
@@ -2850,9 +2959,14 @@ check_changed_list :: proc(c: ^Checker, arg: ast.Expr, name: string) -> ^Type {
 	case !check_referable(c, value):
 		return nil
 	}
-	if why, _ := why_unchangeable(c, value); why == .In_Func {
+	#partial switch why, _ := why_unchangeable(c, value); why {
+	case .In_Func:
 		errorf(c, ast.expr_pos(value), "`%s` can't be changed in a `func`", selector_text(c, value))
 		return nil
+	case .In_Slice:
+		if !check_slice_change(c, ast.expr_pos(value), slice_reached(c, value)) {
+			return nil
+		}
 	}
 	return t
 }
@@ -2901,7 +3015,7 @@ check_index :: proc(c: ^Checker, n: ^ast.Index_Expr) -> ^Type {
 check_sliceable :: proc(c: ^Checker, list: ast.Expr) -> bool {
 	pos := ast.expr_pos(list)
 	switch why, root := why_unchangeable(c, list); why {
-	case .Changeable, .In_Func: // a `func` can't change elements through it
+	case .Changeable, .In_Func, .In_Slice: // a `func` can't change elements through it
 		return true
 	case .Reported:
 	case .Loop_Var, .Param, .Immutable:
@@ -3030,7 +3144,7 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		case .Loop_Var, .Param, .Immutable:
 			errorf(c, callee.pos, "the `proc` method `%s` can't be called on `%s`: `%s` %s", name, selector_text(c, callee.expr), root, unchangeable_text[why])
 			return false
-		case .In_Func:
+		case .In_Func, .In_Slice:
 			return false // reported above: a `func` can't call a `proc`
 		case .Call_Result:
 			errorf(c, callee.pos, "the `proc` method `%s` can't be called on a call's result", name)
@@ -3151,7 +3265,7 @@ check_referable :: proc(c: ^Checker, x: ast.Expr) -> bool {
 		pos := ast.expr_pos(x)
 		sel, is_sel := x.(^ast.Selector_Expr)
 		switch why, root := why_unchangeable(c, sel.expr if is_sel else x); why {
-		case .Changeable, .In_Func:
+		case .Changeable, .In_Func, .In_Slice:
 			return true
 		case .Reported:
 		case .Loop_Var, .Param, .Immutable:

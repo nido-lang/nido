@@ -1579,8 +1579,8 @@ loops_over_sequences :: proc(t: ^testing.T) {
 	expect_ok(t, with_procs("a :: [*]int{1, 2}\n\tfor x in a do fmt.Println(x)", LOOP_DECLS + "f :: proc(s: [*]int, b: Bag)\n\tfor x in s do fmt.Println(x)\n\tfor x in b.items do fmt.Println(x)\n;\n"))
 	// In a `func`, the elements of a list it made can change, others are only read.
 	expect_ok(t, with_procs("", LOOP_DECLS + "f :: func(s: []int, b: &Bag) -> int\n\ta := [*]int{1, 2}\n\tfor &x in a do x *= 2\n\tn := 0\n\tfor &x in s do n += x\n\tfor &x in b.items do n += x\n\tfor x in a do n += x\n\treturn n\n;\n"))
-	expect_message(t, with_procs("", LOOP_DECLS + "f :: func(s: []int)\n\tfor &x in s do x = 1\n;\n"), 14, 17, "`x` can't be changed in a `func`")
-	expect_message(t, with_procs("", LOOP_DECLS + "f :: func(s: []Bag)\n\tfor &x in s do append(&x.items, 1)\n;\n"), 14, 25, "`x.items` can't be changed in a `func`")
+	expect_message(t, with_procs("", LOOP_DECLS + "f :: func(s: []int)\n\tfor &x in s do x = 1\n;\n"), 14, 17, "a `func` can only change the elements of a slice it made, got `s`")
+	expect_message(t, with_procs("", LOOP_DECLS + "f :: func(s: []Bag)\n\tfor &x in s do append(&x.items, 1)\n;\n"), 14, 25, "a `func` can only change the elements of a slice it made, got `s`")
 }
 
 @(test)
@@ -1597,6 +1597,34 @@ loops_over_sequences_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("for &r in 5 do fmt.Println(r)", LOOP_DECLS), 3, 12, "expected a slice or a list after `in`, got an `int`")
 	expect_message(t, with_procs("for x in Bag{} do fmt.Println(x)", LOOP_DECLS), 3, 11, "expected a range, a string, a slice or a list after `in`, got a `Bag`")
 	expect_message(t, with_procs("", LOOP_DECLS + "f :: proc(s: [*]int)\n\tfor &x in s do x = 1\n;\n"), 14, 12, "the elements of `s` can't be changed: `s` is a parameter")
+}
+
+FUNC_DECLS :: "Bag :: struct\n\titems: [*]int\n\tview: []int\n\tnext: ^Bag\n;\nother :: func(s: []int) -> []int => s\ntwo :: func() -> (int, []int)\n\treturn 1, zero\n;\n"
+
+@(test)
+slices_a_func_made :: proc(t: ^testing.T) {
+	// Every value the variable ever gets is new memory.
+	expect_ok(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, text: string)\n\ts := make([]int, 3)\n\ts[0] = 1\n\ts[1] += 2\n\tfor &x in s do x *= 2\n\ts = zero\n\ts = {1, 2}\n\ts = []int(nums)\n\ts[0], s[1] = s[1], s[0]\n;\n"))
+	expect_ok(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, text: string)\n\ta: []int\n\ta = make([]int, 1)\n\ta[0] = 1\n\tr := []rune(text)\n\tr[0] = 'a'\n\tk :: []int{1}\n\tk[0] = 2\n;\n"))
+	expect_ok(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, text: string)\n\tbags := []Bag{zero}\n\tbags[0].items = {1}\n\tappend(&bags[0].items, 1)\n\tfor &b in bags\n\t\tb.items[0] = 2\n\t\tfor &x in b.items do x += 1\n\t;\n\tgrid := make([][*]int, 2)\n\tgrid[1] = {1}\n\tgrid[1][0] = 5\n;\n"))
+	expect_ok(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, text: string)\n\ta, n := []int{1}, 2\n\ta[0] = n\n\tfor s := make([]int, 2), i in 0..<2 do s[i] = i\n;\n"))
+	// Anything else might be someone else's, even if only later or harmlessly.
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\tnums[0] = 1\n;\n"), 15, 2, "a `func` can only change the elements of a slice it made, got `nums`")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\ts := nums\n\ts[0] = 1\n;\n"), 16, 2, "a `func` can only change the elements of a slice it made, got `s`")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\ts := make([]int, 1)\n\tfor _ in 0..<2\n\t\ts[0] = 1\n\t\ts = nums\n\t;\n;\n"), 17, 3, "a `func` can only change the elements of a slice it made, got `s`")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\ts := make([]int, 1)\n\ts, n := nums, 1\n\ts[n] = 1\n;\n"), 17, 2, "a `func` can only change the elements of a slice it made, got `s`")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\tn, s := two()\n\ts[n] = 1\n;\n"), 16, 2, "a `func` can only change the elements of a slice it made, got `s`")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\ts := other(nums)\n\ts[0] = 1\n;\n"), 16, 2, "a `func` can only change the elements of a slice it made, got `s`")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\ta := [*]int{1}\n\ts := a[:]\n\ts[0] = 1\n;\n"), 17, 2, "a `func` can only change the elements of a slice it made, got `s`")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\tother(nums)[0] = 1\n;\n"), 15, 2, "a `func` can only change the elements of a slice it made, got a call's result")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\tgrid := [][]int{nums}\n\tgrid[0][0] = 1\n;\n"), 16, 2, "a `func` can only change the elements of a slice it made, got `grid[0]`")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\tgrid := [][]int{nums}\n\tfor &row in grid\n\t\tfor &x in row do x = 1\n\t;\n;\n"), 17, 20, "a `func` can only change the elements of a slice it made, got `row`")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\tc := b\n\tc.view[0] = 1\n;\n"), 16, 2, "a `func` can only change the elements of a slice it made, got `c.view`")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\tbags[0].items[0] = 1\n;\n"), 15, 2, "a `func` can only change the elements of a slice it made, got `bags`")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\tfor &g in bags do for &x in g.items do x = 1\n;\n"), 15, 41, "a `func` can only change the elements of a slice it made, got `bags`")
+	expect_message(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, bags: []Bag, b: Bag)\n\ts := nums\n\tfor &x in s do x = 1\n;\n"), 16, 17, "a `func` can only change the elements of a slice it made, got `s`")
+	// Reading through any slice, and passing one on, is fine.
+	expect_ok(t, with_procs("", FUNC_DECLS + "f :: func(nums: []int, text: string)\n\ts := nums[1:]\n\tn := 0\n\tfor &x in s do n += x\n\tt := other(s)\n\tn = t[0]\n;\n"))
 }
 
 @(test)
@@ -1637,7 +1665,7 @@ slice_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\tx := new([]int)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 5, 11, "expected a struct or list type in `new(…)`, got the type `[]int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\tx: []int = nil", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 5, 13, "expected a `[]int`, got `nil`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\tx: []Nope", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 5, 7, "`Nope` is not declared")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = f(s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\nf :: func(n: []int) -> int\n\tn[0] = 1\n\treturn 1\n;\n"), 17, 2, "`n[0]` can't be changed in a `func`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = f(s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\nf :: func(n: []int) -> int\n\tn[0] = 1\n\treturn 1\n;\n"), 17, 2, "a `func` can only change the elements of a slice it made, got `n`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = f()", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\nf :: func() -> int => G[0]\nG :: []int{1}\n"), 16, 23, "a `func` can only read immutable global data, got `G`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\tf(s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\nf :: proc(n: []i64)\n;\n"), 5, 4, "expected a `[]i64`, got a `[]int`")
 }
@@ -1652,7 +1680,7 @@ slicing_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = \"abc\"[1:]", ""), 5, 6, "expected a slice or a list before `[`, got a `string`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\ts[:1] = s", ""), 5, 2, "expected a variable on the left of `=`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\tf(&s[:1])", "f :: proc(s: &[]int)\n\ts = zero\n;\n"), 5, 5, "expected a variable after `&`")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = g(s)", "g :: func(s: []int) -> int\n\ts[1:][0] = 1\n\treturn 1\n;\n"), 8, 2, "`s[1:][0]` can't be changed in a `func`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = g(s)", "g :: func(s: []int) -> int\n\ts[1:][0] = 1\n\treturn 1\n;\n"), 8, 2, "a `func` can only change the elements of a slice it made, got `s[1:]`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = []i64(s)", ""), 5, 12, "expected a `[]i64` or a `[*]i64` to convert to `[]i64`, got a `[]int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = []rune(5)", ""), 5, 13, "expected a string, a `[]rune` or a `[*]rune` to convert to `[]rune`, got an `int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tfmt.Println(s[0])\n\t_ = string(s)", ""), 5, 13, "expected a string, a rune, a `[]rune` or a `[*]rune` to convert to `string`, got a `[]int`")
@@ -1698,7 +1726,7 @@ list_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("", "Bag :: struct\n\titems: [*]int\n;\nf :: proc(s: [*]int, b: Bag)\n\tpop(&b.items)\n;\n"), 9, 7, "`b.items` can't be passed by reference: `b` is a parameter")
 	expect_message(t, with_procs("", "Bag :: struct\n\titems: [*]int\n;\nf :: proc(s: [*]int, b: Bag)\n\t_ = b.items[:]\n;\n"), 9, 6, "`b.items` can't be sliced: `b` is a parameter")
 	// A `func` can only change its own.
-	expect_message(t, with_procs("", "Bag :: struct\n\titems: [*]int\n;\nf :: func(s: [][*]int) -> int\n\tappend(&s[0], 1)\n\treturn 1\n;\nBag.G :: func() -> int\n\t_ = 1\n\treturn 1\n;\nTop: [*]int\n"), 9, 10, "`s[0]` can't be changed in a `func`")
+	expect_message(t, with_procs("", "Bag :: struct\n\titems: [*]int\n;\nf :: func(s: [][*]int) -> int\n\tappend(&s[0], 1)\n\treturn 1\n;\nBag.G :: func() -> int\n\t_ = 1\n\treturn 1\n;\nTop: [*]int\n"), 9, 10, "a `func` can only change the elements of a slice it made, got `s`")
 	expect_message(t, with_procs("", "Bag :: struct\n\titems: [*]int\n;\nf :: func(s: [][*]int) -> int\n\tappend(&Top, 1)\n\treturn 1\n;\nBag.G :: func() -> int\n\t_ = 1\n\treturn 1\n;\nTop: [*]int\n"), 9, 10, "a `func` can only read immutable global data, got `Top`")
 	expect_message(t, with_procs("", "Bag :: struct\n\titems: [*]int\n;\nf :: func(s: [][*]int) -> int\n\t_ = 1\n\treturn 1\n;\nBag.G :: func() -> int\n\tappend(&self.items, 1)\n\treturn 1\n;\nTop: [*]int\n"), 13, 10, "`self.items` can't be changed in a `func`")
 	expect_message(t, with_procs("", "Bag :: struct\n\titems: [*]int\n;\nf :: func(s: [][*]int) -> int\n\t_ = 1\n\treturn 1\n;\nBag.G :: func() -> int\n\tself.items[0] = 1\n\treturn 1\n;\nTop: [*]int\n"), 13, 2, "`self.items[0]` can't be changed in a `func`")
