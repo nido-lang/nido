@@ -548,6 +548,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Array_Type:    return n
 	case ^ast.Index_Expr:    return n
 	case ^ast.Slice_Expr:    return n
+	case ^ast.Text_Expr:     return n
 	}
 	return nil
 }
@@ -4038,6 +4039,9 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	case ^ast.Slice_Expr:
 		return check_slicing(c, n)
 
+	case ^ast.Text_Expr:
+		return check_text(c, n)
+
 	case ^ast.Pointer_Type, ^ast.Ref_Type, ^ast.Slice_Type, ^ast.List_Type, ^ast.Array_Type:
 		error_at(c, ast.expr_pos(n), "expected a value, got a type")
 		return t_invalid
@@ -4064,6 +4068,55 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		return check_field(c, n)
 	}
 	return t_invalid
+}
+
+// check_text checks a string with values in it, `$"{name} has {hp} hp"`. If they
+// are all constants, so is the string, except with a decimal, whose text is
+// worked out while running.
+check_text :: proc(c: ^Checker, n: ^ast.Text_Expr) -> ^Type {
+	ok, is_known := true, true
+	b := strings.builder_make(c.allocator)
+	for part in n.parts {
+		if part.value == nil {
+			text, valid := lexer.unquote_text(part.text, c.allocator)
+			if !valid {
+				error_at(c, part.pos, "malformed string literal")
+				ok = false
+			}
+			strings.write_string(&b, text)
+			continue
+		}
+		t := use_value(c, part.value, check_value(c, part.value))
+		if t == t_invalid {
+			ok = false
+			continue
+		}
+		value, is_constant := value_of(c.info, part.value)
+		if !is_constant || is_float(t) {
+			is_known = false
+		} else {
+			strings.write_string(&b, constant_text(value, c.allocator))
+		}
+	}
+	if !ok {
+		return t_invalid
+	}
+	if is_known {
+		c.info.values[n] = strings.to_string(b)
+	}
+	return t_string
+}
+
+// constant_text is how `println` prints a constant other than a decimal.
+constant_text :: proc(value: Constant, allocator := context.allocator) -> string {
+	switch v in value {
+	case i128:   return fmt.aprintf("%d", v, allocator = allocator)
+	case f64:    panic("checker: decimals are formatted while running")
+	case bool:   return "true" if v else "false"
+	case string: return v
+	case rune:   return fmt.aprintf("%c", v, allocator = allocator)
+	}
+	return ""
 }
 
 // check_name checks a name used as a value: a plain one, or one from another

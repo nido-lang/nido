@@ -1378,6 +1378,12 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 		expr = parse_ident(p)
 	case .Int, .Float, .Rune, .String, .Raw_String, .UTF8_String, .True, .False, .Zero, .Nil:
 		expr = parse_basic_lit(p)
+	case .Text_Open:
+		n := parse_text(p)
+		if n == nil {
+			return nil
+		}
+		expr = n
 	case .New:
 		n := parse_new_expr(p)
 		if n == nil {
@@ -1451,6 +1457,31 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 			return expr
 		}
 	}
+}
+
+// TextLit = `$"` { text_part | "{" Expr "}" } `"` .
+// It is all on one line, so there are no newlines in it.
+parse_text :: proc(p: ^Parser) -> ^ast.Text_Expr {
+	n := new_node(p, ast.Text_Expr)
+	n.pos = p.tok.pos
+	n.parts = make([dynamic]ast.Text_Part, p.allocator)
+	next(p) // $"
+	for p.tok.kind != .Text_Close {
+		pos := p.tok.pos
+		if p.tok.kind == .Text_Part {
+			append(&n.parts, ast.Text_Part{pos = pos, text = p.tok.text})
+			next(p)
+			continue
+		}
+		next(p) // {
+		value := parse_expr(p)
+		if value == nil || !expect(p, .Value_Close, "`}`") {
+			return nil
+		}
+		append(&n.parts, ast.Text_Part{pos = pos, value = value})
+	}
+	next(p) // "
+	return n
 }
 
 // Index = "[" Expr "]" .

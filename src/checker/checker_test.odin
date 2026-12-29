@@ -1888,3 +1888,17 @@ reading_strings_by_position :: proc(t: ^testing.T) {
 	bad(t, "_ = WORD[5:]", 2, 11, "expected a start from 0 to 4, got 5")
 	bad(t, "_ = WORD[:5]", 2, 12, "expected an end from 0 to 4, got 5")
 }
+
+@(test)
+strings_with_values :: proc(t: ^testing.T) {
+	DECLS :: "Name as distinct string\nPos :: struct\n\tX: int\n;\nlabel :: func(p: Pos, n: int) -> string => $\"{p} {n}\"\nset :: proc()\n;\ntwo :: func() -> (int, int)\n\treturn 1, 2\n;\nconst N := 3\nconst TEXT := $\"{N} of {'a'}{true}\"\nconst NAME: Name = $\"{TEXT}!\"\n"
+	expect_ok(t, with_procs("s: string = $\"{label({1}, 2)}{TEXT}{NAME}{1.5}\"\n\tprintln(s, $\"\", $\"{s[0]}\", len($\"{s}\"), $\"a{s}\" == s)", DECLS))
+	expect_message(t, with_procs("s := $\"{nope}\"", DECLS), 2, 10, "`nope` is not declared")
+	expect_message(t, with_procs("s := $\"{zero}\"", DECLS), 2, 10, "`zero` has no type of its own, and nothing here gives it one")
+	expect_message(t, with_procs("s := $\"{set()}\"", DECLS), 2, 10, "expected a value, got a call that returns nothing")
+	expect_message(t, with_procs("s := $\"{two()}\"", DECLS), 2, 10, "expected one value, got the 2 values of `two`")
+	expect_message(t, with_procs("s := $\"{Pos}\"", DECLS), 2, 10, "expected a value, got the type `Pos`")
+	expect_message(t, with_procs("s := $\"{1 + \"a\"}\"", DECLS), 2, 14, "expected a number on the right of `+`, got a `string`")
+	expect_message(t, with_procs("x: int = $\"{N}\"", DECLS), 2, 11, "expected an `int`, got a `string`")
+	expect_message(t, with_procs("const X := $\"{1.5}\"", DECLS), 2, 13, "the value of a `const` must be known at compile time")
+}

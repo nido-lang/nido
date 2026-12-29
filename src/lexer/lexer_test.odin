@@ -515,3 +515,27 @@ multi_line_proc_literal_argument :: proc(t: ^testing.T) {
 concat3 :: proc(a, b, c: string) -> string {
 	return strings.concatenate({a, b, c})
 }
+
+@(test)
+strings_with_values :: proc(t: ^testing.T) {
+	NL :: Expect{.Newline, ""}
+	expect_tokens(t, `$"{a} b" c`, {{.Text_Open, `$"`}, {.Value_Open, "{"}, {.Ident, "a"}, {.Value_Close, "}"}, {.Text_Part, " b"}, {.Text_Close, `"`}, {.Ident, "c"}, NL})
+	expect_tokens(t, `$""`, {{.Text_Open, `$"`}, {.Text_Close, `"`}, NL})
+	expect_tokens(t, `$"{{x}}\n\"{"}"}"`, {{.Text_Open, ""}, {.Text_Part, `{{x}}\n\"`}, {.Value_Open, ""}, {.String, `"}"`}, {.Value_Close, ""}, {.Text_Close, ""}, NL})
+	expect_tokens(t, `$"{P{1}.x}{$"{b}"}"`, {
+		{.Text_Open, ""}, {.Value_Open, ""}, {.Ident, "P"}, {.Open_Brace, ""}, {.Int, "1"}, {.Close_Brace, ""}, {.Period, ""}, {.Ident, "x"}, {.Value_Close, ""},
+		{.Value_Open, ""}, {.Text_Open, ""}, {.Value_Open, ""}, {.Ident, "b"}, {.Value_Close, ""}, {.Text_Close, ""}, {.Value_Close, ""}, {.Text_Close, ""}, NL,
+	})
+	expect_tokens(t, "$\"{ a /* } */ }\"\nb", {{.Text_Open, ""}, {.Value_Open, ""}, {.Ident, "a"}, {.Value_Close, ""}, {.Text_Close, ""}, NL, {.Ident, "b"}, NL})
+	expect_tokens(t, `$ "a"`, {{.Dollar, ""}, {.String, `"a"`}, NL})
+
+	CLOSED :: "string literal is not closed before the end of the line"
+	expect_message(t, `x $"abc`, 1, 3, CLOSED)
+	expect_message(t, "x $\"abc {a\n}\"", 1, 3, CLOSED)
+	expect_message(t, "x $\"{a /* \n */}\"", 1, 3, CLOSED)
+	expect_message(t, "x $\"{a // b}\"", 1, 3, CLOSED)
+	expect_message(t, "x $\"{`a\nb`}\"", 1, 3, CLOSED)
+	expect_message(t, `x $"{a"`, 1, 7, CLOSED)
+	expect_message(t, `x $"a } b"`, 1, 7, "expected `}}`, got `}`")
+	expect_message(t, `x $"a \q"`, 1, 7, "unknown escape sequence")
+}

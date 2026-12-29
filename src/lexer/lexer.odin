@@ -56,28 +56,35 @@ tokenize :: proc(src: string, file := 0, allocator := context.allocator) -> (tok
 			break
 		}
 
-		start := here(&l)
-		switch {
-		case is_letter(l.ch):
-			scan_identifier(&l, start)
-		case '0' <= l.ch && l.ch <= '9':
-			scan_number(&l, start)
-		case l.ch == '\'':
-			scan_rune(&l, start)
-		case l.ch == '"':
-			scan_string(&l, start, .String)
-		case l.ch == '`':
-			scan_raw_string(&l, start)
-		case scan_operator(&l, start):
-			// done
-		case:
-			error_at(&l, start, "unexpected character")
-			advance(&l)
-		}
+		scan_token(&l)
 	}
 
 	finish(&l)
 	return
+}
+
+// scan_token scans the token that starts at the current character.
+scan_token :: proc(l: ^Lexer) {
+	start := here(l)
+	switch {
+	case is_letter(l.ch):
+		scan_identifier(l, start)
+	case '0' <= l.ch && l.ch <= '9':
+		scan_number(l, start)
+	case l.ch == '\'':
+		scan_rune(l, start)
+	case l.ch == '"':
+		scan_string(l, start, .String)
+	case l.ch == '$' && peek(l, 1) == '"':
+		scan_text(l, start)
+	case l.ch == '`':
+		scan_raw_string(l, start)
+	case scan_operator(l, start):
+		// done
+	case:
+		error_at(l, start, "unexpected character")
+		advance(l)
+	}
 }
 
 // --- Reading characters -----------------------------------------------------
@@ -584,7 +591,7 @@ scan_string :: proc(l: ^Lexer, start: Pos, kind: Token_Kind) {
 			emit(l, kind, start)
 			return
 		case '\n', EOF_RUNE:
-			error_at(l, start, "string literal is not closed before the end of the line")
+			error_at(l, start, NOT_CLOSED)
 			emit(l, kind, start)
 			return
 		case '\\':
@@ -592,6 +599,93 @@ scan_string :: proc(l: ^Lexer, start: Pos, kind: Token_Kind) {
 		case:
 			advance(l)
 		}
+	}
+}
+
+NOT_CLOSED :: "string literal is not closed before the end of the line"
+
+// scan_text scans a string with values in it, $"{name} has {hp} hp". A value
+// can hold any tokens, strings and further `$"…"` included, but it must all be
+// on one line.
+scan_text :: proc(l: ^Lexer, start: Pos) {
+	advance(l) // $
+	advance(l) // opening "
+	emit(l, .Text_Open, start)
+
+	part := here(l)
+	end_part :: proc(l: ^Lexer, part: Pos) {
+		if l.offset > part.offset {
+			emit(l, .Text_Part, part)
+		}
+	}
+	for {
+		at := here(l)
+		switch l.ch {
+		case '"':
+			end_part(l, part)
+			advance(l)
+			emit(l, .Text_Close, at)
+			return
+		case '\n', EOF_RUNE:
+			error_at(l, start, NOT_CLOSED)
+			end_part(l, part)
+			append(l.tokens, Token{kind = .Text_Close, text = "\"", pos = at})
+			return
+		case '\\':
+			scan_escape(l)
+		case '{':
+			if peek(l, 1) == '{' {
+				advance(l)
+				advance(l)
+				continue
+			}
+			end_part(l, part)
+			advance(l)
+			emit(l, .Value_Open, at)
+			if !scan_text_value(l, start) {
+				return
+			}
+			part = here(l)
+		case '}':
+			if peek(l, 1) == '}' {
+				advance(l)
+			} else {
+				error_at(l, at, "expected `}}`, got `}`")
+			}
+			advance(l)
+		case:
+			advance(l)
+		}
+	}
+}
+
+// scan_text_value scans the tokens of a value in a string that starts at
+// `start`, up to the `}` that ends it. Braces inside it, as in `Pos{1, 2}`,
+// come in pairs. If the line ends first, it reports that, unless a mistake in
+// the value explains it, closes the string and returns false.
+scan_text_value :: proc(l: ^Lexer, start: Pos) -> bool {
+	errors := len(l.errors)
+	depth := 0
+	for {
+		skip_whitespace(l)
+		at := here(l)
+		if l.line != start.line || l.ch == EOF_RUNE {
+			if len(l.errors) == errors {
+				error_at(l, start, NOT_CLOSED)
+			}
+			append(l.tokens, Token{kind = .Value_Close, text = "}", pos = at}, Token{kind = .Text_Close, text = "\"", pos = at})
+			return false
+		}
+		if l.ch == '}' && depth == 0 {
+			advance(l)
+			emit(l, .Value_Close, at)
+			return true
+		}
+		switch l.ch {
+		case '{': depth += 1
+		case '}': depth -= 1
+		}
+		scan_token(l)
 	}
 }
 

@@ -1708,7 +1708,7 @@ write_print :: proc(e: ^Emitter, call: ^ast.Call_Expr, new_line: bool) {
 		parts := make([dynamic]string, 0, len(call.args), e.allocator)
 		for arg in call.args {
 			value, _ := checker.value_of(e.info, arg)
-			append(&parts, constant_text(e, value))
+			append(&parts, checker.constant_text(value, e.allocator))
 		}
 		joined := strings.join(parts[:], " ", e.allocator)
 		op(e, strings.concatenate({"ldstr ", il_string_literal(joined, e.allocator)}, e.allocator), +1)
@@ -1729,11 +1729,44 @@ write_print :: proc(e: ^Emitter, call: ^ast.Call_Expr, new_line: bool) {
 	op(e, write_string, -1)
 }
 
+// write_joined_text pushes a string with values in it: the text of each part,
+// joined with String.Concat, which takes up to 4 strings or an array.
+write_joined_text :: proc(e: ^Emitter, n: ^ast.Text_Expr) {
+	count := len(n.parts)
+	in_array := count > 4
+	if in_array {
+		opf(e, +1, "ldc.i4 %d", count)
+		op(e, "newarr [System.Runtime]System.String", 0)
+	}
+	for part, i in n.parts {
+		if in_array {
+			op(e, "dup", +1)
+			opf(e, +1, "ldc.i4 %d", i)
+		}
+		if part.value != nil {
+			write_as_string(e, part.value)
+		} else {
+			text, _ := lexer.unquote_text(part.text, e.allocator)
+			opf(e, +1, "ldstr %s", il_string_literal(text, e.allocator))
+		}
+		if in_array {
+			op(e, "stelem.ref", -3)
+		}
+	}
+	JOIN :: "call string [System.Runtime]System.String::Concat"
+	switch {
+	case in_array:   op(e, JOIN + "(string[])", 0)
+	case count == 4: op(e, JOIN + "(string, string, string, string)", -3)
+	case count == 3: op(e, JOIN + "(string, string, string)", -2)
+	case count == 2: op(e, JOIN + "(string, string)", -1)
+	}
+}
+
 // write_as_string pushes a value as the text `println` prints for it.
 write_as_string :: proc(e: ^Emitter, arg: ast.Expr) {
 	t := checker.type_of(e.info, arg)
 	if value, is_constant := checker.value_of(e.info, arg); is_constant && !checker.is_float(t) {
-		op(e, strings.concatenate({"ldstr ", il_string_literal(constant_text(e, value), e.allocator)}, e.allocator), +1)
+		op(e, strings.concatenate({"ldstr ", il_string_literal(checker.constant_text(value, e.allocator), e.allocator)}, e.allocator), +1)
 		return
 	}
 	write_expr(e, arg)
@@ -1879,18 +1912,6 @@ write_ref_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 	strings.write_string(&e.b, "    call string [System.Runtime]System.String::Concat(string, string)\n    ret\n  }\n")
 }
 
-// constant_text is how `println` prints a constant.
-constant_text :: proc(e: ^Emitter, value: checker.Constant) -> string {
-	switch v in value {
-	case i128:   return fmt.aprintf("%d", v, allocator = e.allocator)
-	case f64:    panic("emitter: decimals are formatted while running")
-	case bool:   return "true" if v else "false"
-	case string: return v
-	case rune:   return fmt.aprintf("%c", v, allocator = e.allocator)
-	}
-	return ""
-}
-
 // --- Expressions ------------------------------------------------------------
 
 // write_expr pushes an expression's value. A constant is pushed directly,
@@ -2033,6 +2054,9 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			return
 		}
 		opf(e, -3, "call valuetype '__Slice'<!0> %s::'slice'(valuetype '__Slice'<!0>, int64, int64, int32)", il_type(e, t))
+
+	case ^ast.Text_Expr:
+		write_joined_text(e, n)
 
 	case ^ast.Selector_Expr:
 		// A field is read through its struct's address when it has one, so

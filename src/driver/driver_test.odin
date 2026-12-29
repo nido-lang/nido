@@ -4100,3 +4100,49 @@ true y y 2
 😀 4
 `)
 }
+
+@(test)
+build_and_run_strings_with_values :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `HP as distinct int
+Name as distinct string
+Pos :: struct
+	X: int
+	tag: string
+;
+const N := 3
+const TEXT := $"{N} é {'😀'}{true}"
+calls := 0
+next :: proc() -> int
+	calls += 1
+	return calls
+;
+label :: func(name: string, hp: HP) -> string => $"{name} has {hp} hp"
+Main :: proc()
+	name := "Tausy"
+	empty: string
+	p := Pos{4, "x"}
+	println(label(name, 5), TEXT)
+	println($"{name}", $"[{empty}]", $"{empty}" == "", $"", len($"{empty}"))
+	println($"{{{name}}} {{}} \"\t\u00e9\x7b\x7b" + "{}{{")
+	println($"{next()} {next()} {next()}: {calls}")
+	println($"{1.0} {0.1 + 0.2}", $"{p} {[]int{1, 2}} {"in" + $"{p.X * 2}{'c'}"} {p.X > 3 ? "big" : "small"}")
+	println($"{[2]string{"a", "b"}}{Name("n")}{name[0]}{new Pos{}}{true}{u64(9)}")
+	const LOCAL := $"{TEXT}!"
+	println(LOCAL, $"{N}{LOCAL}"[0])
+	print($"no line{'\n'}")
+	name = $"{name}{name}"
+	name += $"-{len(name)}"
+	println(name)
+;
+`}}, `Tausy has 5 hp 3 é 😀true
+Tausy [] true  0
+{Tausy} {} "	é{{{}{{
+1 2 3: 3
+1 0.30000000000000004 Pos{X = 4, tag = "x"} [1, 2] in8c big
+["a", "b"]nTnew Pos{X = 0, tag = ""}true9
+3 é 😀true! 3
+no line
+TausyTausy-10
+`)
+}

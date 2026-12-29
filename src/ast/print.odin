@@ -330,6 +330,20 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		strings.write_string(b, "([*] ")
 		write_expr(b, e.elem)
 		strings.write_byte(b, ')')
+	case ^Text_Expr:
+		// ($ "text" value), text as written
+		strings.write_string(b, "($")
+		for part in e.parts {
+			strings.write_byte(b, ' ')
+			if part.value != nil {
+				write_expr(b, part.value)
+			} else {
+				strings.write_byte(b, '"')
+				strings.write_string(b, part.text)
+				strings.write_byte(b, '"')
+			}
+		}
+		strings.write_byte(b, ')')
 	case ^Array_Type:
 		// ([size] elem), with ? for a size that is counted
 		strings.write_string(b, "([")

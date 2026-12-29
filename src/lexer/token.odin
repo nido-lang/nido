@@ -18,6 +18,14 @@ Token_Kind :: enum u8 {
 	Raw_String,  // `raw`, may span lines
 	UTF8_String, // u8"bytes"
 
+	// A string with values in it, $"{name} has {hp} hp", is several tokens:
+	// the opening, then text and values in turn, then the closing.
+	Text_Open,   // $"
+	Text_Part,   // the text between values, escapes and `{{` not yet processed
+	Value_Open,  // {   followed by an expression's tokens
+	Value_Close, // }
+	Text_Close,  // "
+
 	// Arithmetic
 	Add, // +
 	Sub, // -

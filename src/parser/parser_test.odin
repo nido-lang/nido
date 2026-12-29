@@ -1026,3 +1026,13 @@ lists :: proc(t: ^testing.T) {
 	expect_message(t, "x := ..a", 1, 6, "expected an expression, got `..`")
 	expect_message(t, in_main("for i in 0..5 do f(i)"), 2, 12, "expected `..<` or `..=` in the range, got `..`")
 }
+
+@(test)
+strings_with_values :: proc(t: ^testing.T) {
+	// Trees: ($ "text" value), text as written.
+	expect_ast(t, "a := $\"{x + 1} of {{y}} {f(\"q\", {1})}\"\nb := $\"\"\nc := $\"{x ? 1 : 2}\"[0]", "(file (var a = ($ (+ x 1) \" of {{y}} \" (call f \"q\" (lit {} 1)))) (var b = ($)) (var c = (index ($ (? x 1 2)) 0)))")
+	expect_message(t, in_main("x := $\"{}\""), 2, 10, "expected an expression, got `}`")
+	expect_message(t, in_main("x := $\"{a:.2}\""), 2, 11, "expected `}`, got `:`")
+	expect_message(t, in_main("x := $\"{a b}\""), 2, 12, "expected `}`, got `b`")
+	expect_message(t, in_main("x := $\"{a = 1}\""), 2, 12, "expected `}`, got `=`")
+}

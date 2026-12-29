@@ -202,6 +202,20 @@ Expr :: union {
 	^Array_Type,
 	^Index_Expr,
 	^Slice_Expr,
+	^Text_Expr,
+}
+
+// $"text {value} text", a string with values in it.
+Text_Expr :: struct {
+	pos:   Pos, // `$`
+	parts: [dynamic]Text_Part,
+}
+
+// One part of it: text, as written, or a value.
+Text_Part :: struct {
+	pos:   Pos,
+	text:  string,
+	value: Expr, // nil for text
 }
 
 // []Type, a slice.
@@ -355,6 +369,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Array_Type:    return n.pos
 	case ^Index_Expr:    return n.pos
 	case ^Slice_Expr:    return n.pos
+	case ^Text_Expr:     return n.pos
 	}
 	return {}
 }

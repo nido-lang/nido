@@ -109,7 +109,7 @@ Built-ins: len  append  pop  delete  clear  make  min  max
 ^                             pointer type (prefix), dereference (postfix)
 .    ,    ;                   selector, separator, end of block
 (    )    [    ]    {    }    grouping, indexing, literals
-$                             reserved (generics)
+$                             reserved (generics); `$"` starts a string with values
 ```
 
 - The lexer always takes the longest operator it can: `..<` is one token, not `..` and `<`.
@@ -158,6 +158,7 @@ A rune literal holds exactly one Unicode code point and has type `rune`. `\xHH` 
 
 ```
 string_lit             = interpreted_string_lit | raw_string_lit | utf8_string_lit .
+text_part              = { unicode_value | byte_value | "{{" | "}}" } .   /* in a string with values */
 interpreted_string_lit = `"` { unicode_value | byte_value } `"` .
 raw_string_lit         = "`" { unicode_char | newline } "`" .
 utf8_string_lit        = "u8" interpreted_string_lit .
@@ -166,6 +167,8 @@ utf8_string_lit        = "u8" interpreted_string_lit .
 - An **interpreted string** processes escapes and can't contain a raw newline. `\xHH` stands for the character U+00HH, not a raw byte, since a `string` holds characters (`"\xe9"` is `"é"`).
 - A **raw string** (in backticks) has no escapes and may span lines. Carriage returns inside it are removed, so a file saved with Windows line endings gives the same string.
 - A **UTF-8 byte string** `u8"..."` has type `[]u8`, and in it `\xHH` is a byte. It is recognized only when `u8` is followed immediately by `"`, with no space; `u8(x)` is an ordinary conversion.
+
+- A **string with values**, `$"{name} has {hp} hp"` (milestone 7b), is several tokens: `$"`, then text and values in turn, each value between `{` and `}`, then `"`. The text has escapes, as in an interpreted string, and `{{` and `}}` stand for a brace; a `}` alone is an error. A value holds any tokens, including strings and further `$"…"`, and its own braces come in pairs. The whole string must be on one line. `$` starts one only when followed immediately by `"`.
 
 ## Newlines
 
@@ -358,7 +361,8 @@ unary_op     = "-" | "+" | "!" | "~" | "&" .
 PrimaryExpr  = Operand { Selector | Index | Slice | Arguments | LiteralValue | "^" } .
 Index        = "[" Expr "]" .
 Slice        = "[" [ Expr ] ":" [ Expr ] "]" .
-Operand      = identifier | "self" | int_lit | float_lit | string_lit | rune_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" [ "*" | "?" | Expr ] "]" Type | "(" Expr ")" .
+Operand      = identifier | "self" | int_lit | float_lit | string_lit | TextLit | rune_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" [ "*" | "?" | Expr ] "]" Type | "(" Expr ")" .
+TextLit      = `$"` { text_part | "{" Expr "}" } `"` .
 NewExpr      = "new" ( "(" Type ")" | [ Type ] LiteralValue ) .
 Selector     = "." identifier .
 Arguments    = "(" [ Argument { "," Argument } [ "," ] ] ")" .
@@ -389,7 +393,6 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 7b, more on strings:** strings with values in them (`$"{name}"`).
 - **Milestone 7c, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
 - **Milestone 8, .NET bindings:** `foreign "Assembly"` blocks; `class`, `struct` and `enum` declarations inside them; the `static`, `readonly` and `new` modifiers before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10. The forms are in NIDO_DESIGN.md, ".NET bindings".
 - **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup), `x.(T)`, variadic parameters (`..args`), default values (`limit: int = 0`) and named arguments (`limit = 2`).

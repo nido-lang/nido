@@ -28,6 +28,21 @@ unquote_string :: proc(text: string, allocator := context.allocator) -> (value: 
 	return "", false
 }
 
+// unquote_text turns the text of a Text_Part token into the string it stands
+// for: `{{` and `}}` are one brace each, and escapes are processed as in an
+// interpreted string.
+unquote_text :: proc(text: string, allocator := context.allocator) -> (value: string, ok: bool) {
+	b := strings.builder_make(0, len(text), allocator)
+	defer strings.builder_destroy(&b)
+	for i := 0; i < len(text); i += 1 {
+		strings.write_byte(&b, text[i])
+		if (text[i] == '{' || text[i] == '}') && i + 1 < len(text) && text[i + 1] == text[i] {
+			i += 1
+		}
+	}
+	return unquote_interpreted(strings.to_string(b), allocator)
+}
+
 // unquote_rune turns the text of a Rune token, such as `'a'` or `'\n'`, into
 // the character it stands for.
 unquote_rune :: proc(text: string) -> (value: rune, ok: bool) {
