@@ -523,8 +523,8 @@ reference_loops :: proc(t: ^testing.T) {
 	expect_message(t, in_main("for &5 in s do f()"), 2, 7, "expected a name after `&`, got `5`")
 	expect_message(t, in_main("for &v do f()"), 2, 9, "expected `in` after `v`, got `do`")
 	expect_message(t, in_main("for v, i do f()"), 2, 11, "expected `in` after `i`, got `do`")
-	expect_message(t, in_main("for &i in 0..<10 do f()"), 2, 12, "expected a slice or a list after `in`, got a range")
-	expect_message(t, in_main("for n := 1, &i in 0..<10 do f()"), 2, 20, "expected a slice or a list after `in`, got a range")
+	expect_message(t, in_main("for &i in 0..<10 do f()"), 2, 12, "expected a slice, a list or a fixed array after `in`, got a range")
+	expect_message(t, in_main("for n := 1, &i in 0..<10 do f()"), 2, 20, "expected a slice, a list or a fixed array after `in`, got a range")
 }
 
 @(test)
@@ -992,8 +992,19 @@ slices :: proc(t: ^testing.T) {
 	expect_message(t, in_main("x := s[1"), 3, 1, "expected `]`, got `;`")
 	expect_message(t, in_main("x := s[]"), 2, 9, "expected an expression, got `]`")
 	expect_message(t, "x: []", 1, 6, "expected a type, got a new line")
-	expect_message(t, "x: [int", 1, 4, "fixed arrays are not supported in this version of Nido")
-	expect_message(t, "x: [3]int", 1, 4, "fixed arrays are not supported in this version of Nido")
+}
+
+@(test)
+fixed_arrays :: proc(t: ^testing.T) {
+	// Trees: ([size] Elem), with ? for `[?]`.
+	expect_ast(t, "a: [3]int\nb: [N][M * 2]^Pos\nRow as [combat.Size]rune", "(file (var a : ([3] int)) (var b : ([N] ([(* M 2)] (^ Pos)))) (as Row ([(. combat Size)] rune)))")
+	expect_ast(t, "a := [?]int{1, 2}\nb := new [?][2]int{{1, 2}}\nc := new([5]int)\nd := [3]int{}[0]", "(file (var a = (lit ([?] int) 1 2)) (var b = (new (lit ([?] ([2] int)) (lit {} 1 2)))) (var c = (new (([5] int)))) (var d = (index (lit ([3] int)) 0)))")
+	expect_ast(t, "a: [\n\t3\n]int\nb := [len(a)]int{}", "(file (var a : ([3] int)) (var b = (lit ([(call len a)] int))))")
+	expect_message(t, "x: [N int", 1, 7, "expected `]`, got `int`")
+	expect_message(t, "x: [?int", 1, 6, "expected `]`, got `int`")
+	expect_message(t, "x: [3]", 1, 7, "expected a type, got a new line")
+	expect_message(t, "x: [3 +]int", 1, 8, "expected an expression, got `]`")
+	expect_message(t, in_main("x := new [3]int"), 2, 17, "expected `{` after `new [3]int`, got a new line")
 }
 
 @(test)

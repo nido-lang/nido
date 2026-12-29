@@ -293,7 +293,7 @@ ExprList     = Expr { "," Expr } .
 StructDecl   = identifier "::" "struct" NL { FieldGroup NL } ";" .
 AliasDecl    = identifier "as" [ "distinct" ] Type .
 FieldGroup   = identifier { "," identifier } ":" Type .
-Type         = TypeName | "^" Type | "[" [ "*" ] "]" Type .
+Type         = TypeName | "^" Type | "[" [ "*" | "?" | Expr ] "]" Type .
 TypeName     = identifier [ "." identifier ] .
 ```
 
@@ -358,7 +358,7 @@ unary_op     = "-" | "+" | "!" | "~" | "&" .
 PrimaryExpr  = Operand { Selector | Index | Slice | Arguments | LiteralValue | "^" } .
 Index        = "[" Expr "]" .
 Slice        = "[" [ Expr ] ":" [ Expr ] "]" .
-Operand      = identifier | "self" | int_lit | float_lit | string_lit | rune_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" [ "*" ] "]" Type | "(" Expr ")" .
+Operand      = identifier | "self" | int_lit | float_lit | string_lit | rune_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" [ "*" | "?" | Expr ] "]" Type | "(" Expr ")" .
 NewExpr      = "new" ( "(" Type ")" | [ Type ] LiteralValue ) .
 Selector     = "." identifier .
 Arguments    = "(" [ Argument { "," Argument } [ "," ] ] ")" .
@@ -368,6 +368,7 @@ Element      = [ Expr "=" ] Expr .
 ExprList     = Expr { "," Expr } .
 ```
 
+- `[3]int` is a fixed array, and `[?]int{1, 2, 3}` one whose size is counted (milestone 7b). The size can be any expression; the checker makes sure it is a whole number known at compile time, and that `[?]` is written only before a literal's `{`.
 - `&x` passes `x` by reference to a `&` parameter: `move(&p, 1, 2)`. It is a unary operator, so `a & &b` is `a` and a reference to `b`; the checker allows it only as an argument to a `&` parameter.
 
 A trailing comma is allowed in argument lists and literals, which matters once they span several lines.
@@ -388,7 +389,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 7b, fixed arrays:** fixed-array types and literals, and strings with values in them (`$"{name}"`).
+- **Milestone 7b, more on strings:** strings with values in them (`$"{name}"`).
 - **Milestone 7c, more types:** map types and literals, loops over maps, enums and `.Name` selectors, `switch` with `case`, `else:` and `fallthrough`, and a setup before the value (`switch d := f(), d`).
 - **Milestone 8, .NET bindings:** `foreign "Assembly"` blocks; `class`, `struct` and `enum` declarations inside them; the `static`, `readonly` and `new` modifiers before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10. The forms are in NIDO_DESIGN.md, ".NET bindings".
 - **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup), `x.(T)`, variadic parameters (`..args`), default values (`limit: int = 0`) and named arguments (`limit = 2`).

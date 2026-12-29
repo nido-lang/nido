@@ -2,6 +2,7 @@ package emitter
 
 import "core:fmt"
 import "core:mem"
+import "core:slice"
 import "core:strings"
 import "../ast"
 import "../checker"
@@ -35,6 +36,8 @@ Emitter :: struct {
 	helpers: bit_set[Helper], // the helper methods the program uses
 	slices:  bool, // the program uses a slice, so it needs SLICE
 	lists:   bool, // and a list, so it needs LIST
+	arrays:  [dynamic]int, // the sizes of the fixed arrays it uses, each an ARRAY; with any, it needs ARRAYS
+	casts:   bool, // it uses a field with an untyped fixed array, so it needs CAST
 	printing: bool, // it prints a slice that can hold itself, so it needs PRINTING
 	generated:   [dynamic]Generated,
 	slice_types: map[^checker.Type]^checker.Type, // slice_type's, by element type
@@ -42,8 +45,8 @@ Emitter :: struct {
 	// Values already worked out, by expression, and the hidden locals they
 	// are in (see hoist).
 	hoisted: map[rawptr]int,
-	equals:  map[^checker.Type]bool, // the structs and lists compared with `==` or `!=`
-	texts:   map[^checker.Type]bool, // the structs printed, and the slices and lists, for the structs in them
+	equals:  map[^checker.Type]bool, // the structs, lists and fixed arrays compared with `==` or `!=`
+	texts:   map[^checker.Type]bool, // the structs printed, and the slices, lists and fixed arrays, for the structs in them
 	ref_texts: map[^checker.Type]bool, // the structs printed through a `^T`
 
 	// Each loop's labels: where `again` jumps (the next pass) and where
@@ -108,6 +111,7 @@ emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator :=
 		texts       = make(map[^checker.Type]bool, allocator),
 		ref_texts   = make(map[^checker.Type]bool, allocator),
 		generated   = make([dynamic]Generated, allocator),
+		arrays      = make([dynamic]int, allocator),
 		slice_types = make(map[^checker.Type]^checker.Type, allocator),
 		hoisted     = make(map[rawptr]int, allocator),
 	}
@@ -222,15 +226,27 @@ emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator :=
 		strings.write_byte(&il_text, '\n')
 		strings.write_string(&il_text, LIST)
 	}
+	if len(e.arrays) > 0 {
+		strings.write_byte(&il_text, '\n')
+		strings.write_string(&il_text, ARRAYS)
+		for size in e.arrays {
+			fmt.sbprintf(&il_text, ARRAY, size, size & 0xFF, size >> 8 & 0xFF, size >> 16 & 0xFF, size >> 24 & 0xFF)
+		}
+	}
+	if e.casts {
+		strings.write_byte(&il_text, '\n')
+		strings.write_string(&il_text, CAST)
+	}
 	return strings.to_string(il_text)
 }
 
 // close_over_fields adds to a set of structs every struct inside them,
-// through their fields and the elements of slices and lists, at any depth.
+// through their fields and the elements of slices, lists and fixed arrays, at
+// any depth.
 close_over_fields :: proc(set: ^map[^checker.Type]bool) {
 	todo := make([dynamic]^checker.Type, set.allocator)
 	add :: proc(set: ^map[^checker.Type]bool, todo: ^[dynamic]^checker.Type, t: ^checker.Type) {
-		if (t.kind == .Struct || checker.is_sequence(t)) && !set[t] {
+		if (t.kind == .Struct || has_elements(t)) && !set[t] {
 			set[t] = true
 			append(todo, t)
 		}
@@ -240,13 +256,18 @@ close_over_fields :: proc(set: ^map[^checker.Type]bool) {
 	}
 	for len(todo) > 0 {
 		t := pop(&todo)
-		if checker.is_sequence(t) {
+		if has_elements(t) {
 			add(set, &todo, t.elem)
 		}
 		for f in t.fields {
 			add(set, &todo, f.type)
 		}
 	}
+}
+
+// has_elements reports whether a type is a slice, a list or a fixed array.
+has_elements :: proc(t: ^checker.Type) -> bool {
+	return checker.is_sequence(t) || t.kind == .Array
 }
 
 // is_public reports whether a name is public: its first letter is an
@@ -609,6 +630,7 @@ il_kind_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	case .List:
 		e.slices, e.lists = true, true
 		return fmt.aprintf("valuetype '__List'<%s>", il_type(e, t.elem), allocator = e.allocator)
+	case .Array: return array_il(e, t.size, il_type(e, t.elem))
 	case .Pointer: return "object" // a boxed struct (NIDO_DESIGN.md, ".NET interop")
 	}
 	panic("emitter: a type with no IL name")
@@ -695,7 +717,7 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 				if entity == nil {
 					continue
 				}
-				if entity.type.kind == .Struct || checker.is_sequence(entity.type) {
+				if entity.type.kind == .Struct || has_elements(entity.type) {
 					// Zeroed in place, so a declaration in a loop starts at
 					// zero on every pass.
 					opf(e, +1, "ldloca %d", entity.local)
@@ -897,7 +919,7 @@ hoist_place :: proc(e: ^Emitter, place: ast.Expr) {
 	case ^ast.Deref_Expr:
 		hoist(e, n.expr)
 	case ^ast.Index_Expr:
-		if checker.type_of(e.info, n.expr).kind == .List && addressable(e, n.expr) {
+		if kind := checker.type_of(e.info, n.expr).kind; (kind == .List || kind == .Array) && addressable(e, n.expr) {
 			hoist_place(e, n.expr)
 		} else {
 			hoist(e, n.expr)
@@ -910,18 +932,6 @@ hoist_place :: proc(e: ^Emitter, place: ast.Expr) {
 // go to, if that is inside a list the values might make bigger, which moves
 // its elements: `nodes[i].next = add(&nodes)`.
 hoist_if_list_moves :: proc(e: ^Emitter, place: ast.Expr, values: []ast.Expr) {
-	in_list :: proc(e: ^Emitter, place: ast.Expr) -> bool {
-		if checker.entity_of(e.info, place) != nil {
-			return false
-		}
-		#partial switch n in place {
-		case ^ast.Selector_Expr:
-			return !is_reference(e, n.expr) && in_list(e, n.expr)
-		case ^ast.Index_Expr:
-			return checker.sequence_in(checker.type_of(e.info, n.expr)).kind == .List
-		}
-		return false
-	}
 	calls := false
 	for value in values {
 		calls = calls || has_call(e, value)
@@ -937,6 +947,24 @@ hoist_if_list_moves :: proc(e: ^Emitter, place: ast.Expr, values: []ast.Expr) {
 			hoist(e, value)
 		}
 	}
+}
+
+// in_list reports whether a place is in the elements of a list, directly or
+// inside structs and fixed arrays that are.
+in_list :: proc(e: ^Emitter, place: ast.Expr) -> bool {
+	if checker.entity_of(e.info, place) != nil {
+		return false
+	}
+	#partial switch n in place {
+	case ^ast.Selector_Expr:
+		return !is_reference(e, n.expr) && in_list(e, n.expr)
+	case ^ast.Index_Expr:
+		if s := checker.sequence_in(checker.type_of(e.info, n.expr)); s.kind != .Array {
+			return s.kind == .List
+		}
+		return !is_reference(e, n.expr) && in_list(e, n.expr)
+	}
+	return false
 }
 
 // has_call reports whether working out an expression may call a proc.
@@ -1315,6 +1343,10 @@ write_each_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	var := e.info.loop_vars[s]
 	index, has_index := e.info.loop_indexes[s]
 	t := checker.sequence_in(checker.type_of(e.info, s.over))
+	if t.kind == .Array {
+		write_array_for(e, s, d)
+		return
+	}
 	all := slice_type(e, t.elem)
 	slice_il, list_il := il_type(e, all), il_type(e, t)
 	items := new_temp(e, d, "__items", all)
@@ -1373,6 +1405,44 @@ write_each_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	write_label(e, labels.done)
 }
 
+// write_array_for writes a loop over a fixed array, whose address a hidden
+// local holds.
+write_array_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
+	var := e.info.loop_vars[s]
+	index, has_index := e.info.loop_indexes[s]
+	t := checker.sequence_in(checker.type_of(e.info, s.over))
+	array := new_temp(e, d, "__array", t, true)
+	at := index.local if has_index else new_temp(e, d, "__at", checker.t_int)
+	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
+	e.loop_labels[s] = labels
+
+	write_place_address(e, s.over)
+	opf(e, -1, "stloc %d", array)
+	// Each pass, `again` ones included, starts by adding 1.
+	op(e, "ldc.i4 -1", +1)
+	opf(e, -1, "stloc %d", at)
+	write_label(e, labels.again)
+	opf(e, +1, "ldloc %d", at)
+	op(e, "ldc.i4 1", +1)
+	op(e, "add", -1)
+	op(e, "dup", +1)
+	opf(e, -1, "stloc %d", at)
+	opf(e, +1, "ldc.i4 %d", t.size)
+	opf(e, -2, "bge L%d", labels.done)
+
+	opf(e, +1, "ldloc %d", array)
+	write_first(e, t)
+	opf(e, +1, "ldloc %d", at)
+	write_nth(e, t)
+	if !var.by_ref {
+		opf(e, 0, "ldobj %s", il_type(e, t.elem))
+	}
+	opf(e, -1, "stloc %d", var.local)
+	write_block(e, s.body, d)
+	opf(e, 0, "br L%d", labels.again)
+	write_label(e, labels.done)
+}
+
 // write_call writes a call: a proc in the program or a built-in one.
 write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	switch target in e.info.calls[call] {
@@ -1407,6 +1477,13 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 		case .Len:
 			arg := call.args[0]
 			t := checker.type_of(e.info, arg)
+			if s := checker.sequence_in(t); s != nil && s.kind == .Array {
+				// Not a constant only because working it out calls something.
+				write_expr(e, arg)
+				op(e, "pop", -1)
+				opf(e, +1, "ldc.i4 %d", s.size)
+				return
+			}
 			if checker.sequence_in(t) != nil {
 				write_len(e, write_sequence(e, arg))
 				return
@@ -1720,8 +1797,11 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 			write_all(e, t)
 		}
 		opf(e, 0, "call %s", generated_name(e, {.Text, slice_type(e, t.elem)}))
+	case .Array:
+		e.texts[t] = true
+		opf(e, 0, "call %s", generated_name(e, {.Text, t}))
 	case .Pointer:
-		if !inside && t.elem.kind == .List {
+		if !inside && has_elements(t.elem) {
 			e.texts[t.elem] = true
 			opf(e, 0, "call %s", generated_name(e, {.Ref_Text, t.elem}))
 			return
@@ -1739,7 +1819,7 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 		opf(e, 0, "br L%d", done)
 		write_label(e, some)
 		e.stack -= 1 // this path arrives without the "nil"
-		short := "new [...]" if t.elem.kind == .List else fmt.aprintf("new %s{{...}}", printed_name(e, t.elem), allocator = e.allocator)
+		short := "new [...]" if has_elements(t.elem) else fmt.aprintf("new %s{{...}}", printed_name(e, t.elem), allocator = e.allocator)
 		opf(e, +1, "ldstr %s", il_string_literal(short, e.allocator))
 		write_label(e, done)
 	}
@@ -1855,7 +1935,8 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			op(e, "ldnull", +1)
 			return
 		}
-		// Only `zero` for a struct, a slice or a list isn't a constant: a zeroed hidden local.
+		// Only `zero` for a struct, a slice, a list or a fixed array isn't a
+		// constant: a zeroed hidden local.
 		temp := new_temp(e, e.proc_decl, "__zero", t)
 		opf(e, +1, "ldloca %d", temp)
 		opf(e, -1, "initobj %s", il_type(e, t))
@@ -1878,6 +1959,18 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		temp := new_temp(e, e.proc_decl, "__lit", t)
 		opf(e, +1, "ldloca %d", temp)
 		opf(e, -1, "initobj %s", il_type(e, t))
+		if t.kind == .Array {
+			for elem, i in n.elems {
+				opf(e, +1, "ldloca %d", temp)
+				write_first(e, t)
+				opf(e, +1, "ldc.i4 %d", i)
+				write_nth(e, t)
+				write_owned(e, elem.value)
+				opf(e, -2, "stobj %s", il_type(e, t.elem))
+			}
+			opf(e, +1, "ldloc %d", temp)
+			return
+		}
 		for elem, i in n.elems {
 			f := &t.fields[i]
 			if key, is_named := elem.key.(^ast.Ident); is_named {
@@ -1969,6 +2062,16 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 				write_string_comparison(e, n)
 				return
 			}
+			if left_type.kind == .Array {
+				write_equal_args(e, n)
+				e.equals[left_type] = true
+				opf(e, -1, "call %s", generated_name(e, {.Equal, left_type}))
+				if n.op.kind == .Not_Eq {
+					op(e, "ldc.i4 0", +1)
+					op(e, "ceq", -1)
+				}
+				return
+			}
 			if left_type.kind == .List && !checker.is_zero(n.left) && !checker.is_zero(n.right) {
 				write_expr(e, n.left)
 				write_expr(e, n.right)
@@ -1989,8 +2092,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 				return
 			}
 			if left_type.kind == .Struct {
-				write_expr(e, n.left)
-				write_expr(e, n.right)
+				write_equal_args(e, n)
 				e.equals[left_type] = true
 				opf(e, -1, "call bool %s", equals_name(e, left_type))
 				if n.op.kind == .Not_Eq {
@@ -2030,6 +2132,10 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		if to, is_conversion := e.info.calls[n].(^checker.Type); is_conversion {
 			arg := n.args[0]
 			from := checker.type_of(e.info, arg)
+			if to.kind == .Array {
+				write_expr(e, arg) // it is the same type
+				return
+			}
 			if to.kind == .Struct {
 				write_expr(e, arg)
 				write_struct_conversion(e, from, to)
@@ -2103,6 +2209,19 @@ write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 	case ^ast.Deref_Expr:
 		write_struct_address(e, n.expr)
 	case ^ast.Index_Expr:
+		if s := checker.sequence_in(checker.type_of(e.info, n.expr)); s.kind == .Array {
+			if has_call(e, n.index) && in_list(e, n.expr) {
+				// The call might move the elements of the list it is in.
+				hoist_place(e, n.expr)
+				hoist(e, n.index)
+			}
+			write_place_address(e, n.expr)
+			write_first(e, s)
+			opf(e, +1, "ldc.i4 %d", s.size)
+			suffix, number := write_position(e, n.index)
+			opf(e, -2, "call !0& class '__Arrays'<%s>::'at%s'(!0&, int32, %s)", il_type(e, s.elem), suffix, number)
+			return
+		}
 		// Checked against the slice's length on the way.
 		t := write_sequence(e, n.expr)
 		suffix, number := write_position(e, n.index)
@@ -2139,15 +2258,43 @@ field_name :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) -> string 
 // (`Bag{items: []Item}` and `Item{bag: Bag}`).
 field_type :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) -> string {
 	if is_untyped_field(e, st, f) {
-		return UNTYPED_LIST if f.type.kind == .List else UNTYPED_SLICE
+		return untyped_il(e, f.type)
 	}
 	return il_type(e, f.type)
+}
+
+// untyped_il is the IL type of a slice or list without its elements' type, or of
+// a fixed array of them, at any depth.
+untyped_il :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	#partial switch t.kind {
+	case .Array: return array_il(e, t.size, untyped_il(e, t.elem))
+	case .List:  return UNTYPED_LIST
+	}
+	return UNTYPED_SLICE
+}
+
+// typed_call and untyped_call are the calls that give a value of an untyped
+// field its own type, and back. The two are laid out the same.
+typed_call :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	if t.kind == .Array {
+		e.casts = true
+		return fmt.aprintf("call !1 class '__Cast'<%s, %s>::'of'(!0)", untyped_il(e, t), il_type(e, t), allocator = e.allocator)
+	}
+	return fmt.aprintf("call valuetype '%s'<!0> %s::'typed'(%s)", "__List" if t.kind == .List else "__Slice", il_type(e, t), untyped_il(e, t), allocator = e.allocator)
+}
+
+untyped_call :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	if t.kind == .Array {
+		e.casts = true
+		return fmt.aprintf("call !1 class '__Cast'<%s, %s>::'of'(!0)", il_type(e, t), untyped_il(e, t), allocator = e.allocator)
+	}
+	return fmt.aprintf("call %s %s::'untyped'(valuetype '%s'<!0>)", untyped_il(e, t), il_type(e, t), "__List" if t.kind == .List else "__Slice", allocator = e.allocator)
 }
 
 is_untyped_field :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) -> bool {
 	reaches :: proc(t, target: ^checker.Type, seen: ^map[^checker.Type]bool) -> bool {
 		#partial switch t.kind {
-		case .Slice, .List:
+		case .Slice, .List, .Array:
 			return reaches(t.elem, target, seen)
 		case .Struct:
 			if t == target {
@@ -2165,7 +2312,11 @@ is_untyped_field :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) -> b
 		}
 		return false
 	}
-	if !checker.is_sequence(f.type) {
+	inner := f.type
+	for inner.kind == .Array {
+		inner = inner.elem
+	}
+	if !checker.is_sequence(inner) {
 		return false
 	}
 	seen := make(map[^checker.Type]bool, e.allocator)
@@ -2176,7 +2327,7 @@ is_untyped_field :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) -> b
 write_load_field :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) {
 	opf(e, 0, "ldfld %s", field_name(e, st, f))
 	if is_untyped_field(e, st, f) {
-		opf(e, 0, "call valuetype '%s'<!0> %s::'typed'(%s)", "__List" if f.type.kind == .List else "__Slice", il_type(e, f.type), field_type(e, st, f))
+		op(e, typed_call(e, f.type), 0)
 	}
 }
 
@@ -2184,7 +2335,7 @@ write_load_field :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) {
 // struct whose address is beneath it.
 write_store_field :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) {
 	if is_untyped_field(e, st, f) {
-		opf(e, 0, "call %s %s::'untyped'(valuetype '%s'<!0>)", field_type(e, st, f), il_type(e, f.type), "__List" if f.type.kind == .List else "__Slice")
+		op(e, untyped_call(e, f.type), 0)
 	}
 	opf(e, -2, "stfld %s", field_name(e, st, f))
 }
@@ -2400,7 +2551,15 @@ write_conversion :: proc(e: ^Emitter, from, to: ^checker.Type) {
 		write_all(e, from)
 	}
 	if checker.is_sequence(to) {
-		if from.kind == .String {
+		if from.kind == .Array {
+			temp := new_temp(e, e.proc_decl, "__from", from)
+			opf(e, -1, "stloc %d", temp)
+			opf(e, +1, "ldloca %d", temp)
+			write_array_copy(e, from)
+			if holds_list(to.elem) {
+				write_copy_elements(e, to.elem)
+			}
+		} else if from.kind == .String {
 			call_helper(e, .Runes)
 			e.helpers += {.Str, .Next_Rune} // which it calls
 		} else {
@@ -2816,6 +2975,159 @@ SLICE :: `.class private sequential ansi sealed beforefieldinit '__Slice'<T>
   .field assembly int32 'len'
 }
 `
+
+// --- Fixed arrays -----------------------------------------------------------
+
+// ARRAY is the .NET type of a fixed array of one size, an inline array: .NET
+// stores its one field as many times as the attribute says. ARRAYS holds what
+// they all use, given the address of the first element and the size.
+ARRAY :: `
+.class private sequential ansi sealed beforefieldinit '__Array_%d'<T>
+  extends [System.Runtime]System.ValueType
+{{
+  .custom instance void [System.Runtime]System.Runtime.CompilerServices.InlineArrayAttribute::.ctor(int32) = (01 00 %02X %02X %02X %02X 00 00)
+  .field assembly !0 'first'
+}}
+`
+
+ARRAYS :: `.class private abstract auto ansi sealed beforefieldinit '__Arrays'<T>
+  extends [System.Runtime]System.Object
+{
+  .method assembly static !0& 'at'(!0& a, int32 n, int64 i) cil managed
+  {
+    .maxstack 8
+    ldarg.2
+    ldarg.1
+    conv.i8
+    blt.un L0
+    ldarga 2
+    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()
+    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)
+    ldarg.1
+    ldnull
+    call void valuetype '__Slice'<!0>::'bad_index'(string, int32, string)
+  L0:
+    ldarg.0
+    ldarg.2
+    conv.i4
+    sizeof !0
+    mul
+    add
+    ret
+  }
+
+  .method assembly static !0& 'at_u64'(!0& a, int32 n, uint64 i) cil managed
+  {
+    .maxstack 8
+    ldarg.2
+    ldarg.1
+    conv.i8
+    blt.un L0
+    ldarga 2
+    call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()
+    call instance string [System.Runtime]System.UInt64::ToString(class [System.Runtime]System.IFormatProvider)
+    ldarg.1
+    ldnull
+    call void valuetype '__Slice'<!0>::'bad_index'(string, int32, string)
+  L0:
+    ldarg.0
+    ldarg.1
+    ldarg.2
+    call !0& class '__Arrays'<!0>::'at'(!0&, int32, int64)
+    ret
+  }
+
+  .method assembly static valuetype '__Slice'<!0> 'copy'(!0& a, int32 n) cil managed
+  {
+    .maxstack 8
+    .locals init (!0[] c, int32 i)
+    ldarg.1
+    newarr !0
+    stloc 0
+  L0:
+    ldloc 1
+    ldarg.1
+    bge L1
+    ldloc 0
+    ldloc 1
+    ldarg.0
+    ldloc 1
+    sizeof !0
+    mul
+    add
+    ldobj !0
+    stelem !0
+    ldloc 1
+    ldc.i4 1
+    add
+    stloc 1
+    br L0
+  L1:
+    ldloc 0
+    call valuetype '__Slice'<!0> valuetype '__Slice'<!0>::'of'(!0[])
+    ret
+  }
+}
+`
+
+// CAST turns a value into one of another type that is laid out the same.
+CAST :: `.class private abstract auto ansi sealed beforefieldinit '__Cast'<F, T>
+  extends [System.Runtime]System.Object
+{
+  .method assembly static !1 'of'(!0 v) cil managed
+  {
+    .maxstack 8
+    ldarga 0
+    ldobj !1
+    ret
+  }
+}
+`
+
+// array_il is the IL type of a fixed array of `size` elements of the IL type
+// `elem`.
+array_il :: proc(e: ^Emitter, size: int, elem: string) -> string {
+	e.slices = true
+	if !slice.contains(e.arrays[:], size) {
+		append(&e.arrays, size)
+	}
+	return fmt.aprintf("valuetype '__Array_%d'<%s>", size, elem, allocator = e.allocator)
+}
+
+// write_place_address pushes the address of the value an expression gives, or
+// for a `^T`, of what it refers to. A value with no address of its own, such as a
+// call's result, is stored in a hidden local first.
+write_place_address :: proc(e: ^Emitter, expr: ast.Expr) {
+	if is_reference(e, expr) || addressable(e, expr) {
+		write_struct_address(e, expr)
+		return
+	}
+	write_expr(e, expr)
+	temp := new_temp(e, e.proc_decl, "__array", checker.type_of(e.info, expr))
+	opf(e, -1, "stloc %d", temp)
+	opf(e, +1, "ldloca %d", temp)
+}
+
+// write_first replaces a fixed array's address with its first element's.
+write_first :: proc(e: ^Emitter, t: ^checker.Type) {
+	opf(e, 0, "ldflda !0 %s::'first'", il_type(e, t))
+}
+
+// write_nth replaces the first element's address and a position, which must be
+// in the array, with the address of the element there.
+write_nth :: proc(e: ^Emitter, t: ^checker.Type) {
+	opf(e, +1, "sizeof %s", il_type(e, t.elem))
+	op(e, "mul", -1)
+	op(e, "add", -1)
+}
+
+// write_array_copy replaces a fixed array's address with a slice of new memory
+// that holds its elements.
+write_array_copy :: proc(e: ^Emitter, t: ^checker.Type) {
+	write_first(e, t)
+	opf(e, +1, "ldc.i4 %d", t.size)
+	opf(e, -1, "call valuetype '__Slice'<!0> class '__Arrays'<%s>::'copy'(!0&, int32)", il_type(e, t.elem))
+}
 
 // PRINTING keeps the slices being printed whose elements are `T`, the innermost
 // first, to find one that is inside itself. `enter` adds one, or returns false
@@ -3288,8 +3600,9 @@ LIST :: `.class private sequential ansi sealed beforefieldinit '__List'<T>
 // --- Copying and comparing lists ---------------------------------------------
 
 // A method the emitter writes for one type: a struct that holds lists, or a
-// slice whose elements do, to copy one; a list, to compare two; a slice, to
-// print one; and a list, to print a `^` to one. They go on the root's class,
+// slice or fixed array whose elements do, to copy one; a list or fixed array, to
+// compare two; a slice or fixed array, to print one; and a list or fixed array,
+// to print a `^` to one. They go on the root's class,
 // named by their place in `generated`.
 Generated :: struct {
 	kind: enum u8 {Copy, Equal, Text, Ref_Text},
@@ -3315,6 +3628,7 @@ generated_name :: proc(e: ^Emitter, g: Generated) -> string {
 	case .Ref_Text:
 		return fmt.aprintf("string '%s'::'__text_ref_%d'(object)", e.name, index, allocator = e.allocator)
 	case .Equal:
+		ty = equal_param(e, g.type)
 		return fmt.aprintf("bool '%s'::'__equal_%d'(%s, %s)", e.name, index, ty, ty, allocator = e.allocator)
 	}
 	return fmt.aprintf("%s '%s'::'__copy_%d'(%s)", ty, e.name, index, ty, allocator = e.allocator)
@@ -3359,9 +3673,10 @@ is_fresh :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 	case ^ast.Ternary_Expr:
 		return is_fresh(e, n.then_value) && is_fresh(e, n.else_value)
 	case ^ast.Call_Expr:
-		// A struct's conversion gives the same lists; a list's copies them.
+		// The conversion of a struct or a fixed array gives the same lists;
+		// a list's copies them.
 		to, is_conversion := e.info.calls[n].(^checker.Type)
-		return !is_conversion || to.kind != .Struct || is_fresh(e, n.args[0])
+		return !is_conversion || to.kind != .Struct && to.kind != .Array || is_fresh(e, n.args[0])
 	}
 	return false
 }
@@ -3420,20 +3735,23 @@ write_list_of :: proc(e: ^Emitter, t: ^checker.Type) {
 	opf(e, 0, "call valuetype '__List'<!0> %s::'of'(valuetype '__Slice'<!0>)", il_type(e, t))
 }
 
-// write_sequence_text writes the body of a slice's printing method:
+// write_sequence_text writes the body of a slice's or fixed array's printing method:
 // `[1, 2, 3]`, joined in a StringBuilder. A slice that can hold itself is
 // noted while it is printed, so that it prints as `[...]` inside itself.
 write_sequence_text :: proc(e: ^Emitter, t: ^checker.Type) {
 	ty, elem := il_type(e, t), il_type(e, t.elem)
 	APPEND :: "callvirt instance class [System.Runtime]System.Text.StringBuilder [System.Runtime]System.Text.StringBuilder::Append(string)"
 	some, again, first := new_label(e), new_label(e), new_label(e)
-	op(e, "ldarg 0", +1)
-	write_len(e, t)
-	opf(e, -1, "brtrue L%d", some)
-	op(e, `ldstr "[]"`, +1)
-	op(e, "ret", -1)
-	write_label(e, some)
-	nests := can_hold_itself(e, t)
+	is_array := t.kind == .Array
+	if !is_array { // which is never empty
+		op(e, "ldarg 0", +1)
+		write_len(e, t)
+		opf(e, -1, "brtrue L%d", some)
+		op(e, `ldstr "[]"`, +1)
+		op(e, "ret", -1)
+		write_label(e, some)
+	}
+	nests := !is_array && can_hold_itself(e, t)
 	if nests {
 		e.printing = true
 		new_one := new_label(e)
@@ -3456,13 +3774,21 @@ write_sequence_text :: proc(e: ^Emitter, t: ^checker.Type) {
 	op(e, "pop", -1)
 	write_label(e, first)
 	op(e, "ldloc 0", +1)
-	op(e, "ldarg 0", +1)
-	opf(e, 0, "ldfld !0[] %s::'array'", ty)
-	op(e, "ldarg 0", +1)
-	opf(e, 0, "ldfld int32 %s::'start'", ty)
-	op(e, "ldloc 1", +1)
-	op(e, "add", -1)
-	opf(e, -1, "ldelem %s", elem)
+	if is_array {
+		op(e, "ldarga 0", +1)
+		write_first(e, t)
+		op(e, "ldloc 1", +1)
+		write_nth(e, t)
+		opf(e, 0, "ldobj %s", elem)
+	} else {
+		op(e, "ldarg 0", +1)
+		opf(e, 0, "ldfld !0[] %s::'array'", ty)
+		op(e, "ldarg 0", +1)
+		opf(e, 0, "ldfld int32 %s::'start'", ty)
+		op(e, "ldloc 1", +1)
+		op(e, "add", -1)
+		opf(e, -1, "ldelem %s", elem)
+	}
 	write_text(e, t.elem, inside = true)
 	op(e, APPEND, -1)
 	op(e, "pop", -1)
@@ -3471,8 +3797,12 @@ write_sequence_text :: proc(e: ^Emitter, t: ^checker.Type) {
 	op(e, "add", -1)
 	op(e, "dup", +1)
 	op(e, "stloc 1", -1)
-	op(e, "ldarg 0", +1)
-	write_len(e, t)
+	if is_array {
+		opf(e, +1, "ldc.i4 %d", t.size)
+	} else {
+		op(e, "ldarg 0", +1)
+		write_len(e, t)
+	}
 	opf(e, -2, "blt L%d", again)
 	if nests {
 		opf(e, 0, "call void class '__Printing'<%s>::'leave'()", elem)
@@ -3494,6 +3824,9 @@ can_hold_itself :: proc(e: ^Emitter, t: ^checker.Type) -> bool {
 		seen[t] = true
 		if checker.is_sequence(t) {
 			return t.elem == elem || reaches(t.elem, elem, seen)
+		}
+		if t.kind == .Array {
+			return reaches(t.elem, elem, seen)
 		}
 		for f in t.fields {
 			if reaches(f.type, elem, seen) {
@@ -3532,25 +3865,43 @@ write_generated :: proc(e: ^Emitter) {
 			write_text(e, g.type)
 			op(e, "call string [System.Runtime]System.String::Concat(string, string)", -1)
 		case g.kind == .Equal:
-			// The lengths, then each pair of elements until two differ.
+			// The lengths, which a fixed array's type settles, then each pair of
+			// elements until two differ.
 			locals = "int32"
 			elem := il_type(e, g.type.elem)
 			again, same, differ := new_label(e), new_label(e), new_label(e)
-			for arg in 0..<2 {
-				opf(e, +1, "ldarg %d", arg)
-				write_len(e, g.type)
+			is_array := g.type.kind == .Array
+			if !is_array {
+				for arg in 0..<2 {
+					opf(e, +1, "ldarg %d", arg)
+					write_len(e, g.type)
+				}
+				opf(e, -2, "bne.un L%d", differ)
 			}
-			opf(e, -2, "bne.un L%d", differ)
 			write_label(e, again)
 			op(e, "ldloc 0", +1)
-			op(e, "ldarg 0", +1)
-			write_len(e, g.type)
+			if is_array {
+				opf(e, +1, "ldc.i4 %d", g.type.size)
+			} else {
+				op(e, "ldarg 0", +1)
+				write_len(e, g.type)
+			}
 			opf(e, -2, "bge L%d", same)
 			for arg in 0..<2 {
-				opf(e, +1, "ldarg %d", arg)
-				opf(e, 0, "ldfld !0[] %s::'array'", ty)
-				op(e, "ldloc 0", +1)
-				opf(e, -1, "ldelem %s", elem)
+				if is_array {
+					opf(e, +1, "ldarg %d", arg)
+					write_first(e, g.type)
+					op(e, "ldloc 0", +1)
+					write_nth(e, g.type)
+					if !equal_by_address(g.type.elem) {
+						opf(e, 0, "ldobj %s", elem)
+					}
+				} else {
+					opf(e, +1, "ldarg %d", arg)
+					opf(e, 0, "ldfld !0[] %s::'array'", ty)
+					op(e, "ldloc 0", +1)
+					opf(e, -1, "%s %s", "ldelema" if equal_by_address(g.type.elem) else "ldelem", elem)
+				}
 				unwrap(e, g.type.elem)
 				if g.type.elem.kind == .String {
 					call_helper(e, .Str)
@@ -3560,7 +3911,7 @@ write_generated :: proc(e: ^Emitter) {
 			case .String: op(e, "call bool [System.Runtime]System.String::op_Equality(string, string)", -1)
 			case .Rune:   op(e, "call bool " + RUNE + "::op_Equality(" + RUNE + ", " + RUNE + ")", -1)
 			case .Struct: opf(e, -1, "call bool %s", equals_name(e, g.type.elem))
-			case .List:   opf(e, -1, "call %s", generated_name(e, {.Equal, g.type.elem}))
+			case .List, .Array: opf(e, -1, "call %s", generated_name(e, {.Equal, g.type.elem}))
 			case:         op(e, "ceq", -1)
 			}
 			opf(e, -1, "brfalse L%d", differ)
@@ -3588,22 +3939,35 @@ write_generated :: proc(e: ^Emitter) {
 			}
 			op(e, "ldarg 0", +1)
 		case:
-			// A slice: new memory first, then each element is replaced.
+			// A slice: new memory first, then each element is replaced. A
+			// fixed array is this method's own already.
 			locals = "int32"
 			elem := il_type(e, g.type.elem)
+			is_array := g.type.kind == .Array
 			again, done := new_label(e), new_label(e)
-			op(e, "ldarg 0", +1)
-			opf(e, 0, "call valuetype '__Slice'<!0> %s::'copy'(valuetype '__Slice'<!0>)", ty)
-			op(e, "starg 0", -1)
+			if !is_array {
+				op(e, "ldarg 0", +1)
+				opf(e, 0, "call valuetype '__Slice'<!0> %s::'copy'(valuetype '__Slice'<!0>)", ty)
+				op(e, "starg 0", -1)
+			}
 			write_label(e, again)
 			op(e, "ldloc 0", +1)
-			op(e, "ldarg 0", +1)
-			write_len(e, g.type)
-			opf(e, -2, "bge L%d", done)
-			op(e, "ldarg 0", +1)
-			opf(e, 0, "ldfld !0[] %s::'array'", ty)
-			op(e, "ldloc 0", +1)
-			opf(e, -1, "ldelema %s", elem)
+			if is_array {
+				opf(e, +1, "ldc.i4 %d", g.type.size)
+				opf(e, -2, "bge L%d", done)
+				op(e, "ldarga 0", +1)
+				write_first(e, g.type)
+				op(e, "ldloc 0", +1)
+				write_nth(e, g.type)
+			} else {
+				op(e, "ldarg 0", +1)
+				write_len(e, g.type)
+				opf(e, -2, "bge L%d", done)
+				op(e, "ldarg 0", +1)
+				opf(e, 0, "ldfld !0[] %s::'array'", ty)
+				op(e, "ldloc 0", +1)
+				opf(e, -1, "ldelema %s", elem)
+			}
 			op(e, "dup", +1)
 			opf(e, 0, "ldobj %s", elem)
 			write_copy(e, g.type.elem)
@@ -3624,7 +3988,7 @@ write_generated :: proc(e: ^Emitter) {
 		case .Ref_Text:
 			fmt.sbprintf(&e.b, "  .method assembly static string '__text_ref_%d'(object v) cil managed\n  {{\n", i)
 		case .Equal:
-			fmt.sbprintf(&e.b, "  .method assembly static bool '__equal_%d'(%s a, %s b) cil managed\n  {{\n", i, ty, ty)
+			fmt.sbprintf(&e.b, "  .method assembly static bool '__equal_%d'(%s a, %s b) cil managed\n  {{\n", i, equal_param(e, g.type), equal_param(e, g.type))
 		case:
 			fmt.sbprintf(&e.b, "  .method assembly static %s '__copy_%d'(%s v) cil managed\n  {{\n", ty, i, ty)
 		}
@@ -3852,8 +4216,44 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 // equals_name is a struct's generated equality method, as a call names it:
 // `'Bank'::'__eq_Date'(valuetype 'Bank'.'Date', valuetype 'Bank'.'Date')`.
 equals_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
-	ty := il_type(e, t)
+	ty := equal_param(e, t)
 	return fmt.aprintf("%s::'__eq_%s'(%s, %s)", class_at(e, t.pos), t.declared, ty, ty, allocator = e.allocator)
+}
+
+// equal_by_address reports whether a type's equality method takes the addresses
+// of the two values: a fixed array's, and a big struct's, since .NET can't pass
+// two big values.
+equal_by_address :: proc(t: ^checker.Type) -> bool {
+	BIG :: 16 * 1024
+	if t.kind == .Struct {
+		size, _ := checker.size_of(t)
+		return size > BIG
+	}
+	return t.kind == .Array
+}
+
+// equal_param is the IL type of an equality method's parameters.
+equal_param :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	return fmt.aprintf("%s&", il_type(e, t), allocator = e.allocator) if equal_by_address(t) else il_type(e, t)
+}
+
+// write_equal_args pushes the two sides of `a == b` as its equality method takes
+// them. The left side is copied first if working out the right might change it.
+write_equal_args :: proc(e: ^Emitter, n: ^ast.Binary_Expr) {
+	if !equal_by_address(checker.type_of(e.info, n.left)) {
+		write_expr(e, n.left)
+		write_expr(e, n.right)
+		return
+	}
+	if has_call(e, n.right) {
+		write_expr(e, n.left)
+		temp := new_temp(e, e.proc_decl, "__left", checker.type_of(e.info, n.left))
+		opf(e, -1, "stloc %d", temp)
+		opf(e, +1, "ldloca %d", temp)
+	} else {
+		write_place_address(e, n.left)
+	}
+	write_place_address(e, n.right)
 }
 
 // write_equals writes a struct's equality method, which `==` and `!=` call.
@@ -3864,7 +4264,8 @@ equals_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 write_equals :: proc(e: ^Emitter, t: ^checker.Type) {
 	b := &e.b
 	ty := il_type(e, t)
-	fmt.sbprintf(b, "  .method assembly static bool '__eq_%s'(%s a, %s b) cil managed\n  {{\n    .maxstack 8\n", t.declared, ty, ty)
+	fmt.sbprintf(b, "  .method assembly static bool '__eq_%s'(%s a, %s b) cil managed\n  {{\n    .maxstack 8\n", t.declared, equal_param(e, t), equal_param(e, t))
+	ldarg := "ldarg" if equal_by_address(t) else "ldarga"
 	for &f in t.fields {
 		ref := fmt.aprintf("%s %s::'%s'", il_type(e, f.type), ty, f.name, allocator = e.allocator)
 		if checker.is_wrapped(f.type) {
@@ -3875,25 +4276,31 @@ write_equals :: proc(e: ^Emitter, t: ^checker.Type) {
 		case .String:
 			e.helpers += {.Str}
 			str := fmt.aprintf(helper_info(.Str).signature, e.name, allocator = e.allocator)
-			fmt.sbprintf(b, "    ldarga 0\n    ldfld %s\n    call %s\n", ref, str)
-			fmt.sbprintf(b, "    ldarga 1\n    ldfld %s\n    call %s\n", ref, str)
+			fmt.sbprintf(b, "    %s 0\n    ldfld %s\n    call %s\n", ldarg, ref, str)
+			fmt.sbprintf(b, "    %s 1\n    ldfld %s\n    call %s\n", ldarg, ref, str)
 			strings.write_string(b, "    call bool [System.Runtime]System.String::op_Equality(string, string)\n    brfalse L0\n")
 		case .Rune:
-			fmt.sbprintf(b, "    ldarga 0\n    ldfld %s\n    ldarga 1\n    ldfld %s\n", ref, ref)
+			fmt.sbprintf(b, "    %s 0\n    ldfld %s\n    %s 1\n    ldfld %s\n", ldarg, ref, ldarg, ref)
 			strings.write_string(b, "    call bool " + RUNE + "::op_Equality(" + RUNE + ", " + RUNE + ")\n    brfalse L0\n")
 		case .Struct:
-			fmt.sbprintf(b, "    ldarga 0\n    ldfld %s\n    ldarga 1\n    ldfld %s\n", ref, ref)
+			ldfld := "ldflda" if equal_by_address(f.type) else "ldfld"
+			fmt.sbprintf(b, "    %s 0\n    %s %s\n    %s 1\n    %s %s\n", ldarg, ldfld, ref, ldarg, ldfld, ref)
 			fmt.sbprintf(b, "    call bool %s\n    brfalse L0\n", equals_name(e, f.type))
+		case .Array:
+			for arg in 0..<2 {
+				fmt.sbprintf(b, "    %s %d\n    ldflda %s\n", ldarg, arg, field_name(e, t, &f))
+			}
+			fmt.sbprintf(b, "    call %s\n    brfalse L0\n", generated_name(e, {.Equal, f.type}))
 		case .List:
 			for arg in 0..<2 {
-				fmt.sbprintf(b, "    ldarga %d\n    ldfld %s\n", arg, field_name(e, t, &f))
+				fmt.sbprintf(b, "    %s %d\n    ldfld %s\n", ldarg, arg, field_name(e, t, &f))
 				if is_untyped_field(e, t, &f) {
-					fmt.sbprintf(b, "    call valuetype '__List'<!0> %s::'typed'(%s)\n", il_type(e, f.type), UNTYPED_LIST)
+					fmt.sbprintf(b, "    %s\n", typed_call(e, f.type))
 				}
 			}
 			fmt.sbprintf(b, "    call %s\n    brfalse L0\n", generated_name(e, {.Equal, f.type}))
 		case:
-			fmt.sbprintf(b, "    ldarga 0\n    ldfld %s\n    ldarga 1\n    ldfld %s\n    bne.un L0\n", ref, ref)
+			fmt.sbprintf(b, "    %s 0\n    ldfld %s\n    %s 1\n    ldfld %s\n    bne.un L0\n", ldarg, ref, ldarg, ref)
 		}
 	}
 	strings.write_string(b, "    ldc.i4 1\n    ret\n  L0:\n    ldc.i4 0\n    ret\n  }\n")

@@ -199,6 +199,7 @@ Expr :: union {
 	^Ref_Type,
 	^Slice_Type,
 	^List_Type,
+	^Array_Type,
 	^Index_Expr,
 	^Slice_Expr,
 }
@@ -212,6 +213,13 @@ Slice_Type :: struct {
 // [*]Type, a list.
 List_Type :: struct {
 	pos:  Pos, // `[`
+	elem: Expr,
+}
+
+// [size]Type, a fixed array.
+Array_Type :: struct {
+	pos:  Pos,  // `[`
+	size: Expr, // nil for `[?]`, which counts the elements of the literal after it
 	elem: Expr,
 }
 
@@ -344,6 +352,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Ref_Type:      return n.pos
 	case ^Slice_Type:    return n.pos
 	case ^List_Type:     return n.pos
+	case ^Array_Type:    return n.pos
 	case ^Index_Expr:    return n.pos
 	case ^Slice_Expr:    return n.pos
 	}

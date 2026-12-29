@@ -43,6 +43,7 @@ Type_Kind :: enum u8 {
 	Pointer, // `^T`, a reference to a `T` in a box on the heap
 	Slice,   // `[]T`, a view of some elements
 	List,    // `[*]T`, any number of elements, a value that owns them
+	Array,   // `[N]T`, `N` elements, a value like a struct
 	Ref,     // `&T`, a variable passed by reference; named only in messages
 }
 
@@ -51,7 +52,8 @@ Type :: struct {
 	name:  string,  // as error messages show it; once its package is checked, with the package: `combat.Player`
 	declared: string, // a struct's or distinct type's name as declared: `Player`
 	elems: []^Type, // a tuple's types
-	elem:  ^Type,   // the type a `^T` points at, a `&T` refers to, or a `[]T` or `[*]T` holds
+	elem:  ^Type,   // the type a `^T` points at, a `&T` refers to, or a `[]T`, `[*]T` or `[N]T` holds
+	size:  int,     // how many elements a `[N]T` has
 
 	// A distinct type (`HP as distinct int`) has the kind of the type it is
 	// made from, so it works like it, and keeps that type in `original`.
@@ -65,6 +67,7 @@ Type :: struct {
 	methods: [dynamic]^ast.Proc_Decl, // in the order declared
 	decl:    ^ast.Struct_Decl,
 	cyclic:  bool,
+	fields_state: enum u8 {Unknown, Working_Out, Known}, // see know_fields
 }
 
 Field :: struct {
@@ -177,6 +180,9 @@ ZERO_HAS_NO_TYPE :: "`zero` has no type of its own, and nothing here gives it on
 NEGATIVE_INDEX :: "expected an index of 0 or more, got %d"
 MAX_SIZE :: i128(max(i32)) // the most elements a slice can have
 BAD_SIZE :: "expected a size from 0 to 2147483647, got %d"
+MAX_BYTES :: 1 << 20 // .NET's limit for a fixed array
+MAX_ELEMENT :: 1 << 16 - 1 // and for an element of a slice or a list
+MAX_BEFORE :: 1 << 16 - 1 // .NET's limit for the arguments before another one
 LIT_HAS_NO_TYPE :: "a `{…}` literal has no type of its own, and nothing here gives it one"
 NIL_HAS_NO_TYPE :: "`nil` has no type of its own, and nothing here gives it one"
 NEW_HAS_NO_TYPE :: "`new {…}` has no type of its own, and nothing here gives it one"
@@ -539,6 +545,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Ref_Type:      return n
 	case ^ast.Slice_Type:    return n
 	case ^ast.List_Type:     return n
+	case ^ast.Array_Type:    return n
 	case ^ast.Index_Expr:    return n
 	case ^ast.Slice_Expr:    return n
 	}
@@ -568,6 +575,12 @@ Node_Use :: struct {
 	entity: ^Entity, // the global used, nil for a proc
 }
 
+// A slice, list or fixed array type, and where it was first written.
+Type_Made :: struct {
+	type: ^Type,
+	pos:  lexer.Pos,
+}
+
 // A name that means something only in one file, such as an import's.
 File_Name :: struct {
 	file: int, // as in lexer.Pos
@@ -582,6 +595,8 @@ Checker :: struct {
 	refs:      map[^Type]^Type, // `&T` for each `T`, for messages
 	slices:    map[^Type]^Type, // each `[]T` made, by its `T`
 	lists:     map[^Type]^Type, // each `[*]T`
+	arrays:    [dynamic]Type_Made, // each `[N]T`, in the order made
+	sequences: [dynamic]Type_Made, // each `[]T` and `[*]T` written
 	tuples:    [dynamic]^Type,  // every tuple made, whose names hold their types' names
 
 	packages:   []^ast.Package,  // the whole program, dependencies first
@@ -614,6 +629,7 @@ Checker :: struct {
 	// Methods whose type or name is wrong, which are reported once and
 	// otherwise skipped.
 	broken_methods: map[^ast.Proc_Decl]bool,
+	methods_known: bool, // the package's methods are collected
 	distinct_structs: [dynamic]^Type, // the package's distinct structs, whose fields are copied once their originals have theirs
 }
 
@@ -661,6 +677,8 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		refs      = make(map[^Type]^Type, allocator),
 		slices    = make(map[^Type]^Type, allocator),
 		lists     = make(map[^Type]^Type, allocator),
+		arrays    = make([dynamic]Type_Made, allocator),
+		sequences = make([dynamic]Type_Made, allocator),
 		chain     = make([dynamic]Link, allocator),
 		global_decls  = make([dynamic]^ast.Var_Decl, allocator),
 		globals_typed = make(map[^ast.Var_Decl]bool, allocator),
@@ -702,6 +720,32 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	for pkg in packages {
 		check_package(&c, pkg)
 	}
+	if len(errors) == 0 {
+		// Once every struct has its fields.
+		for made in c.arrays {
+			inner, _ := size_of(made.type.elem)
+			if size, _ := size_of(made.type); size > MAX_BYTES && inner <= MAX_BYTES {
+				errorf(&c, made.pos, "%s takes %d bytes, and a fixed array can take at most %d", a_type(&c, made.type), size, MAX_BYTES)
+			}
+		}
+		for made in c.sequences {
+			elem := made.type.elem
+			size, _ := size_of(elem)
+			reported := elem.kind == .Array && size > MAX_BYTES
+			if size > MAX_ELEMENT && !reported {
+				errorf(&c, made.pos, "an element of %s takes %d bytes, and it can take at most %d", a_type(&c, made.type), size, MAX_ELEMENT)
+			}
+		}
+		for pkg in packages {
+			for file in pkg.files {
+				for decl in file.decls {
+					if d, is_proc := decl.(^ast.Proc_Decl); is_proc {
+						check_signature_size(&c, d)
+					}
+				}
+			}
+		}
+	}
 	// Only in a program without errors, where every use has been seen.
 	if len(errors) == 0 {
 		for e in c.can_be_unused {
@@ -722,6 +766,7 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 	c.scopes[pkg] = c.package_scope
 	clear(&c.global_decls)
 	clear(&c.distinct_structs)
+	c.methods_known = false
 	first_struct, first_distinct := len(info.structs), len(info.distincts)
 
 	decls := make([dynamic]ast.Decl, c.allocator)
@@ -741,13 +786,10 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 		}
 	}
 	for t in info.structs[first_struct:] {
-		resolve_fields(c, t)
+		know_fields(c, t)
 	}
-	// A distinct struct has its original's fields, but its own methods.
 	for t in c.distinct_structs {
-		fields := make([dynamic]Field, len(t.original.fields), c.allocator)
-		copy(fields[:], t.original.fields[:])
-		t.fields = fields
+		know_fields(c, t)
 		append(&info.structs, t)
 	}
 	check_struct_cycles(c, info.structs[first_struct:])
@@ -757,9 +799,10 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 			collect_method(c, d)
 		}
 	}
+	c.methods_known = true
 	for decl in decls {
 		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && !c.broken_methods[d] {
-			check_signature(c, d)
+			know_signature(c, d)
 		}
 	}
 	if pkg.path == "" {
@@ -826,6 +869,7 @@ name_with_package :: proc(c: ^Checker, structs, distincts: []^Type) {
 		case .Ref:     return strings.concatenate({"&", name_of(c, t.elem)}, c.allocator)
 		case .Slice:   return strings.concatenate({"[]", name_of(c, t.elem)}, c.allocator)
 		case .List:    return strings.concatenate({"[*]", name_of(c, t.elem)}, c.allocator)
+		case .Array:   return fmt.aprintf("[%d]%s", t.size, name_of(c, t.elem), allocator = c.allocator)
 		}
 		return t.name
 	}
@@ -833,6 +877,9 @@ name_with_package :: proc(c: ^Checker, structs, distincts: []^Type) {
 		for _, t in made {
 			t.name = name_of(c, t)
 		}
+	}
+	for made in c.arrays {
+		made.type.name = name_of(c, made.type)
 	}
 	for t in c.tuples {
 		t.name = tuple_name(c, t.elems)
@@ -1078,6 +1125,34 @@ proc_name :: proc(c: ^Checker, d: ^ast.Proc_Decl) -> string {
 	return with_package(c, package_of(c.info, d.pos), name)
 }
 
+// know_fields makes sure a struct's fields are worked out. They are needed
+// early where the size of a fixed array comes from a global: `[len(DAYS)]f64`.
+// It returns false if that is while working them out.
+know_fields :: proc(c: ^Checker, t: ^Type) -> bool {
+	if t.kind != .Struct || t.fields_state == .Known {
+		return true
+	}
+	if t.fields_state == .Working_Out {
+		errorf(c, t.pos, "`%s` is defined in terms of itself", t.name)
+		return false
+	}
+	t.fields_state = .Working_Out
+	if t.original != nil {
+		// A distinct struct has its original's fields, but its own methods.
+		know_fields(c, t.original)
+		fields := make([dynamic]Field, len(t.original.fields), c.allocator)
+		copy(fields[:], t.original.fields[:])
+		t.fields = fields
+	} else {
+		saved_scope := c.scope
+		c.scope = c.package_scope
+		resolve_fields(c, t)
+		c.scope = saved_scope
+	}
+	t.fields_state = .Known
+	return true
+}
+
 // resolve_fields works out a struct's field types, once every type at the
 // top level is declared, so a field can name a struct declared further down.
 // Grouped fields share one type expression, which is resolved once.
@@ -1117,6 +1192,10 @@ check_struct_cycles :: proc(c: ^Checker, structs: []^Type) {
 			}
 		}
 		for ft in inside {
+			ft := ft
+			for ft.kind == .Array {
+				ft = ft.elem // its elements are stored in it
+			}
 			if ft.kind != .Struct {
 				continue
 			}
@@ -1495,6 +1574,46 @@ make_distinct :: proc(c: ^Checker, e: ^Entity, original: ^Type) -> ^Type {
 }
 
 // --- Procs and statements ---------------------------------------------------
+
+// check_signature_size checks that a proc's parameters, and its results if it
+// has several, fit where .NET puts them: only the last can be a big one.
+check_signature_size :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
+	check :: proc(c: ^Checker, pos: lexer.Pos, before: ^int, t: ^Type, by_ref: bool, what: string) -> bool {
+		if before^ > MAX_BEFORE {
+			errorf(c, pos, "the %s before this one take %d bytes, and they can take at most %d", what, before^, MAX_BEFORE)
+			return false
+		}
+		size, _ := size_of(t)
+		before^ += 8 if by_ref else mem.align_forward_int(size, 8)
+		return true
+	}
+	before := 0
+	params := c.info.params[d]
+	for param in params {
+		if !check(c, param.pos, &before, param.type, param.by_ref, "parameters") {
+			break
+		}
+	}
+	before = 0
+	if result := c.info.results[d]; result != nil && result.kind == .Tuple && len(d.results) == len(result.elems) {
+		for t, i in result.elems {
+			if !check(c, ast.expr_pos(d.results[i].type), &before, t, false, "results") {
+				break
+			}
+		}
+	}
+}
+
+// know_signature makes sure a proc's parameters and results are worked out.
+know_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
+	if d in c.info.params {
+		return
+	}
+	saved_scope := c.scope
+	c.scope = c.package_scope
+	check_signature(c, d)
+	c.scope = saved_scope
+}
 
 // check_signature works out a proc's parameter types, before any body is
 // checked, so a call can be checked wherever the proc is declared. Grouped
@@ -1909,17 +2028,17 @@ check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 		report_no_type(c, s.over)
 	case sequence_in(t) != nil:
 		elem = sequence_in(t).elem
-		if s.by_ref && t.kind == .List {
+		if s.by_ref && (t.kind == .List || t.kind == .Array) {
 			owned, slice = check_elements_changeable(c, s.over)
 		} else if s.by_ref && t.kind == .Slice {
 			slice = s.over
 		}
 	case s.by_ref:
-		errorf(c, ast.expr_pos(s.over), "expected a slice or a list after `in`, got %s", a_type(c, t))
+		errorf(c, ast.expr_pos(s.over), "expected a slice, a list or a fixed array after `in`, got %s", a_type(c, t))
 	case t.kind == .String:
 		elem = t_rune
 	case:
-		errorf(c, ast.expr_pos(s.over), "expected a range, a string, a slice or a list after `in`, got %s", a_type(c, t))
+		errorf(c, ast.expr_pos(s.over), "expected a range, a string, a slice, a list or a fixed array after `in`, got %s", a_type(c, t))
 	}
 	var := declare_loop_var(c, s.var, elem)
 	var.by_ref, var.owned, var.slice = s.by_ref, owned, slice
@@ -1946,7 +2065,7 @@ check_elements_changeable :: proc(c: ^Checker, list: ast.Expr) -> (owned: bool, 
 	case .Call_Result:
 		error_at(c, pos, "an element of a call's result can't be changed")
 	case .Not_Variable:
-		error_at(c, pos, "only the elements of a list in a variable can be changed")
+		errorf(c, pos, "only the elements of %s in a variable can be changed", "a fixed array" if c.info.types[expr_key(list)].kind == .Array else "a list")
 	}
 	return false, nil
 }
@@ -2221,7 +2340,7 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 			return t_invalid
 		}
 		if !can_be_shared(elem) {
-			errorf(c, ast.expr_pos(ptr.elem), "expected a struct or list type after `^`, got the type `%s`", elem.name)
+			errorf(c, ast.expr_pos(ptr.elem), "expected a struct, list or fixed array type after `^`, got the type `%s`", elem.name)
 			return t_invalid
 		}
 		return pointer_to(c, elem)
@@ -2231,14 +2350,26 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		if elem == t_invalid {
 			return t_invalid
 		}
-		return slice_of(c, elem)
+		return note_sequence(c, slice_of(c, elem), slice.pos)
 	}
 	if list, is_list := e.(^ast.List_Type); is_list {
 		elem := resolve_type(c, list.elem)
 		if elem == t_invalid {
 			return t_invalid
 		}
-		return list_of(c, elem)
+		return note_sequence(c, list_of(c, elem), list.pos)
+	}
+	if array, is_array := e.(^ast.Array_Type); is_array {
+		if array.size == nil {
+			error_at(c, array.pos, "`[?]` can only be written before a literal")
+			return t_invalid
+		}
+		size, ok := check_size(c, array.size)
+		elem := resolve_type(c, array.elem)
+		if !ok || elem == t_invalid {
+			return t_invalid
+		}
+		return array_of(c, elem, size, array.pos)
 	}
 	entity, is_name := resolve_name(c, e)
 	if !is_name {
@@ -2275,7 +2406,106 @@ report_no_package :: proc(c: ^Checker, e: ast.Expr, otherwise: string) {
 
 // can_be_shared reports whether there is a `^T` for a type `T`, made by `new`.
 can_be_shared :: proc(t: ^Type) -> bool {
-	return t.kind == .Struct || t.kind == .List
+	return t.kind == .Struct || t.kind == .List || t.kind == .Array
+}
+
+// note_sequence notes where a slice or list type is first written.
+note_sequence :: proc(c: ^Checker, t: ^Type, pos: lexer.Pos) -> ^Type {
+	for made in c.sequences {
+		if made.type == t {
+			return t
+		}
+	}
+	append(&c.sequences, Type_Made{t, pos})
+	return t
+}
+
+// check_size works out the size of a fixed array, `[size]T`, which must be a
+// whole number known at compile time.
+check_size :: proc(c: ^Checker, e: ast.Expr) -> (size: int, ok: bool) {
+	t := check_value(c, e)
+	switch {
+	case t == t_invalid:
+		return
+	case t == t_zero:
+		report_no_type(c, e)
+		return
+	case !is_integer(t):
+		errorf(c, ast.expr_pos(e), "expected an integer size in `[…]`, got %s", a_type(c, t))
+		return
+	}
+	value, is_constant := value_of(c.info, e)
+	if !is_constant {
+		got := ", got a variable" if entity_of(c.info, e) != nil else ""
+		errorf(c, ast.expr_pos(e), "expected a size known at compile time%s", got)
+		return
+	}
+	n := value.(i128)
+	if n < 1 {
+		errorf(c, ast.expr_pos(e), "expected a size of at least 1, got %d", n)
+		return
+	}
+	if n > MAX_SIZE {
+		errorf(c, ast.expr_pos(e), "expected a size from 1 to %d, got %d", MAX_SIZE, n)
+		return
+	}
+	return int(n), true
+}
+
+// literal_type works out the type written before a literal's `{`. A `[?]T` has
+// as many elements as the literal.
+literal_type :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
+	array, is_array := lit.type.(^ast.Array_Type)
+	if !is_array || array.size != nil {
+		return resolve_type(c, lit.type)
+	}
+	elem := resolve_type(c, array.elem)
+	if elem == t_invalid {
+		return t_invalid
+	}
+	if len(lit.elems) == 0 {
+		error_at(c, lit.close, "expected at least 1 element, got none")
+		return t_invalid
+	}
+	return array_of(c, elem, len(lit.elems), array.pos)
+}
+
+// array_of returns the type `[size]t`, the same one every time. `pos` is
+// where it is written.
+array_of :: proc(c: ^Checker, t: ^Type, size: int, pos: lexer.Pos) -> ^Type {
+	for made in c.arrays {
+		if made.type.elem == t && made.type.size == size {
+			return made.type
+		}
+	}
+	a := new(Type, c.allocator)
+	a^ = Type{kind = .Array, name = fmt.aprintf("[%d]%s", size, t.name, allocator = c.allocator), elem = t, size = size}
+	append(&c.arrays, Type_Made{a, pos})
+	return a
+}
+
+// size_of is how many bytes .NET stores a value of a type in, and what their
+// address must be a multiple of. A size too big to matter stops growing.
+size_of :: proc(t: ^Type) -> (size, align: int) {
+	HUGE :: 1 << 60
+	#partial switch t.kind {
+	case .Bool:             return 1, 1
+	case .Rune:             return 4, 4
+	case .String, .Pointer: return 8, 8
+	case .Slice, .List:     return 16, 8
+	case .Array:
+		size, align = size_of(t.elem)
+		return size * t.size if size < HUGE / t.size else HUGE, align
+	case .Struct:
+		align = 1
+		for f in t.fields {
+			field_size, field_align := size_of(f.type)
+			size = mem.align_forward_int(size, field_align) + field_size
+			align = max(align, field_align)
+		}
+		return min(max(mem.align_forward_int(size, align), 1), HUGE), align
+	}
+	return bits(t) / 8, bits(t) / 8
 }
 
 // pointer_to returns the type `^t`, the same one every time.
@@ -2311,21 +2541,21 @@ sequence_of :: proc(c: ^Checker, t: ^Type, kind: Type_Kind) -> ^Type {
 }
 
 // is_sequence_type reports whether an expression is a type written with
-// brackets, `[]T` or `[*]T`.
+// brackets, `[]T`, `[*]T` or `[N]T`.
 is_sequence_type :: proc(e: ast.Expr) -> bool {
 	#partial switch _ in e {
-	case ^ast.Slice_Type, ^ast.List_Type:
+	case ^ast.Slice_Type, ^ast.List_Type, ^ast.Array_Type:
 		return true
 	}
 	return false
 }
 
-// sequence_in is the slice or list that `[` and `len` work on in a value of
-// type `t`: itself, or the list a `^[*]T` refers to. It is nil for any other.
+// sequence_in is the slice, list or fixed array that `[` and `len` work on in a
+// value of type `t`: itself, or what a `^[*]T` or `^[N]T` refers to. It is nil for any other.
 sequence_in :: proc(t: ^Type) -> ^Type {
 	switch {
-	case is_sequence(t):                                return t
-	case t.kind == .Pointer && t.elem.kind == .List: return t.elem
+	case is_sequence(t) || t.kind == .Array: return t
+	case t.kind == .Pointer && (t.elem.kind == .List || t.elem.kind == .Array): return t.elem
 	}
 	return nil
 }
@@ -2336,13 +2566,14 @@ is_sequence :: proc(t: ^Type) -> bool {
 }
 
 // contains reports whether a value of type `t` is of one of the kinds, or
-// holds one that is: in a struct's fields or a list's elements, at any depth.
+// holds one that is: in a struct's fields or the elements of a list or fixed
+// array, at any depth.
 // What a `^T` or a slice looks at isn't part of it.
 contains :: proc(t: ^Type, kinds: bit_set[Type_Kind], inside: ^Containing = nil) -> bool {
 	if t.kind in kinds {
 		return true
 	}
-	if t.kind != .Struct && t.kind != .List {
+	if t.kind != .Struct && t.kind != .List && t.kind != .Array {
 		return false
 	}
 	for outer := inside; outer != nil; outer = outer.inside {
@@ -2351,7 +2582,7 @@ contains :: proc(t: ^Type, kinds: bit_set[Type_Kind], inside: ^Containing = nil)
 		}
 	}
 	here := Containing{t, inside}
-	if t.kind == .List {
+	if t.kind != .Struct {
 		return contains(t.elem, kinds, &here)
 	}
 	for f in t.fields {
@@ -2575,9 +2806,9 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 			return .In_Func if in_func(c) else .Changeable, ""
 		}
 		// So can the elements a slice looks at, which aren't its own. A
-		// list's are part of it, as a struct's fields are.
+		// list's and a fixed array's are part of it, as a struct's fields are.
 		if index, is_index := root.(^ast.Index_Expr); is_index {
-			if t := c.info.types[expr_key(index.expr)]; t == nil || t.kind != .List {
+			if !owns_elements(c, index.expr) {
 				return .In_Slice if in_func(c) else .Changeable, ""
 			}
 			root = index.expr
@@ -2613,6 +2844,14 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 	return .Not_Variable, ""
 }
 
+// owns_elements reports whether the elements of `e` are part of it: those of a
+// list or a fixed array, and not a slice's. A `^[N]T` counts too, since what it
+// refers to is reached through it like a struct's fields.
+owns_elements :: proc(c: ^Checker, e: ast.Expr) -> bool {
+	t := c.info.types[expr_key(e)]
+	return t != nil && (t.kind == .List || t.kind == .Array || t.kind == .Pointer && t.elem.kind == .Array)
+}
+
 // slice_reached returns the slice through which why_unchangeable found that
 // something is .In_Slice: `s` for `s[0].items[1]`.
 slice_reached :: proc(c: ^Checker, e: ast.Expr) -> ast.Expr {
@@ -2623,7 +2862,7 @@ slice_reached :: proc(c: ^Checker, e: ast.Expr) -> ast.Expr {
 		}
 		#partial switch n in root {
 		case ^ast.Index_Expr:
-			if t := c.info.types[expr_key(n.expr)]; t == nil || t.kind != .List {
+			if !owns_elements(c, n.expr) {
 				return n.expr
 			}
 			root = n.expr
@@ -2823,6 +3062,9 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		c.info.calls[call] = builtin
 		return ok
 	}
+	if package_of(c.info, e.proc_decl.pos) == c.pkg {
+		know_signature(c, e.proc_decl)
+	}
 	c.info.calls[call] = e.proc_decl
 	add_use(c, {node = e.proc_decl})
 	return check_arguments(c, call, e.proc_decl)
@@ -2854,8 +3096,12 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 			report_no_type(c, arg)
 			return nil, false
 		case t.kind != .String && sequence_in(t) == nil:
-			errorf(c, ast.expr_pos(arg), "expected a string, a slice or a list in `len`, got %s", a_type(c, t))
+			errorf(c, ast.expr_pos(arg), "expected a string, a slice, a list or a fixed array in `len`, got %s", a_type(c, t))
 			return nil, false
+		}
+		if s := sequence_in(t); s != nil && s.kind == .Array && !has_call(c, arg) {
+			// Its type says how many it has, so it is a constant.
+			c.info.values[call] = i128(s.size)
 		}
 		return t_int, true
 
@@ -2992,13 +3238,41 @@ check_index :: proc(c: ^Checker, n: ^ast.Index_Expr) -> ^Type {
 		return t_invalid
 	}
 	if sequence_in(t) == nil {
-		errorf(c, ast.expr_pos(n.expr), "expected a slice or a list before `[`, got %s", a_type(c, t))
+		errorf(c, ast.expr_pos(n.expr), "expected a slice, a list or a fixed array before `[`, got %s", a_type(c, t))
 		return t_invalid
 	}
-	if !check_position(c, n.index, it, "an integer index", i128(max(u64)), NEGATIVE_INDEX) {
+	most, wrong := i128(max(u64)), string(NEGATIVE_INDEX)
+	if s := sequence_in(t); s.kind == .Array {
+		most = i128(s.size - 1)
+		wrong = fmt.aprintf("expected an index from 0 to %d, got %%d", most, allocator = c.allocator)
+	}
+	if !check_position(c, n.index, it, "an integer index", most, wrong) {
 		return t_invalid
 	}
 	return sequence_in(t).elem
+}
+
+// has_call reports whether an expression calls a proc anywhere in it.
+has_call :: proc(c: ^Checker, e: ast.Expr) -> bool {
+	if _, is_constant := value_of(c.info, e); is_constant || e == nil {
+		return false
+	}
+	#partial switch n in e {
+	case ^ast.Ident, ^ast.Basic_Lit: return false
+	case ^ast.Selector_Expr: return has_call(c, n.expr)
+	case ^ast.Index_Expr:    return has_call(c, n.expr) || has_call(c, n.index)
+	case ^ast.Deref_Expr:    return has_call(c, n.expr)
+	case ^ast.Unary_Expr:    return has_call(c, n.operand)
+	case ^ast.Binary_Expr:   return has_call(c, n.left) || has_call(c, n.right)
+	case ^ast.Composite_Lit:
+		for elem in n.elems {
+			if has_call(c, elem.value) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
 }
 
 // check_sliceable checks that a list can be sliced: only one that can change,
@@ -3037,7 +3311,11 @@ check_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> ^Type {
 		return t_invalid
 	}
 	if sequence_in(t) == nil {
-		errorf(c, ast.expr_pos(n.expr), "expected a slice or a list before `[`, got %s", a_type(c, t))
+		errorf(c, ast.expr_pos(n.expr), "expected a slice, a list or a fixed array before `[`, got %s", a_type(c, t))
+		return t_invalid
+	}
+	if sequence_in(t).kind == .Array {
+		error_at(c, ast.expr_pos(n.expr), "a fixed array can't be sliced")
 		return t_invalid
 	}
 	if t.kind == .List && !check_sliceable(c, n.expr) {
@@ -3065,7 +3343,7 @@ check_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> ^Type {
 // path to the field, as in `bag.items`, and its type, or nil if there is none.
 find_slice :: proc(c: ^Checker, t: ^Type) -> (path: string, type: ^Type) {
 	for f in t.fields {
-		if f.type.kind == .Slice || f.type.kind == .List && contains(f.type, {.Slice}) {
+		if f.type.kind == .Slice || (f.type.kind == .List || f.type.kind == .Array) && contains(f.type, {.Slice}) {
 			return f.name, f.type
 		}
 		if f.type.kind == .Struct && contains(f.type, {.Slice}) {
@@ -3076,10 +3354,10 @@ find_slice :: proc(c: ^Checker, t: ^Type) -> (path: string, type: ^Type) {
 	return "", nil
 }
 
-// slice_inside is the first slice a list's elements hold.
+// slice_inside is the first slice the elements of a list or fixed array hold.
 slice_inside :: proc(c: ^Checker, t: ^Type) -> ^Type {
 	#partial switch t.kind {
-	case .List:
+	case .List, .Array:
 		return slice_inside(c, t.elem)
 	case .Struct:
 		_, inner := find_slice(c, t)
@@ -3109,6 +3387,11 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		return false
 	}
 	m := find_method(t, name)
+	if m == nil && !c.methods_known && package_of(c.info, t.pos) == c.pkg {
+		// Working out the size of a fixed array in a struct or an alias.
+		error_at(c, callee.field.pos, "a method can't be called in the size of a type in this version of Nido")
+		return false
+	}
 	if m == nil {
 		if f, _ := find_field(t, name); f != nil && is_private_here(c, name, f.pos) {
 			report_private(c, callee.field.pos, name, package_of(c.info, f.pos))
@@ -3363,7 +3646,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 			// It could only be a literal of the type; `new` makes the `^`.
 			errorf(c, lit.pos, "expected %s%s, got %s", a_type(c, to), place, a_type(c, to.elem))
 			return t_invalid
-		case to.kind != .Struct && !is_sequence(to):
+		case to.kind != .Struct && !is_sequence(to) && to.kind != .Array:
 			errorf(c, lit.pos, "expected %s%s, got a `{{…}}` literal", a_type(c, to), place)
 			return t_invalid
 		}
@@ -3412,7 +3695,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 	case .Zero:
 		report_no_type(c, e)
 		return t_invalid
-	case .Struct, .Pointer, .Slice, .List:
+	case .Struct, .Pointer, .Slice, .List, .Array:
 		// Not a constant: the emitter makes a zeroed value, or a null
 		// reference.
 		c.info.types[key] = to
@@ -3618,13 +3901,13 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 				return t_invalid
 			}
 			if !can_be_shared(lt) {
-				errorf(c, n.lit.pos, "expected a struct or list type in `new(…)`, got the type `%s`", lt.name)
+				errorf(c, n.lit.pos, "expected a struct, list or fixed array type in `new(…)`, got the type `%s`", lt.name)
 				return t_invalid
 			}
 		} else {
-			lt := resolve_type(c, n.lit.type)
+			lt := literal_type(c, n.lit)
 			if lt != t_invalid && !can_be_shared(lt) {
-				errorf(c, n.lit.pos, "expected a struct or list type before `{{`, got the type `%s`", lt.name)
+				errorf(c, n.lit.pos, "expected a struct, list or fixed array type before `{{`, got the type `%s`", lt.name)
 			}
 			if lt == t_invalid || !can_be_shared(lt) {
 				for elem in n.lit.elems {
@@ -3645,7 +3928,7 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	case ^ast.Slice_Expr:
 		return check_slicing(c, n)
 
-	case ^ast.Pointer_Type, ^ast.Ref_Type, ^ast.Slice_Type, ^ast.List_Type:
+	case ^ast.Pointer_Type, ^ast.Ref_Type, ^ast.Slice_Type, ^ast.List_Type, ^ast.Array_Type:
 		error_at(c, ast.expr_pos(n), "expected a value, got a type")
 		return t_invalid
 
@@ -3711,19 +3994,19 @@ check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
 	t := t_invalid
 	type_ok := false
 	if is_sequence_type(lit.type) {
-		t = resolve_type(c, lit.type)
+		t = literal_type(c, lit)
 		type_ok = t != t_invalid
 	} else if entity, is_name := resolve_name(c, lit.type); is_name {
 		switch {
 		case entity == nil: // reported
-		case entity.kind != .Type || entity.type.kind != .Struct && !is_sequence(entity.type):
-			errorf(c, ast.expr_pos(lit.type), "expected a struct, slice or list type before `{{`, got %s", describe_entity(c, entity))
+		case entity.kind != .Type || !can_be_shared(entity.type) && entity.type.kind != .Slice:
+			errorf(c, ast.expr_pos(lit.type), "expected a struct, slice, list or fixed array type before `{{`, got %s", describe_entity(c, entity))
 		case:
 			t = entity.type
 			type_ok = true
 		}
 	} else {
-		report_no_package(c, lit.type, "expected a struct, slice or list type before `{`")
+		report_no_package(c, lit.type, "expected a struct, slice, list or fixed array type before `{`")
 	}
 	if !type_ok {
 		for elem in lit.elems {
@@ -3739,7 +4022,10 @@ check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
 // zero.
 check_lit_elems :: proc(c: ^Checker, lit: ^ast.Composite_Lit, t: ^Type) -> ^Type {
 	ok := true
-	if is_sequence(t) {
+	if !know_fields(c, t) {
+		return t_invalid
+	}
+	if is_sequence(t) || t.kind == .Array {
 		for elem in lit.elems {
 			vt := check_value(c, elem.value)
 			if elem.key != nil {
@@ -3748,6 +4034,12 @@ check_lit_elems :: proc(c: ^Checker, lit: ^ast.Composite_Lit, t: ^Type) -> ^Type
 			} else if assign_to(c, elem.value, vt, t.elem) == t_invalid {
 				ok = false
 			}
+		}
+		if n := len(lit.elems); t.kind == .Array && n > 0 && n != t.size {
+			// Every element or none: at the first extra one, or at the `}`.
+			pos := ast.expr_pos(lit.elems[t.size].value) if n > t.size else lit.close
+			errorf(c, pos, "expected %s, got %d", count_of(c, t.size, "element"), n)
+			return t_invalid
 		}
 		return t if ok else t_invalid
 	}
@@ -3834,6 +4126,9 @@ check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 	}
 	if t.kind != .Struct {
 		errorf(c, ast.expr_pos(n.expr), "expected a struct before `.%s`, got %s", n.field.name, a_type(c, t))
+		return t_invalid
+	}
+	if !know_fields(c, t) {
 		return t_invalid
 	}
 	f, _ := find_field(t, n.field.name)
@@ -3971,8 +4266,15 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 		return to
 	case is_sequence(to):
 		// A copy of the elements, or a string's characters.
-		if !(is_sequence(from) && identical(from.elem, to.elem)) && !(is_runes(to) && from.kind == .String) {
-			errorf(c, ast.expr_pos(arg), "expected %s%s or %s to convert to `%s`, got %s", "a string, " if is_runes(to) else "", a_type(c, slice_of(c, to.elem)), a_type(c, list_of(c, to.elem)), name, a_type(c, from))
+		if !((is_sequence(from) || from.kind == .Array) && identical(from.elem, to.elem)) && !(is_runes(to) && from.kind == .String) {
+			errorf(c, ast.expr_pos(arg), "expected a %sslice, list or fixed array of `%s` to convert to `%s`, got %s", "string, or a " if is_runes(to) else "", to.elem.name, name, a_type(c, from))
+			return t_invalid
+		}
+		c.info.calls[call] = to
+		return to
+	case to.kind == .Array:
+		if from != to {
+			errorf(c, ast.expr_pos(arg), "expected %s to convert to `%s`, got %s", a_type(c, to), name, a_type(c, from))
 			return t_invalid
 		}
 		c.info.calls[call] = to
@@ -4234,7 +4536,7 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 				return t_invalid
 			}
 			if path, t := find_slice(c, lt); t != nil {
-				verb := "holds" if t.kind == .List else "is"
+				verb := "is" if t.kind == .Slice else "holds"
 				errorf(c, ast.expr_pos(left), "%s can't be compared: its field `%s` %s %s", a_type(c, lt), path, verb, a_type(c, slice_inside(c, t)))
 				return t_invalid
 			}
@@ -4243,6 +4545,14 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		if lt.kind == .List && identical(lt, rt) {
 			// Lists compare their elements.
 			if !with_zero && contains(lt, {.Slice}) {
+				errorf(c, ast.expr_pos(left), "%s can't be compared: it holds %s", a_type(c, lt), a_type(c, slice_inside(c, lt)))
+				return t_invalid
+			}
+			return t_bool
+		}
+		if lt.kind == .Array && identical(lt, rt) {
+			// So do fixed arrays, with `zero` too.
+			if contains(lt, {.Slice}) {
 				errorf(c, ast.expr_pos(left), "%s can't be compared: it holds %s", a_type(c, lt), a_type(c, slice_inside(c, lt)))
 				return t_invalid
 			}

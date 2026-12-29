@@ -399,7 +399,7 @@ at_declaration :: proc(p: ^Parser) -> bool {
 	return false
 }
 
-// Type = TypeName | "^" Type | "&" Type .  (More type forms arrive with later milestones.)
+// Type = TypeName | "^" Type | "&" Type | "[" [ "*" | "?" | Expr ] "]" Type .  (More type forms arrive with later milestones.)
 parse_type :: proc(p: ^Parser) -> ast.Expr {
 	if p.tok.kind == .And {
 		// `&T`: the checker allows it only as a parameter's type.
@@ -426,10 +426,6 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 		slice := new_node(p, ast.Slice_Type)
 		slice.pos = p.tok.pos
 		next(p) // [
-		if p.tok.kind == .Int || p.tok.kind == .Ident {
-			error_at(p, slice.pos, "fixed arrays are not supported in this version of Nido")
-			return nil
-		}
 		if p.tok.kind == .Mul {
 			next(p) // *
 			if !expect(p, .Close_Bracket, "`]`") {
@@ -441,6 +437,31 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 				return nil
 			}
 			return list
+		}
+		if p.tok.kind != .Close_Bracket {
+			array := new_node(p, ast.Array_Type)
+			array.pos = slice.pos
+			if p.tok.kind == .Question {
+				next(p) // ?
+			} else {
+				// Newlines inside the brackets are skipped, as in an index.
+				p.bracket_depth += 1
+				defer p.bracket_depth -= 1
+				skip_newlines(p)
+				array.size = parse_expr(p)
+				if array.size == nil {
+					return nil
+				}
+				skip_newlines(p)
+			}
+			if !expect(p, .Close_Bracket, "`]`") {
+				return nil
+			}
+			array.elem = parse_type(p)
+			if array.elem == nil {
+				return nil
+			}
+			return array
 		}
 		if !expect(p, .Close_Bracket, "`]`") {
 			return nil
@@ -907,7 +928,7 @@ parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 			return nil
 		}
 		if s.by_ref {
-			error_at(p, ast.expr_pos(s.low), "expected a slice or a list after `in`, got a range")
+			error_at(p, ast.expr_pos(s.low), "expected a slice, a list or a fixed array after `in`, got a range")
 			return nil
 		}
 		if s.index != nil {
@@ -1376,7 +1397,7 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 		}
 		expr = lit
 	case .Open_Bracket:
-		// A slice or list type: before a literal, or as the first argument of `make`.
+		// A slice, list or fixed array type: before a literal, or as the first argument of `make`.
 		expr = parse_type(p)
 		if expr == nil {
 			return nil
@@ -1541,6 +1562,13 @@ type_text :: proc(p: ^Parser, e: ast.Expr) -> string {
 	case ^ast.Ref_Type:     return fmt.aprintf("&%s", type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.Slice_Type:   return fmt.aprintf("[]%s", type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.List_Type:    return fmt.aprintf("[*]%s", type_text(p, n.elem), allocator = p.allocator)
+	case ^ast.Array_Type:
+		size := "?" if n.size == nil else "…"
+		#partial switch s in n.size {
+		case ^ast.Ident:     size = s.name
+		case ^ast.Basic_Lit: size = s.text
+		}
+		return fmt.aprintf("[%s]%s", size, type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.Selector_Expr: return fmt.aprintf("%s.%s", type_text(p, n.expr), n.field.name, allocator = p.allocator)
 	}
 	return "…"

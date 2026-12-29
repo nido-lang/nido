@@ -1086,8 +1086,8 @@ struct_literal_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("d := Date{Year = \"x\"}", DATE), 2, 19, "expected an `int`, got a `string`")
 	expect_message(t, with_procs("d := Date{1, 2, 3.5}", DATE), 2, 18, "expected an `int`, got the decimal `3.5`")
 	// The type must be a struct.
-	expect_message(t, with_procs("x := int{}", ""), 2, 7, "expected a struct, slice or list type before `{`, got the type `int`")
-	expect_message(t, with_procs("x := Main{}", ""), 2, 7, "expected a struct, slice or list type before `{`, got the proc `Main`")
+	expect_message(t, with_procs("x := int{}", ""), 2, 7, "expected a struct, slice, list or fixed array type before `{`, got the type `int`")
+	expect_message(t, with_procs("x := Main{}", ""), 2, 7, "expected a struct, slice, list or fixed array type before `{`, got the proc `Main`")
 	expect_message(t, with_procs("x := Foo{}", ""), 2, 7, "`Foo` is not declared")
 	// A literal isn't known at compile time.
 	expect_message(t, with_procs("const D := Date{}", DATE), 2, 13, "the value of a `const` must be known at compile time")
@@ -1230,8 +1230,8 @@ zeroed_new_check :: proc(t: ^testing.T) {
 	// `new(T)` is `new T{}`: a `^T` to a zeroed struct, allowed in a `func`.
 	expect_ok(t, with_procs("p := new(Player)\n\tq: ^Player = new(Player)\n\tp.target = new(Player)\n\tprintln(p == q, new(Player).hp, new(Player)^, make() != nil)", PLAYER +
 		"make :: func -> ^Player => new(Player)\n"))
-	expect_message(t, with_procs("p := new(int)", ""), 2, 11, "expected a struct or list type in `new(…)`, got the type `int`")
-	expect_message(t, with_procs("p := new(^Player)", PLAYER), 2, 11, "expected a struct or list type in `new(…)`, got the type `^Player`")
+	expect_message(t, with_procs("p := new(int)", ""), 2, 11, "expected a struct, list or fixed array type in `new(…)`, got the type `int`")
+	expect_message(t, with_procs("p := new(^Player)", PLAYER), 2, 11, "expected a struct, list or fixed array type in `new(…)`, got the type `^Player`")
 	expect_message(t, with_procs("p := new(Foo)", ""), 2, 11, "`Foo` is not declared")
 	expect_message(t, with_procs("p := new(Main)", ""), 2, 11, "expected a type, got the proc `Main`")
 	expect_message(t, with_procs("a: Player = new(Player)", PLAYER), 2, 14, "expected a `Player`, got a `^Player`")
@@ -1240,11 +1240,11 @@ zeroed_new_check :: proc(t: ^testing.T) {
 @(test)
 reference_errors_check :: proc(t: ^testing.T) {
 	NIL :: "`nil` has no type of its own, and nothing here gives it one"
-	expect_message(t, with_procs("p: ^int", ""), 2, 6, "expected a struct or list type after `^`, got the type `int`")
-	expect_message(t, with_procs("p: ^^Player", PLAYER), 2, 6, "expected a struct or list type after `^`, got the type `^Player`")
+	expect_message(t, with_procs("p: ^int", ""), 2, 6, "expected a struct, list or fixed array type after `^`, got the type `int`")
+	expect_message(t, with_procs("p: ^^Player", PLAYER), 2, 6, "expected a struct, list or fixed array type after `^`, got the type `^Player`")
 	expect_message(t, with_procs("p: ^Main", ""), 2, 6, "expected a type, got the proc `Main`")
 	expect_message(t, with_procs("p: ^Foo", ""), 2, 6, "`Foo` is not declared")
-	expect_message(t, with_procs("p := new int{}", ""), 2, 11, "expected a struct or list type before `{`, got the type `int`")
+	expect_message(t, with_procs("p := new int{}", ""), 2, 11, "expected a struct, list or fixed array type before `{`, got the type `int`")
 	expect_message(t, with_procs("p := new Player{hp = \"x\"}", PLAYER), 2, 23, "expected an `int`, got a `string`")
 	// `nil` needs a reference type from its surroundings.
 	expect_message(t, with_procs("x := nil", ""), 2, 7, NIL)
@@ -1375,7 +1375,7 @@ alias_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("", "X as Nope\n"), 4, 6, "`Nope` is not declared")
 	expect_message(t, with_procs("x: X", "X as Nope\n"), 4, 6, "`Nope` is not declared")
 	expect_message(t, with_procs("", "X as &int\n"), 4, 6, "`&int` can only be the type of a parameter")
-	expect_message(t, with_procs("", "X as ^int\n"), 4, 7, "expected a struct or list type after `^`, got the type `int`")
+	expect_message(t, with_procs("", "X as ^int\n"), 4, 7, "expected a struct, list or fixed array type after `^`, got the type `int`")
 	expect_message(t, with_procs("", "Score as int\nconst Score := 5\n"), 5, 7, "`Score` is already declared")
 	expect_message(t, with_procs("x := X", "X as int\n"), 2, 7, "expected a value, got the type `X`")
 	// Methods are declared under the type's own name.
@@ -1425,8 +1425,8 @@ distinct_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("", PLAYER + "R as distinct ^Player\n"), 9, 15, "expected a number type, `string` or a struct after `distinct`, got the type `^Player`")
 	expect_message(t, with_procs("", "R as distinct Nope\n"), 4, 15, "`Nope` is not declared")
 	// A distinct number is not a struct: no literal, no `^`.
-	expect_message(t, with_procs("x := HP{}", DISTINCT), 2, 7, "expected a struct, slice or list type before `{`, got the type `HP`")
-	expect_message(t, with_procs("x: ^HP", DISTINCT), 2, 6, "expected a struct or list type after `^`, got the type `HP`")
+	expect_message(t, with_procs("x := HP{}", DISTINCT), 2, 7, "expected a struct, slice, list or fixed array type before `{`, got the type `HP`")
+	expect_message(t, with_procs("x: ^HP", DISTINCT), 2, 6, "expected a struct, list or fixed array type after `^`, got the type `HP`")
 	// A struct can't contain itself through a distinct struct.
 	expect_message(t, with_procs("", "Node :: struct\n\tm: MyNode\n;\nMyNode as distinct Node\n"), 4, 1, "`Node` contains itself: `Node` -> `MyNode` -> `Node`")
 	// A `const` of a distinct struct is not allowed, like one of a struct.
@@ -1551,8 +1551,8 @@ runes :: proc(t: ^testing.T) {
 @(test)
 loops_over_strings :: proc(t: ^testing.T) {
 	expect_ok(t, with_procs("s := \"abc\"\n\tfor r, i in s\n\t\tx: rune = r\n\t\tn: int = i\n\t\tprintln(x, n)\n\t;\n\tfor _ in s do println()\n\tfor _, _ in \"x\" + s do println()\n\tfor r in Name(s) do println(r, count(s))", "Name as distinct string\ncount :: func(s: string) -> int\n\tn := 0\n\tfor _ in s do n += 1\n\treturn n\n;\n"))
-	expect_message(t, with_procs("for x in 5 do println(x)", ""), 2, 11, "expected a range, a string, a slice or a list after `in`, got an `int`")
-	expect_message(t, with_procs("for x in 'a' do println(x)", ""), 2, 11, "expected a range, a string, a slice or a list after `in`, got a `rune`")
+	expect_message(t, with_procs("for x in 5 do println(x)", ""), 2, 11, "expected a range, a string, a slice, a list or a fixed array after `in`, got an `int`")
+	expect_message(t, with_procs("for x in 'a' do println(x)", ""), 2, 11, "expected a range, a string, a slice, a list or a fixed array after `in`, got a `rune`")
 	expect_message(t, with_procs("for x in zero do println(x)", ""), 2, 11, ZERO_HAS_NO_TYPE)
 	expect_message(t, with_procs("for r in \"a\"\n\t\tr = 'b'\n\t;", ""), 3, 3, "`r` can't be changed: it is a loop variable")
 	expect_message(t, with_procs("for r, i in \"a\"\n\t\ti += 1\n\t\tprintln(r)\n\t;", ""), 3, 3, "`i` can't be changed: it is a loop variable")
@@ -1584,9 +1584,9 @@ loops_over_sequences_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("a :: Bag{}\n\tfor &x in a.items do x = 1", LOOP_DECLS), 3, 12, "the elements of `a.items` can't be changed: `a` is declared with `::`")
 	expect_message(t, with_procs("for &x in make_list() do x = 1", LOOP_DECLS), 2, 12, "an element of a call's result can't be changed")
 	expect_message(t, with_procs("for &x in [*]int{1} do x = 1", LOOP_DECLS), 2, 12, "only the elements of a list in a variable can be changed")
-	expect_message(t, with_procs("for &r in \"abc\" do println(r)", LOOP_DECLS), 2, 12, "expected a slice or a list after `in`, got a `string`")
-	expect_message(t, with_procs("for &r in 5 do println(r)", LOOP_DECLS), 2, 12, "expected a slice or a list after `in`, got an `int`")
-	expect_message(t, with_procs("for x in Bag{} do println(x)", LOOP_DECLS), 2, 11, "expected a range, a string, a slice or a list after `in`, got a `Bag`")
+	expect_message(t, with_procs("for &r in \"abc\" do println(r)", LOOP_DECLS), 2, 12, "expected a slice, a list or a fixed array after `in`, got a `string`")
+	expect_message(t, with_procs("for &r in 5 do println(r)", LOOP_DECLS), 2, 12, "expected a slice, a list or a fixed array after `in`, got an `int`")
+	expect_message(t, with_procs("for x in Bag{} do println(x)", LOOP_DECLS), 2, 11, "expected a range, a string, a slice, a list or a fixed array after `in`, got a `Bag`")
 	expect_message(t, with_procs("", LOOP_DECLS + "f :: proc(s: [*]int)\n\tfor &x in s do x = 1\n;\n"), 13, 12, "the elements of `s` can't be changed: `s` is a parameter")
 }
 
@@ -1633,14 +1633,14 @@ slice_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\ts[1.5] = 2", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 4, "expected an integer index, got an `f64`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\ts[0] = \"a\"", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 9, "expected an `int`, got a `string`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\ts[0].X = 3", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 2, "expected a struct before `.X`, got an `int`")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(\"abc\"[0])", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 10, "expected a slice or a list before `[`, got a `string`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(\"abc\"[0])", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 10, "expected a slice, a list or a fixed array before `[`, got a `string`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(zero[0])", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 10, "`zero` has no type of its own, and nothing here gives it one")
 	expect_ok(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"))
 	expect_ok(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(Two{})", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"))
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(s == s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 15, "a `[]int` can only be compared with `zero`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(s == nil)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 15, "expected a `[]int` on the right of `==`, got `nil`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(Two{} == zero)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 10, "a `Two` can't be compared: its field `b.items` is a `[]int`")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(len(5))", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 14, "expected a string, a slice or a list in `len`, got an `int`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(len(5))", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 14, "expected a string, a slice, a list or a fixed array in `len`, got an `int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(len())", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 14, "expected 1 argument to `len`, got none")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tlen(s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 2, "`len` is a `func`, so its result must be used")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := len", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 7, "expected a value, got the proc `len`")
@@ -1652,8 +1652,8 @@ slice_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := []int{a = 1}", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 13, "expected only values in a literal of a `[]int`, got one with a name")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := []int{\"a\"}", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 13, "expected an `int`, got a `string`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := []int", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 7, "expected a value, got a type")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := new []int{1}", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 11, "expected a struct or list type before `{`, got the type `[]int`")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := new([]int)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 11, "expected a struct or list type in `new(…)`, got the type `[]int`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := new []int{1}", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 11, "expected a struct, list or fixed array type before `{`, got the type `[]int`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := new([]int)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 11, "expected a struct, list or fixed array type in `new(…)`, got the type `[]int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx: []int = nil", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 13, "expected a `[]int`, got `nil`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx: []Nope", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 7, "`Nope` is not declared")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = f(s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\nf :: func(n: []int) -> int\n\tn[0] = 1\n\treturn 1\n;\n"), 16, 2, "a `func` can only change the elements of a slice it made, got `n`")
@@ -1668,12 +1668,12 @@ slicing_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = s[2:1]", ""), 4, 8, "expected a start from 0 to 1, got 2")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = s[\"a\":]", ""), 4, 8, "expected an integer start, got a `string`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = s[:1.5]", ""), 4, 9, "expected an integer end, got an `f64`")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = \"abc\"[1:]", ""), 4, 6, "expected a slice or a list before `[`, got a `string`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = \"abc\"[1:]", ""), 4, 6, "expected a slice, a list or a fixed array before `[`, got a `string`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\ts[:1] = s", ""), 4, 2, "expected a variable on the left of `=`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tf(&s[:1])", "f :: proc(s: &[]int)\n\ts = zero\n;\n"), 4, 5, "expected a variable after `&`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = g(s)", "g :: func(s: []int) -> int\n\ts[1:][0] = 1\n\treturn 1\n;\n"), 7, 2, "a `func` can only change the elements of a slice it made, got `s[1:]`")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = []i64(s)", ""), 4, 12, "expected a `[]i64` or a `[*]i64` to convert to `[]i64`, got a `[]int`")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = []rune(5)", ""), 4, 13, "expected a string, a `[]rune` or a `[*]rune` to convert to `[]rune`, got an `int`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = []i64(s)", ""), 4, 12, "expected a slice, list or fixed array of `i64` to convert to `[]i64`, got a `[]int`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = []rune(5)", ""), 4, 13, "expected a string, or a slice, list or fixed array of `rune` to convert to `[]rune`, got an `int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = string(s)", ""), 4, 13, "expected a string, a rune, a `[]rune` or a `[*]rune` to convert to `string`, got a `[]int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = []Nope(s)", ""), 4, 8, "`Nope` is not declared")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = []int(s, s)", ""), 4, 6, "a conversion to `[]int` takes exactly one value")
@@ -1751,4 +1751,107 @@ references_to_ref_parameters :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("p := new Pos{}\n\tset(p)", "Pos :: struct\n\tX: int\n;\nmove :: proc(p: &Pos)\n\tp.X = 1\n;\nset :: proc(p: &^Pos)\n\tp = nil\n;\nkeep :: proc(p: ^Pos)\n;\nread :: func(p: &Pos) -> int => p.X\nboth :: func(p: ^Pos) -> int => read(p)\n"), 3, 6, "expected a `&^Pos`, got a `^Pos`")
 	expect_message(t, with_procs("p := new Pos{}\n\tkeep(&p^)", "Pos :: struct\n\tX: int\n;\nmove :: proc(p: &Pos)\n\tp.X = 1\n;\nset :: proc(p: &^Pos)\n\tp = nil\n;\nkeep :: proc(p: ^Pos)\n;\nread :: func(p: &Pos) -> int => p.X\nboth :: func(p: ^Pos) -> int => read(p)\n"), 3, 7, "expected a `^Pos`, got a `&Pos`")
 	expect_message(t, with_procs("p := new Pos{}\n\tv := Pos{}\n\tkeep(&v)", "Pos :: struct\n\tX: int\n;\nmove :: proc(p: &Pos)\n\tp.X = 1\n;\nset :: proc(p: &^Pos)\n\tp = nil\n;\nkeep :: proc(p: ^Pos)\n;\nread :: func(p: &Pos) -> int => p.X\nboth :: func(p: ^Pos) -> int => read(p)\n"), 4, 7, "expected a `^Pos`, got a `&Pos`")
+}
+
+@(test)
+fixed_arrays :: proc(t: ^testing.T) {
+	DECLS :: "SIZE :: 3\nconst N := 3\nconst M := N * 2\nPos :: struct\n\tX: int\n;\nPos.Move :: proc(by: int)\n\tself.X += by\n;\nBoard :: struct\n\tcells: [N][N]rune\n;\nHolder :: struct\n\tparts: [2][]int\n;\nRow as [N]int\nDAYS :: [?]string{\"Mon\", \"Tue\"}\nWeek :: struct\n\thours: [len(DAYS)]f64\n;\nfirst :: func(a: [N]int) -> int => a[0]\nfill :: proc(a: &[N]int)\n\ta[0] = 1\n\ta = {4, 5, 6}\n;\nmove :: proc(p: &Pos)\n;\nmade :: func() -> [N]int\n\ta: [N]int\n\tfor &x, i in a do x = i\n\ta[0] = 5\n\treturn a\n;\n"
+	ok :: proc(t: ^testing.T, body: string, loc := #caller_location) {
+		expect_ok(t, with_procs(body, DECLS), loc)
+	}
+	bad :: proc(t: ^testing.T, body: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(body, DECLS), line, column, message, loc)
+	}
+	ok(t, "a: [3]int\n\ta[0] = 1\n\ta[2] += a[0]\n\tb: [N]int = a\n\tr: Row = b\n\tfill(&r)\n\tprintln(a == b, a == zero, first(r), len(a), made())")
+	ok(t, "a := [5]int{1, 2, 3, 4, 5}\n\tb: [5]int = zero\n\tc := [5]int{}\n\tprintln(a != b, a[4], c[0])")
+	ok(t, "a: [M]int\n\tb: [N + 3]int = a\n\tc: [len(b)]int = a\n\tconst K := len(c)\n\td: [K]int = a\n\tprintln(b, c, d)")
+	ok(t, "a := [?]int{1, 2, 3}\n\tb: [3]int = a\n\tg := [?][2]int{{1, 2}, {}, zero}\n\th: [3][2]int = g\n\tprintln(b, h)")
+	ok(t, "b: Board\n\tb.cells[1][2] = 'x'\n\tfor &row in b.cells do row = {'.', '.', '.'}\n\tprintln(b, b.cells[0] == {'.', '.', '.'}, {'a', 'b', 'c'} == b.cells[1], b == zero)")
+	ok(t, "a: [2]Pos\n\ta[1].Move(5)\n\ta[1].X = 3\n\tmove(&a[1])\n\tp := new [2]Pos{zero, {1}}\n\tp[0].Move(1)\n\tmove(&p[0])\n\tp^ = a\n\tq := new([2]Pos)\n\tr: ^[2]Pos = new {}\n\ts := new [?]Pos{{1}, {2}}\n\ts = q\n\tprintln(p, q == r, s, len(p))")
+	ok(t, "a := [?]int{1, 2}\n\ts := []int(a)\n\tl := [*]int(a)\n\tr := [?]rune{'a'}\n\tprintln(s, l, []rune(r), Row(made()))")
+	ok(t, "x: [2]int = {1, 2}\n\ty := x[0] > 1 ? x : zero\n\tprintln(y)\n\tw: Week\n\tprintln(w.hours[1])")
+
+	// Sizes.
+	bad(t, "a: [SIZE]int", 2, 6, "expected a size known at compile time, got a variable")
+	bad(t, "n := 3\n\ta: [n]int", 3, 6, "expected a size known at compile time, got a variable")
+	bad(t, "a: [made()[0]]int", 2, 6, "expected a size known at compile time")
+	bad(t, "a: [\"x\"]int", 2, 6, "expected an integer size in `[…]`, got a `string`")
+	bad(t, "a: [3.0]int", 2, 6, "expected an integer size in `[…]`, got an `f64`")
+	bad(t, "a: [zero]int", 2, 6, "`zero` has no type of its own, and nothing here gives it one")
+	bad(t, "a: [0]int", 2, 6, "expected a size of at least 1, got 0")
+	bad(t, "a: [2 - 3]int", 2, 6, "expected a size of at least 1, got -1")
+	bad(t, "a: [nope]int", 2, 6, "`nope` is not declared")
+	bad(t, "a: [?]int", 2, 5, "`[?]` can only be written before a literal")
+	bad(t, "a := [3][?]int{}", 2, 10, "`[?]` can only be written before a literal")
+	bad(t, "a := new([?]int)", 2, 11, "`[?]` can only be written before a literal")
+	bad(t, "a := [?]int(zero)", 2, 7, "`[?]` can only be written before a literal")
+	bad(t, "a := [?]int{}", 2, 14, "expected at least 1 element, got none")
+	bad(t, "a := new [?]int{}", 2, 18, "expected at least 1 element, got none")
+	bad(t, "a: [2000000]int", 2, 5, "a `[2000000]int` takes 8000000 bytes, and a fixed array can take at most 1048576")
+	bad(t, "a: [1000][1000]f64", 2, 5, "a `[1000][1000]f64` takes 8000000 bytes, and a fixed array can take at most 1048576")
+
+	bad(t, "a: [2][2000000]int", 2, 8, "a `[2000000]int` takes 8000000 bytes, and a fixed array can take at most 1048576")
+	bad(t, "a: [*][65536]u8", 2, 5, "an element of a `[*][65536]u8` takes 65536 bytes, and it can take at most 65535")
+	expect_message(t, with_procs("", "B :: struct\n\ta, b: [1048576]u8\n;\nT: [*]B\n"), 7, 4, "an element of a `[*]B` takes 2097152 bytes, and it can take at most 65535")
+	expect_ok(t, with_procs("", "f :: proc(n: int, a: [1048576]u8)\n;\ng :: proc(a, b: &[70000]u8)\n;\n"))
+	expect_message(t, with_procs("", "f :: proc(a, b: [65536]u8)\n;\n"), 4, 14, "the parameters before this one take 65536 bytes, and they can take at most 65535")
+	expect_message(t, with_procs("", "f :: func() -> ([65536]u8, int)\n\treturn zero, zero\n;\n"), 4, 28, "the results before this one take 65536 bytes, and they can take at most 65535")
+
+	// Literals.
+	bad(t, "a := [5]int{1, 2}", 2, 18, "expected 5 elements, got 2")
+	bad(t, "a := [1]int{1, 2}", 2, 17, "expected 1 element, got 2")
+	bad(t, "a: [2][2]int = {{1, 2}, {3}}", 2, 28, "expected 2 elements, got 1")
+	bad(t, "a := [2]int{1, \"x\"}", 2, 17, "expected an `int`, got a `string`")
+	bad(t, "a := [2]int{x = 1}", 2, 14, "expected only values in a literal of a `[2]int`, got one with a name")
+	bad(t, "a: [2]int = [3]int{}", 2, 14, "expected a `[2]int`, got a `[3]int`")
+	bad(t, "a: [2]int = []int{1, 2}", 2, 14, "expected a `[2]int`, got a `[]int`")
+	bad(t, "a: ^[2]int = {1, 2}", 2, 15, "expected a `^[2]int`, got a `[2]int`")
+	bad(t, "a: [2]int = new {1, 2}", 2, 14, "expected a `[2]int`, got a `^[2]int`")
+
+	// Elements.
+	bad(t, "a: [3]int\n\tprintln(a[3])", 3, 12, "expected an index from 0 to 2, got 3")
+	bad(t, "a: [3]int\n\ta[-1] = 1", 3, 4, "expected an index from 0 to 2, got -1")
+	bad(t, "a: [1]int\n\ta[1] = 1", 3, 4, "expected an index from 0 to 0, got 1")
+	bad(t, "a := new [3]int{}\n\ta[N] = 1", 3, 4, "expected an index from 0 to 2, got 3")
+	bad(t, "a: [3]int\n\ta[\"x\"] = 1", 3, 4, "expected an integer index, got a `string`")
+	bad(t, "a: [3]int\n\t_ = a[:]", 3, 6, "a fixed array can't be sliced")
+	bad(t, "a := new [3]int{}\n\t_ = a[1:]", 3, 6, "a fixed array can't be sliced")
+	bad(t, "a :: [2]int{1, 2}\n\ta[0] = 1", 3, 2, "`a[0]` can't be changed: `a` is declared with `::`")
+	bad(t, "a :: [2]Pos{}\n\ta[0].Move(1)", 3, 2, "the `proc` method `Move` can't be called on `a[0]`: `a` is declared with `::`")
+	bad(t, "a :: [2]Pos{}\n\tmove(&a[0])", 3, 8, "`a[0]` can't be passed by reference: `a` is declared with `::`")
+	bad(t, "a :: [2]int{}\n\tfor &x in a do x = 1", 3, 12, "the elements of `a` can't be changed: `a` is declared with `::`")
+	bad(t, "made()[0] = 1", 2, 2, "an element of a call's result can't be changed")
+	bad(t, "for &x in made() do x = 1", 2, 12, "an element of a call's result can't be changed")
+	bad(t, "for &x in [2]int{} do x = 1", 2, 12, "only the elements of a fixed array in a variable can be changed")
+	bad(t, "a: [2]int\n\tfor x in a do x = 1", 3, 16, "`x` can't be changed: it is a loop variable")
+
+	// Whole arrays.
+	bad(t, "a: [2]int\n\tb: [3]int\n\t_ = a == b", 4, 11, "expected a `[2]int` on the right of `==`, got a `[3]int`")
+	bad(t, "a: [2][]int\n\t_ = a == a", 3, 6, "a `[2][]int` can't be compared: it holds a `[]int`")
+	bad(t, "h: Holder\n\t_ = h == h", 3, 6, "a `Holder` can't be compared: its field `parts` holds a `[]int`")
+	bad(t, "a: [2]int\n\t_ = a < a", 3, 6, "expected a number on the left of `<`, got a `[2]int`")
+	bad(t, "a: [2]int\n\t_ = a + a", 3, 6, "expected a number on the left of `+`, got a `[2]int`")
+	bad(t, "a: [2]int\n\t_ = [3]int(a)", 3, 13, "expected a `[3]int` to convert to `[3]int`, got a `[2]int`")
+	bad(t, "a: [2]int\n\t_ = []i64(a)", 3, 12, "expected a slice, list or fixed array of `i64` to convert to `[]i64`, got a `[2]int`")
+	bad(t, "a := make([3]int, 3)", 2, 12, "expected a slice or list type in `make`, got the type `[3]int`")
+	bad(t, "a: [2]int\n\tappend(&a, 1)", 3, 10, "expected a list in `append`, got a `[2]int`")
+	bad(t, "a: [2]int\n\tlen(a)", 3, 2, "`len` is a `func`, so its result must be used")
+
+	// A `func` can change its own arrays only.
+	expect_message(t, with_procs("", "f :: func(a: &[2]int) -> int\n\ta[0] = 1\n\treturn 1\n;\n"), 5, 2, "`a[0]` can't be changed in a `func`")
+	expect_message(t, with_procs("", "f :: func(a: ^[2]int) -> int\n\ta[0] = 1\n\treturn 1\n;\n"), 5, 2, "`a[0]` can't be changed in a `func`")
+	expect_message(t, with_procs("", "f :: func(a: [2]int) -> int\n\ta[0] = 1\n\treturn 1\n;\n"), 5, 2, "`a[0]` can't be changed: `a` is a parameter")
+	expect_message(t, with_procs("", "f :: func(s: []int) -> int\n\ta: [2][]int\n\ta[0] = s\n\ta[0][0] = 1\n\treturn 1\n;\n"), 7, 2, "a `func` can only change the elements of a slice it made, got `a[0]`")
+	expect_message(t, with_procs("", "TOP: [2]int\nf :: func() -> int => TOP[0]\n"), 5, 23, "a `func` can only read immutable global data, got `TOP`")
+	expect_ok(t, with_procs("", "TOP :: [2]int{1, 2}\nf :: func() -> int => TOP[0]\n"))
+	expect_message(t, with_procs("", "TOP :: [2]^Pos{}\nf :: func() -> ^Pos => TOP[0]\nPos :: struct\n\tX: int\n;\n"), 5, 24, "a `func` can only read immutable global data, got `TOP`")
+
+	// Declarations.
+	expect_message(t, with_procs("", "A :: struct\n\txs: [2]A\n;\n"), 4, 1, "`A` contains itself: `A` -> `A`")
+	expect_message(t, with_procs("", "A :: struct\n\txs: [2][3]B\n;\nB :: struct\n\ta: A\n;\n"), 4, 1, "`A` contains itself: `A` -> `B` -> `A`")
+	expect_ok(t, with_procs("", "A :: struct\n\txs: [2]^A\n\tys: [2][]A\n;\n"))
+	expect_message(t, with_procs("", "Row as distinct [3]int\n"), 4, 17, "expected a number type, `string` or a struct after `distinct`, got the type `[3]int`")
+	expect_message(t, with_procs("", "Row as [len(R)]int\nR: Row\n"), 4, 1, "`Row` is defined in terms of itself: `Row` -> `R` -> `Row`")
+	expect_ok(t, with_procs("", "W :: struct\n\ta: [len(T)]int\n;\nT :: [?]P{{1, 2}}\nP :: struct\n\tx, y: int\n;\n"))
+	expect_ok(t, with_procs("", "W :: struct\n\ta: [len(T)]int\n;\nT :: t(3)\nt :: func(n: int) -> [4]int\n\treturn zero\n;\n"))
 }
