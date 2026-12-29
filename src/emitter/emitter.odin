@@ -94,6 +94,8 @@ Helper :: enum u8 {
 	Char_At, Substring,                 // `s[i]` and `s[low:high]` for a string
 	Check_Start,                        // that a position isn't in the middle of a character
 	Runes, Runes_Text,                  // a string's characters as a `[]rune`, and the string they make
+	Min_String, Max_String,             // the smaller and the larger of two strings, as `<` orders them
+	Min_Rune, Max_Rune,                 // and of two runes
 	Rune_Value, Rune_Text, Rune_Quote,  // a rune as a number, as text, and in quotes inside a printed struct
 }
 
@@ -1494,12 +1496,35 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 			}
 		case .Append, .Pop, .Delete, .Clear:
 			write_list_change(e, call, target)
+		case .Min, .Max:
+			write_min_max(e, call, target)
 		}
 	case ^checker.Type:
 		panic("emitter: a conversion used as a statement")
 	case:
 		panic("emitter: a call the checker didn't resolve")
 	}
+}
+
+// write_min_max writes a call to `min` or `max`: the first two values, then each
+// other one with the result so far. .NET's own methods do numbers; with a NaN
+// among them, the result is NaN.
+write_min_max :: proc(e: ^Emitter, call: ^ast.Call_Expr, target: checker.Builtin) {
+	t := checker.type_of(e.info, call)
+	for arg, i in call.args {
+		write_base(e, arg)
+		if i == 0 {
+			continue
+		}
+		#partial switch t.kind {
+		case .String: call_helper(e, .Min_String if target == .Min else .Max_String)
+		case .Rune:   call_helper(e, .Min_Rune if target == .Min else .Max_Rune)
+		case:
+			number := il_kind_type(e, t)
+			opf(e, -1, "call %s [System.Runtime]System.Math::%s(%s, %s)", number, "Min" if target == .Min else "Max", number, number)
+		}
+	}
+	wrap(e, t)
 }
 
 // write_list_change writes a call to `append`, `pop`, `delete` or `clear`,
@@ -4075,6 +4100,10 @@ helper_info :: proc(h: Helper) -> Helper_Info {
 	case .Check_Start: return {"__check_start", "void '%s'::'__check_start'(string, int64)", 2}
 	case .Runes:      return {"__runes", RUNES + " '%s'::'__runes'(string)", 1}
 	case .Runes_Text: return {"__runes_text", "string '%s'::'__runes_text'(" + RUNES + ")", 1}
+	case .Min_String: return {"__min_string", "string '%s'::'__min_string'(string, string)", 2}
+	case .Max_String: return {"__max_string", "string '%s'::'__max_string'(string, string)", 2}
+	case .Min_Rune:   return {"__min_rune", RUNE + " '%s'::'__min_rune'(" + RUNE + ", " + RUNE + ")", 2}
+	case .Max_Rune:   return {"__max_rune", RUNE + " '%s'::'__max_rune'(" + RUNE + ", " + RUNE + ")", 2}
 	case .Rune_Value: return {"__rune_value", "int32 '%s'::'__rune_value'(" + RUNE + ")", 1}
 	case .Rune_Text:  return {"__rune_text", "string '%s'::'__rune_text'(" + RUNE + ")", 1}
 	case .Rune_Quote: return {"__rune_quote", "string '%s'::'__rune_quote'(" + RUNE + ")", 1}
@@ -4184,6 +4213,18 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		strings.write_string(b, "    ldarg.0\n    ldarg.1\n    ldind.i4\n    ldloca 0\n    call bool " + RUNE + "::TryGetRuneAt(string, int32, " + RUNE + "&)\n    brtrue L0\n")
 		strings.write_string(b, "    call " + RUNE + " " + RUNE + "::get_ReplacementChar()\n    stloc 0\n")
 		strings.write_string(b, "  L0:\n    ldarg.1\n    ldarg.1\n    ldind.i4\n    ldloca 0\n    call instance int32 " + RUNE + "::get_Utf16SequenceLength()\n    add\n    stind.i4\n    ldloc 0\n    ret\n  }\n")
+
+	case .Min_String, .Max_String, .Min_Rune, .Max_Rune:
+		is_string := h == .Min_String || h == .Max_String
+		t := "string" if is_string else RUNE
+		fmt.sbprintf(b, "  .method assembly static %s '%s'(%s a, %s b) cil managed\n  {{\n    .maxstack 8\n", t, helper_info(h).name, t, t)
+		if is_string {
+			strings.write_string(b, "    ldarg.0\n    ldarg.1\n    call int32 [System.Runtime]System.String::CompareOrdinal(string, string)\n")
+		} else {
+			strings.write_string(b, "    ldarga 0\n    ldarg.1\n    call instance int32 " + RUNE + "::CompareTo(" + RUNE + ")\n")
+		}
+		is_min := h == .Min_String || h == .Min_Rune
+		fmt.sbprintf(b, "    ldc.i4 0\n    %s L0\n    ldarg.0\n    ret\n  L0:\n    ldarg.1\n    ret\n  }}\n", "bgt" if is_min else "blt")
 
 	case .Char_At:
 		// The index was 64 bits without a sign if `is_u64`, which matters only

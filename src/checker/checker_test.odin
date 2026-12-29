@@ -1902,3 +1902,26 @@ strings_with_values :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("x: int = $\"{N}\"", DECLS), 2, 11, "expected an `int`, got a `string`")
 	expect_message(t, with_procs("const X := $\"{1.5}\"", DECLS), 2, 13, "the value of a `const` must be known at compile time")
 }
+
+@(test)
+min_and_max :: proc(t: ^testing.T) {
+	DECLS :: "HP as distinct int\nName as distinct string\nPos :: struct\n\tX: int\n;\nconst N := max(3, 5, 4)\nconst S: string = min(\"b\", \"a\")\nconst R: rune = max('a', 'b')\nconst F: f64 = max(1, 2)\nclamp :: func(n, low, high: int) -> int => max(low, min(n, high))\n"
+	expect_ok(t, with_procs("a, b := 1, 2\n\th := HP(4)\n\tm: HP = max(h, 5, zero)\n\tn: Name = min(\"b\", Name(S), \"c\")\n\tf: f64 = max(a > 1 ? 1.5 : 2.5, 3)\n\ti: i64 = min(1, i64(b))\n\tr: [N]int\n\tx: f32 = min(1, 2.5)\n\tprintln(min(a, b), m, n, f, i, r, x, R, F, clamp(a, 0, 9), max(\"a\", string(R)))", DECLS))
+	bad :: proc(t: ^testing.T, body: string, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(body, DECLS), 2, column, message, loc)
+	}
+	bad(t, "_ = min(1)", 11, "expected at least 2 arguments to `min`, got 1")
+	bad(t, "_ = max()", 10, "expected at least 2 arguments to `max`, got none")
+	bad(t, "_ = max([]int{1, 2})", 21, "expected at least 2 arguments to `max`, got 1")
+	bad(t, "_ = max(1, \"a\")", 13, "expected an `int`, got a `string`")
+	bad(t, "_ = max(int(1), f64(2))", 18, "expected an `int`, got an `f64`")
+	bad(t, "_ = max(int(1), 2.5)", 18, "expected an `int`, got the decimal `2.5`")
+	bad(t, "_ = max(HP(1), int(2))", 17, "expected an `HP`, got an `int`")
+	bad(t, "_ = max(1, 'a')", 13, "expected an `int`, got a `rune`")
+	bad(t, "_ = min(true, false)", 10, "expected a number, a string or a rune in `min`, got a `bool`")
+	bad(t, "_ = min(1, Pos{})", 13, "expected a number, a string or a rune in `min`, got a `Pos`")
+	bad(t, "_ = min(zero, zero)", 10, "`zero` has no type of its own, and nothing here gives it one")
+	bad(t, "_ = min(nope, 1)", 10, "`nope` is not declared")
+	bad(t, "min(1, 2)", 2, "`min` is a `func`, so its result must be used")
+	bad(t, "x: u8 = max(1, 300)", 10, "`300` doesn't fit in `u8`")
+}

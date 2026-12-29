@@ -4146,3 +4146,49 @@ no line
 TausyTausy-10
 `)
 }
+
+@(test)
+build_and_run_min_and_max :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `HP as distinct int
+Name as distinct string
+calls := 0
+next :: proc() -> int
+	calls += 1
+	return calls
+;
+clamp :: func(n, low, high: int) -> int => max(low, min(n, high))
+Main :: proc()
+	a, b := 7, -2
+	println(min(a, b), max(a, b), min(a, b, -5, 9), max(next(), next(), next()), calls)
+	println(clamp(50, 0, 10), clamp(-3, 0, 10), clamp(4, 0, 10))
+	h := HP(4)
+	println(max(h, 5), min(h, 5), max(Name("b"), "a"))
+	s, empty: string
+	s = "pear"
+	println(min(s, "apple", "fig"), max(s, "Zoo", "é"), min(s, empty) == "", max(empty, zero) == "")
+	r := 'x'
+	println(min(r, 'a', '😀'), max(r, 'a', '😀'), max(1, 2.5), min("b", "a"), max('a', 'b'))
+	big: u64 = 18000000000000000000
+	small: i8 = -128
+	byte: u8 = 200
+	f: f32 = 1.5
+	println(max(big, 1), min(big, 1), min(small, 1), max(small, 1), max(byte, 3), min(f, 2), max(2.5, f64(a)))
+	zero_f := 0.0
+	nan := zero_f / zero_f
+	println(max(nan, 1), min(1, nan))
+	println(max(-0.0, 0), min(0, -0.0), max(-zero_f, 0), min(0, -zero_f))
+	xs: [max(2, 3)]int
+	println(xs, $"{max(a, b)}")
+;
+`}}, `-2 7 -5 3 3
+10 0 4
+5 4 b
+apple é true true
+a 😀 2.5 a b
+18000000000000000000 1 -128 1 200 1.5 7
+NaN NaN
+0 -0 0 -0
+[0, 0, 0] 7
+`)
+}

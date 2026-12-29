@@ -477,6 +477,8 @@ Builtin :: enum u8 {
 	Pop,
 	Delete,
 	Clear,
+	Min,
+	Max,
 }
 
 // Info holds the checker's results.
@@ -707,7 +709,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		name:    string,
 		builtin: Builtin,
 	}
-	for b in ([]Builtin_Proc{{"println", .Println}, {"print", .Print}, {"len", .Len}, {"make", .Make}, {"append", .Append}, {"pop", .Pop}, {"delete", .Delete}, {"clear", .Clear}}) {
+	for b in ([]Builtin_Proc{{"println", .Println}, {"print", .Print}, {"len", .Len}, {"make", .Make}, {"append", .Append}, {"pop", .Pop}, {"delete", .Delete}, {"clear", .Clear}, {"min", .Min}, {"max", .Max}}) {
 		e := new_entity(&c, .Proc, b.name, {}, nil)
 		e.builtin = b.builtin
 		declare(&c, c.universe, e)
@@ -1903,7 +1905,7 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 		if check_call(c, call) {
 			// A func has no side effects, so a call that drops its result
 			// can't do anything.
-			if target, is_builtin := c.info.calls[call].(Builtin); is_builtin && (target == .Len || target == .Make) {
+			if target, is_builtin := c.info.calls[call].(Builtin); is_builtin && (target == .Len || target == .Make || target == .Min || target == .Max) {
 				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", selector_text(c, call.callee))
 			}
 			if target, is_proc := c.info.calls[call].(^ast.Proc_Decl); is_proc && target.is_func && result_of(c, target) != nil {
@@ -3083,7 +3085,7 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 	least, most := 2, 2
 	#partial switch builtin {
 	case .Len, .Pop, .Clear: least, most = 1, 1
-	case .Append:            most = max(int)
+	case .Append, .Min, .Max: most = max(int)
 	}
 	if n := len(call.args); n < least || n > most {
 		pos := call.close if n < least else ast.expr_pos(call.args[most])
@@ -3093,6 +3095,10 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 
 	arg := call.args[0]
 	#partial switch builtin {
+	case .Min, .Max:
+		t := check_min_max(c, call, builtin, name)
+		return t, t != t_invalid
+
 	case .Len:
 		t := check_value(c, arg)
 		switch {
@@ -3168,6 +3174,83 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 		return list.elem if list != nil else nil, list != nil
 	}
 	return nil, list != nil
+}
+
+// check_min_max checks a call to `min` or `max`, whose values must all have one
+// type, any that `<` works on, and works out the result if they are constants.
+// An untyped constant takes the type of the others.
+check_min_max :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin, name: string) -> ^Type {
+	types := make([]^Type, len(call.args), c.allocator)
+	common: ^Type
+	ok := true
+	for arg, i in call.args {
+		t := check_value(c, arg)
+		types[i] = t
+		switch {
+		case t == t_invalid:
+			ok = false
+		case t == t_zero:
+		case !is_number(t) && t.kind != .String && t.kind != .Rune:
+			errorf(c, ast.expr_pos(arg), "expected a number, a string or a rune in `%s`, got %s", name, a_type(c, t))
+			ok = false
+		case common == nil || is_number(common) && is_untyped(common) && is_number(t):
+			common = t if common == nil else common_number(common, t)
+		case fits_string_constant(c, call.args[0], common, t):
+			// Every value so far is a string constant, or the first would have
+			// a type of its own.
+			common = t
+		}
+	}
+	if !ok {
+		return t_invalid
+	}
+	if common == nil {
+		report_no_type(c, call.args[0])
+		return t_invalid
+	}
+
+	all_known := true
+	best: Constant
+	for arg, i in call.args {
+		if !(is_untyped(types[i]) && is_untyped(common)) && assign_to(c, arg, types[i], common) == t_invalid {
+			ok = false
+			continue
+		}
+		value, known := value_of(c.info, arg)
+		if !known {
+			all_known = false
+			continue
+		}
+		if is_float(common) {
+			value = as_float(value)
+			c.info.values[expr_key(arg)] = value
+		}
+		if best == nil || (constant_less(value, best) if builtin == .Min else constant_less(best, value)) {
+			best = value
+		}
+	}
+	if !ok {
+		return t_invalid
+	}
+	if all_known {
+		c.info.values[call] = best
+	}
+	return common
+}
+
+// constant_less reports whether `min` picks `a` over `b`, two constants of the
+// same kind. As in .NET's Math.Min and Math.Max, -0 is less than 0.
+constant_less :: proc(a, b: Constant) -> bool {
+	switch x in a {
+	case i128:   return x < b.(i128)
+	case f64:
+		y := b.(f64)
+		return x < y || x == 0 && y == 0 && math.sign_bit(x) && !math.sign_bit(y)
+	case rune:   return x < b.(rune)
+	case string: return compare_utf16(x, b.(string)) < 0
+	case bool:   // `<` doesn't work on them
+	}
+	return false
 }
 
 // check_changed_list checks the list a built-in proc changes, written `&list` or
