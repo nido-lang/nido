@@ -211,7 +211,7 @@ parse_source_file :: proc(p: ^Parser) -> ^ast.File {
 
 // --- Declarations -----------------------------------------------------------
 
-// TopLevelDecl = ProcDecl | StructDecl | AliasDecl | VarDecl .
+// TopLevelDecl = ProcDecl | StructDecl | EnumDecl | AliasDecl | VarDecl .
 // Returns nil after reporting an error.
 parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 	#partial switch p.tok.kind {
@@ -251,6 +251,12 @@ parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 			}
 			if peek_kind(p, 2) == .Struct {
 				if d := parse_struct_decl(p); d != nil {
+					return d
+				}
+				return nil
+			}
+			if peek_kind(p, 2) == .Enum {
+				if d := parse_enum_decl(p); d != nil {
 					return d
 				}
 				return nil
@@ -629,6 +635,66 @@ parse_struct_decl :: proc(p: ^Parser) -> ^ast.Struct_Decl {
 	d.end = p.tok.pos
 	next(p) // ;
 	return d
+}
+
+// EnumDecl  = identifier "::" "enum" [ Type ] NL { EnumValue NL } ";" .
+// EnumValue = identifier [ "=" Expr ] .
+// Returns nil after reporting an error in the header. A broken value is
+// reported and skipped, and the rest of the enum still parses.
+parse_enum_decl :: proc(p: ^Parser) -> ^ast.Enum_Decl {
+	d := new_node(p, ast.Enum_Decl)
+	d.pos = p.tok.pos
+	d.name = parse_ident(p)
+	next(p) // ::
+	next(p) // enum
+	after := "`enum`"
+	if p.tok.kind == .Ident {
+		d.type = parse_type(p)
+		if d.type == nil {
+			return nil
+		}
+		after = "the number type"
+	}
+	if p.tok.kind != .Newline {
+		error_here(p, fmt.aprintf("expected a new line after %s, got %s", after, describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	d.values = make([dynamic]^ast.Enum_Value, p.allocator)
+	skip_newlines(p)
+	for p.tok.kind != .Semicolon && p.tok.kind != .EOF {
+		if parse_enum_value(p, d) {
+			expect_line_end(p, "the value", in_block = true)
+		} else {
+			skip_statement(p)
+		}
+	}
+	if p.tok.kind != .Semicolon {
+		error_here(p, fmt.aprintf("expected `;` to close the enum `%s` from line %d, got %s", d.name.name, d.pos.line, describe(p, p.tok), allocator = p.allocator))
+		return d
+	}
+	d.end = p.tok.pos
+	next(p) // ;
+	return d
+}
+
+// parse_enum_value adds a value to `d`. It returns false after reporting an
+// error.
+parse_enum_value :: proc(p: ^Parser, d: ^ast.Enum_Decl) -> bool {
+	if p.tok.kind != .Ident {
+		error_here(p, fmt.aprintf("expected the name of a value, got %s", describe(p, p.tok), allocator = p.allocator))
+		return false
+	}
+	v := new_node(p, ast.Enum_Value)
+	v.name = parse_ident(p)
+	if p.tok.kind == .Eq {
+		next(p) // =
+		v.number = parse_expr(p)
+		if v.number == nil {
+			return false
+		}
+	}
+	append(&d.values, v)
+	return true
 }
 
 // FieldGroup = identifier { "," identifier } ":" Type .
@@ -1366,7 +1432,7 @@ parse_unary_expr :: proc(p: ^Parser) -> ast.Expr {
 }
 
 // PrimaryExpr = Operand { Selector | Index | Slice | Arguments | LiteralValue } .
-// Operand     = identifier | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "(" Expr ")" .
+// Operand     = identifier | "." identifier | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "(" Expr ")" .
 // Selector    = "." identifier .
 parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 	expr: ast.Expr
@@ -1395,6 +1461,17 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 		if expr == nil {
 			return nil
 		}
+	case .Period:
+		// `.Red`, whose enum the checker finds from what is around it.
+		if peek_kind(p, 1) != .Ident {
+			error_here(p, "expected an expression, got `.`")
+			return nil
+		}
+		n := new_node(p, ast.Dot_Name)
+		n.pos = p.tok.pos
+		next(p) // .
+		n.name = parse_ident(p)
+		expr = n
 	case .Open_Brace:
 		// A literal with no type before it: the checker gives it one.
 		lit := parse_literal_value(p, nil)

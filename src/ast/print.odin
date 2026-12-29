@@ -112,6 +112,24 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 			strings.write_byte(b, ')')
 		}
 		strings.write_byte(b, ')')
+	case ^Enum_Decl:
+		// (enum Color : u8 (Red) (Green 5))
+		strings.write_string(b, "(enum ")
+		strings.write_string(b, d.name.name)
+		if d.type != nil {
+			strings.write_string(b, " : ")
+			write_expr(b, d.type)
+		}
+		for value in d.values {
+			strings.write_string(b, " (")
+			strings.write_string(b, value.name.name)
+			if value.number != nil {
+				strings.write_byte(b, ' ')
+				write_expr(b, value.number)
+			}
+			strings.write_byte(b, ')')
+		}
+		strings.write_byte(b, ')')
 	case:
 		strings.write_string(b, "<nil>")
 	}
@@ -270,6 +288,9 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		strings.write_string(b, e.name)
 	case ^Basic_Lit:
 		strings.write_string(b, e.text)
+	case ^Dot_Name:
+		strings.write_byte(b, '.')
+		strings.write_string(b, e.name.name)
 	case ^Selector_Expr:
 		strings.write_string(b, "(. ")
 		write_expr(b, e.expr)

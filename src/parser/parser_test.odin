@@ -1036,3 +1036,27 @@ strings_with_values :: proc(t: ^testing.T) {
 	expect_message(t, in_main("x := $\"{a b}\""), 2, 12, "expected `}`, got `b`")
 	expect_message(t, in_main("x := $\"{a = 1}\""), 2, 12, "expected `}`, got `=`")
 }
+
+// --- Milestone 7c: enums and `switch` ----------------------------------------
+
+@(test)
+enum_declarations :: proc(t: ^testing.T) {
+	expect_ast(t, "Color :: enum\n\tRed\n\tGreen // go\n\n\tBlue\n;", "(file (enum Color (Red) (Green) (Blue)))")
+	expect_ast(t, "Status :: enum u8\n\tNone\n\tOk = N + 1\n;", "(file (enum Status : u8 (None) (Ok (+ N 1))))")
+	expect_ast(t, "Empty :: enum\n;\nMain :: proc()\n;", "(file (enum Empty) (proc Main))")
+	expect_message(t, "C :: enum Red, Blue\n;", 1, 14, "expected a new line after the number type, got `,`")
+	expect_message(t, "C :: enum 5\n;", 1, 11, "expected a new line after `enum`, got `5`")
+	expect_message(t, "C :: enum\n\tRed, Blue\n;", 2, 5, "expected a new line after the value, got `,`")
+	expect_message(t, "C :: enum\n\t5\n;", 2, 2, "expected the name of a value, got `5`")
+	expect_message(t, "C :: enum\n\tRed\n", 3, 1, "expected `;` to close the enum `C` from line 1, got the end of the file")
+	expect_recovery(t, "C :: enum\n\t5\n\tRed\n;\nMain :: proc()\n;", "(file (enum C (Red)) (proc Main))", {{2, 2}})
+}
+
+@(test)
+dot_names :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("c = .Red"), main_tree("(= c .Red)"))
+	expect_ast(t, in_main("f(.Red, c == .Blue)"), main_tree("(call f .Red (== c .Blue))"))
+	expect_ast(t, in_main("c = a ? .Red : .Blue"), main_tree("(= c (? a .Red .Blue))"))
+	expect_ast(t, in_main("c = Color.Red"), main_tree("(= c (. Color Red))"))
+	expect_message(t, in_main("c = .5"), 2, 6, "expected an expression, got `.`")
+}

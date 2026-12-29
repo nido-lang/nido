@@ -1952,3 +1952,70 @@ constant_branches :: proc(t: ^testing.T) {
 	bad(t, "x: Name = cond ? \"a\" : T", 12, "expected a `Name`, got a `string`")
 	bad(t, "x: f64 = (cond ? 1 : 2) + 1", 12, "expected an `f64`, got an `int`")
 }
+
+@(test)
+enums :: proc(t: ^testing.T) {
+	DECLS :: "Color :: enum\n\tRed\n\tGreen\n\tBlue\n;\nStatus :: enum u8\n\tNone = 0\n\tOk = BASE\n\tLast = LAST\n;\nconst BASE := 200\nconst LAST := BASE + 5\nPaint as Color\nconst DEFAULT := Color.Green\nconst OTHER: Paint = .Blue\nCar :: struct\n\tcolor: Color\n\tspeed: int\n;\nHP as distinct int\ncond := true\nshow :: proc(c: Color) => println(c)\nnext :: func(c: Color) -> Color => c == .Red ? .Green : .Blue\ngrid: [int(Color.Blue)]int\nchange :: proc(c: &Color)\n\tc = .Red\n;\nG: Color = .Blue\n"
+	ok :: proc(t: ^testing.T, body: string, loc := #caller_location) {
+		expect_ok(t, with_procs(body, DECLS), loc)
+	}
+	ok(t, "c: Color\n\tc = .Blue\n\td := Color.Red\n\tp: Paint = d\n\tq := Paint.Red\n\tprintln(c, d, p, q, c == d, .Red == c, c != .Blue, c == zero, Color.Red == .Red)")
+	ok(t, "car := Car{.Red, 5}\n\tcar.color = .Blue\n\tother: Car = {color = .Green}\n\tprintln(car, other, car == other, []Color{.Red, .Blue}, [2]Color{.Red, zero})")
+	ok(t, "show(.Red)\n\tshow(next(.Green))\n\tc: Color = cond ? .Red : .Blue\n\tc = true ? .Green : zero\n\tshow(cond ? .Red : cond ? .Green : c)\n\tprintln(c == (cond ? .Red : .Blue), DEFAULT, OTHER, G, len(grid))")
+	ok(t, "n := 2\n\tprintln(Color(n), Color(2), Color(HP(1)), Status(205), Color(Color.Red), int(Color.Blue), HP(DEFAULT), u8(Status.Ok), i64(next(.Red)), Color(cond ? 1 : 2), $\"{Color.Red} {DEFAULT}\")")
+	ok(t, "cars: [*]Car\n\tappend(&cars, {.Red, 1})\n\tcars[0].color = .Green\n\tp := new Car{.Red, 2}\n\tp.color = Color(1)\n\tprintln(cars, p)")
+	// Two branches with no type of their own take it from their surroundings.
+	ok(t, "car: Car = cond ? {.Red, 1} : zero\n\tprintln(car)")
+
+	bad :: proc(t: ^testing.T, body: string, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(body, DECLS), 2, column, message, loc)
+	}
+	bad(t, "c := .Red", 7, "`.Red` has no type of its own, and nothing here gives it one")
+	bad(t, "println(.Red)", 10, "`.Red` has no type of its own, and nothing here gives it one")
+	bad(t, "println(.Red == .Red)", 10, "`.Red` has no type of its own, and nothing here gives it one")
+	bad(t, "println(cond ? .Red : .Blue)", 17, "`.Red` has no type of its own, and nothing here gives it one")
+	bad(t, "c: Color = .Pink", 14, "`Color` has no value `Pink`")
+	bad(t, "c := Color.Pink", 13, "`Color` has no value `Pink`")
+	bad(t, "c: Color = cond ? .Red : .Pink", 28, "`Color` has no value `Pink`")
+	bad(t, "n: int = .Red", 11, "expected an `int`, got `.Red`")
+	bad(t, "car: Car = .Red", 13, "expected a `Car`, got `.Red`")
+	bad(t, "n := 1 + .Red", 11, "`.Red` has no type of its own, and nothing here gives it one")
+	bad(t, "c: Color = 1", 13, "expected a `Color`, got an `int`")
+	bad(t, "c: Color = {}", 13, "expected a `Color`, got a `{…}` literal")
+	bad(t, "c: Color = Status.Ok", 13, "expected a `Color`, got a `Status`")
+	bad(t, "println(Color.Red == 1)", 23, "expected a `Color` on the right of `==`, got an `int`")
+	bad(t, "println(Color.Red + 1)", 10, "expected a number on the left of `+`, got a `Color`")
+	bad(t, "println(Color)", 10, "expected a value, got the type `Color`")
+	bad(t, "println(Color(3))", 16, "`Color` has no value that is 3")
+	bad(t, "println(Color(-1))", 16, "`Color` has no value that is -1")
+	bad(t, "println(Color(1.0))", 16, "expected an integer to convert to `Color`, got an `f64`")
+	bad(t, "println(Color(Status.Ok))", 16, "expected an integer to convert to `Color`, got a `Status`")
+	bad(t, "println(f64(Color.Red))", 14, "expected a number to convert to `f64`, got a `Color`")
+	bad(t, "println(string(Color.Red))", 17, "expected a string, a rune, a `[]rune` or a `[*]rune` to convert to `string`, got a `Color`")
+	bad(t, "p := new Color{}", 11, "expected a struct, list or fixed array type before `{`, got the type `Color`")
+	bad(t, "Color.Red = 1", 2, "expected a variable on the left of `=`")
+	bad(t, "Color.Red += 1", 2, "expected a variable on the left of `+=`")
+	bad(t, "change(&Color.Red)", 10, "expected a variable after `&`")
+	bad(t, "println(show(.Pink))", 16, "`Color` has no value `Pink`")
+}
+
+@(test)
+enum_declaration_errors :: proc(t: ^testing.T) {
+	bad :: proc(t: ^testing.T, decls: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, strings.concatenate({decls, "\nMain :: proc()\n;\n"}, context.temp_allocator), line, column, message, loc)
+	}
+	bad(t, "S :: enum\n\tOk = 200\n\tNone = 0\n;", 2, 2, "expected the first value of `S` to be 0, got 200")
+	bad(t, "S :: enum\n;", 1, 1, "`S` has no values")
+	bad(t, "S :: enum\n\tA\n\tB\n\tA\n;", 4, 2, "`A` is already a value of `S`")
+	bad(t, "S :: enum\n\tA\n\tB\n\tC = 1\n;", 4, 2, "`B` and `C` are both 1")
+	bad(t, "S :: enum\n\tA\n\tB = -1\n\tC\n;", 4, 2, "`A` and `C` are both 0")
+	bad(t, "S :: enum u8\n\tA\n\tB = 256\n;", 3, 6, "`256` doesn't fit in `u8`")
+	bad(t, "S :: enum u8\n\tA\n\tB = 255\n\tC\n;", 4, 2, "`C` would be 256, which doesn't fit in `u8`")
+	bad(t, "S :: enum f64\n\tA\n;", 1, 11, "expected an integer type after `enum`, got the type `f64`")
+	bad(t, "S :: enum\n\tA = \"a\"\n;", 2, 6, "expected an integer after `=`, got a `string`")
+	bad(t, "S :: enum\n\tA = n\n;\nn := 1", 2, 6, "expected a number known at compile time, got a variable")
+	bad(t, "S :: enum\n\tA = int(S.A)\n;", 1, 1, "`S` is defined in terms of itself")
+	bad(t, "S :: enum\n\tA\n;\nT as distinct S", 4, 15, "expected a number type, `string` or a struct after `distinct`, got the type `S`")
+	bad(t, "S :: enum\n\tA\n;\nS :: struct\n;", 4, 1, "`S` is already declared")
+	expect_ok(t, "S :: enum i8\n\tA\n\tB = -2\n\tC\n;\nT :: enum u64\n\tA\n\tB = 18446744073709551615\n;\nMain :: proc() => println(S.A, T.B)\n")
+}

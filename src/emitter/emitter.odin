@@ -48,6 +48,7 @@ Emitter :: struct {
 	equals:  map[^checker.Type]bool, // the structs, lists and fixed arrays compared with `==` or `!=`
 	texts:   map[^checker.Type]bool, // the structs printed, and the slices, lists and fixed arrays, for the structs in them
 	ref_texts: map[^checker.Type]bool, // the structs printed through a `^T`
+	to_enums:  map[^checker.Type]bool, // the enums that numbers are converted to
 
 	// Each loop's labels: where `again` jumps (the next pass) and where
 	// `break` jumps (past the end).
@@ -95,6 +96,7 @@ Helper :: enum u8 {
 	Runes, Runes_Text,                  // a string's characters as a `[]rune`, and the string they make
 	Min_String, Max_String,             // the smaller and the larger of two strings, as `<` orders them
 	Min_Rune, Max_Rune,                 // and of two runes
+	Dot,                                // a `.` before a name
 	Rune_Value, Rune_Text, Rune_Quote,  // a rune as a number, as text, and in quotes inside a printed struct
 }
 
@@ -113,6 +115,7 @@ emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator :=
 		equals      = make(map[^checker.Type]bool, allocator),
 		texts       = make(map[^checker.Type]bool, allocator),
 		ref_texts   = make(map[^checker.Type]bool, allocator),
+		to_enums    = make(map[^checker.Type]bool, allocator),
 		generated   = make([dynamic]Generated, allocator),
 		arrays      = make([dynamic]int, allocator),
 		slice_types = make(map[^checker.Type]^checker.Type, allocator),
@@ -134,6 +137,12 @@ emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator :=
 		for t in info.structs {
 			if checker.package_of(info, t.pos) == pkg {
 				write_struct(&e, t)
+				strings.write_byte(&e.b, '\n')
+			}
+		}
+		for t in info.enums {
+			if checker.package_of(info, t.pos) == pkg {
+				write_enum(&e, t)
 				strings.write_byte(&e.b, '\n')
 			}
 		}
@@ -175,6 +184,12 @@ emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator :=
 	close_over_fields(&e.texts)
 	for pkg, i in packages {
 		e.b = texts[i].class
+		for t in info.enums {
+			if e.to_enums[t] && checker.package_of(info, t.pos) == pkg {
+				write_to_enum(&e, t)
+				strings.write_byte(&e.b, '\n')
+			}
+		}
 		for t in info.structs {
 			if e.equals[t] && checker.package_of(info, t.pos) == pkg {
 				write_equals(&e, t)
@@ -323,7 +338,7 @@ class_at :: proc(e: ^Emitter, pos: lexer.Pos) -> string {
 	return class_name(e, checker.package_of(e.info, pos))
 }
 
-// type_name is a struct's or distinct type's full name in IL:
+// type_name is a struct's, enum's or distinct type's full name in IL:
 // `'Game'.'Combat'.'Player'`.
 type_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	return fmt.aprintf("%s.'%s'", class_at(e, t.pos), t.declared, allocator = e.allocator)
@@ -419,6 +434,64 @@ write_struct :: proc(e: ^Emitter, t: ^checker.Type) {
 		write_method(e, m)
 	}
 	strings.write_string(&e.b, "}\n")
+}
+
+// write_enum writes an enum as a .NET enum, whose values are constants.
+write_enum :: proc(e: ^Emitter, t: ^checker.Type) {
+	ty, number := il_type(e, t), il_type(e, t.elem)
+	fmt.sbprintf(&e.b, ".class %s auto ansi sealed %s\n  extends [System.Runtime]System.Enum\n{{\n", "public" if is_public(t.declared) else "private", type_name(e, t))
+	fmt.sbprintf(&e.b, "  .field public specialname rtspecialname %s value__\n", number)
+	for v in t.values {
+		fmt.sbprintf(&e.b, "  .field %s static literal %s ", "public" if is_public(v.name) else "assembly", ty)
+		write_name(e, v.name)
+		fmt.sbprintf(&e.b, " = %s(%d)\n", number, v.number)
+	}
+	strings.write_string(&e.b, "}\n")
+}
+
+// to_enum_name is the method that converts a number to an enum, as a call names
+// it. The number is 64 bits, without a sign if the second argument isn't 0.
+to_enum_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	return fmt.aprintf("%s %s::'__to_%s'(int64, int32)", il_type(e, t), class_at(e, t.pos), t.declared, allocator = e.allocator)
+}
+
+// write_to_enum writes that method, which panics unless one of the enum's values
+// has the number.
+write_to_enum :: proc(e: ^Emitter, t: ^checker.Type) {
+	b := &e.b
+	in_order := true // the numbers are 0, 1, 2 and so on
+	for v, i in t.values {
+		in_order &&= v.number == i128(i)
+	}
+	fmt.sbprintf(b, "  .method assembly static %s '__to_%s'(int64 n, int32 is_unsigned) cil managed\n  {{\n    .maxstack 8\n", il_type(e, t), t.declared)
+	if in_order {
+		fmt.sbprintf(b, "    ldarg.0\n    ldc.i8 %d\n    blt.un FOUND\n", len(t.values))
+	} else {
+		for v, i in t.values {
+			fmt.sbprintf(b, "    ldarg.0\n    ldc.i8 %d\n    bne.un L%d\n", i64(u64(v.number)) if v.number > i128(max(i64)) else i64(v.number), i)
+			// The same bits can be two numbers: -1, and the largest u64.
+			switch {
+			case v.number < 0:                fmt.sbprintf(b, "    ldarg.1\n    brfalse FOUND\n")
+			case v.number > i128(max(i64)):   fmt.sbprintf(b, "    ldarg.1\n    brtrue FOUND\n")
+			case:                             fmt.sbprintf(b, "    br FOUND\n")
+			}
+			fmt.sbprintf(b, "  L%d:\n", i)
+		}
+	}
+	fmt.sbprintf(b, "    ldstr %s\n    ldarg.1\n    brtrue UNSIGNED\n", il_string_literal(fmt.aprintf("`%s` has no value that is ", printed_name(e, t), allocator = e.allocator), e.allocator))
+	strings.write_string(b, "    ldarga 0\n    " + INVARIANT + "\n    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)\n    br FAIL\n")
+	strings.write_string(b, "  UNSIGNED:\n    ldarga 0\n    " + INVARIANT + "\n    call instance string [System.Runtime]System.UInt64::ToString(class [System.Runtime]System.IFormatProvider)\n")
+	strings.write_string(b, "  FAIL:\n    call string [System.Runtime]System.String::Concat(string, string)\n    newobj instance void [System.Runtime]System.OverflowException::.ctor(string)\n    throw\n")
+	conv := "conv.i4"
+	#partial switch t.elem.kind {
+	case .I8:        conv = "conv.i1"
+	case .I16:       conv = "conv.i2"
+	case .U8:        conv = "conv.u1"
+	case .U16:       conv = "conv.u2"
+	case .U32:       conv = "conv.u4"
+	case .I64, .U64: conv = "nop"
+	}
+	fmt.sbprintf(b, "  FOUND:\n    ldarg.0\n    %s\n    ret\n  }}\n", conv)
 }
 
 // write_wrapper writes a distinct number or string as a .NET value type
@@ -629,7 +702,7 @@ il_kind_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	case .Bool:   return "bool"
 	case .String: return "string"
 	case .Rune:   return RUNE
-	case .Struct: return fmt.aprintf("valuetype %s", type_name(e, t), allocator = e.allocator)
+	case .Struct, .Enum: return fmt.aprintf("valuetype %s", type_name(e, t), allocator = e.allocator)
 	case .Slice:
 		e.slices = true
 		return fmt.aprintf("valuetype '__Slice'<%s>", il_type(e, t.elem), allocator = e.allocator)
@@ -1732,7 +1805,7 @@ write_print :: proc(e: ^Emitter, call: ^ast.Call_Expr, new_line: bool) {
 		parts := make([dynamic]string, 0, len(call.args), e.allocator)
 		for arg in call.args {
 			value, _ := checker.value_of(e.info, arg)
-			append(&parts, checker.constant_text(value, e.allocator))
+			append(&parts, checker.constant_text(value, checker.type_of(e.info, arg), e.allocator))
 		}
 		joined := strings.join(parts[:], " ", e.allocator)
 		op(e, strings.concatenate({"ldstr ", il_string_literal(joined, e.allocator)}, e.allocator), +1)
@@ -1790,7 +1863,7 @@ write_joined_text :: proc(e: ^Emitter, n: ^ast.Text_Expr) {
 write_as_string :: proc(e: ^Emitter, arg: ast.Expr) {
 	t := checker.type_of(e.info, arg)
 	if value, is_constant := checker.value_of(e.info, arg); is_constant && !checker.is_float(t) {
-		op(e, strings.concatenate({"ldstr ", il_string_literal(checker.constant_text(value, e.allocator), e.allocator)}, e.allocator), +1)
+		op(e, strings.concatenate({"ldstr ", il_string_literal(checker.constant_text(value, t, e.allocator), e.allocator)}, e.allocator), +1)
 		return
 	}
 	write_expr(e, arg)
@@ -1836,6 +1909,14 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 		call_helper(e, .Rune_Quote if inside else .Rune_Text)
 		if inside {
 			e.helpers += {.Quote} // which it calls
+		}
+	case .Enum:
+		// .NET knows the names of its values. Inside a value it is written as in
+		// Nido: `.Red`.
+		opf(e, 0, "box %s", il_type(e, t))
+		op(e, "callvirt instance string [System.Runtime]System.Object::ToString()", 0)
+		if inside {
+			call_helper(e, .Dot)
 		}
 	case .Struct:
 		e.texts[t] = true
@@ -2643,6 +2724,18 @@ write_conversion :: proc(e: ^Emitter, from, to: ^checker.Type) {
 	if from == to {
 		return
 	}
+	if from.kind == .Enum {
+		write_conversion(e, from.elem, to)
+		return
+	}
+	if to.kind == .Enum {
+		unsigned := checker.is_unsigned(from)
+		op(e, "conv.u8" if unsigned else "conv.i8", 0)
+		op(e, "ldc.i4 1" if unsigned else "ldc.i4 0", +1)
+		e.to_enums[to] = true
+		opf(e, -1, "call %s", to_enum_name(e, to))
+		return
+	}
 	if from.kind == .Rune {
 		if to.kind == .String {
 			call_helper(e, .Rune_Text)
@@ -2737,6 +2830,7 @@ write_zero :: proc(e: ^Emitter, t: ^checker.Type) {
 	defer wrap(e, t)
 	#partial switch t.kind {
 	case .I64, .U64:           op(e, "ldc.i8 0", +1)
+	case .Enum:                write_zero(e, t.elem)
 	case .F32:                 op(e, "ldc.r4 0.0", +1)
 	case .F64:                 op(e, "ldc.r8 0.0", +1)
 	case .String, .Pointer:    op(e, "ldnull", +1)
@@ -4100,6 +4194,7 @@ helper_info :: proc(h: Helper) -> Helper_Info {
 	case .Max_String: return {"__max_string", "string '%s'::'__max_string'(string, string)", 2}
 	case .Min_Rune:   return {"__min_rune", RUNE + " '%s'::'__min_rune'(" + RUNE + ", " + RUNE + ")", 2}
 	case .Max_Rune:   return {"__max_rune", RUNE + " '%s'::'__max_rune'(" + RUNE + ", " + RUNE + ")", 2}
+	case .Dot:        return {"__dot", "string '%s'::'__dot'(string)", 1}
 	case .Rune_Value: return {"__rune_value", "int32 '%s'::'__rune_value'(" + RUNE + ")", 1}
 	case .Rune_Text:  return {"__rune_text", "string '%s'::'__rune_text'(" + RUNE + ")", 1}
 	case .Rune_Quote: return {"__rune_quote", "string '%s'::'__rune_quote'(" + RUNE + ")", 1}
@@ -4221,6 +4316,9 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		}
 		is_min := h == .Min_String || h == .Min_Rune
 		fmt.sbprintf(b, "    ldc.i4 0\n    %s L0\n    ldarg.0\n    ret\n  L0:\n    ldarg.1\n    ret\n  }}\n", "bgt" if is_min else "blt")
+
+	case .Dot:
+		strings.write_string(b, "  .method assembly static string '__dot'(string name) cil managed\n  {\n    .maxstack 8\n    ldstr \".\"\n    ldarg.0\n    call string [System.Runtime]System.String::Concat(string, string)\n    ret\n  }\n")
 
 	case .Char_At:
 		// The index was 64 bits without a sign if `is_u64`, which matters only

@@ -3177,6 +3177,12 @@ slice_panics :: proc(t: ^testing.T) {
 		{"a := [*]int{1, 2}\n\tfor x, i in a\n\t\tif i == len(a) - 1 do append(&a, x)\n\t;", "the list was resized or replaced inside a loop over it"},
 		{"a := new [*]int{1, 2}\n\tfor x in a do append(a, x)", "the list was resized or replaced inside a loop over it"},
 		{"a: ^[*]int\n\tfor _ in a do append(a, 1)", "NullReferenceException"},
+		{"n := 3\n\tprintln(Color(n))", "`Color` has no value that is 3"},
+		{"n := -1\n\tprintln(Color(n))", "`Color` has no value that is -1"},
+		{"n: u64 = 18446744073709551615\n\tprintln(Color(n))", "`Color` has no value that is 18446744073709551615"},
+		{"n := 1\n\tprintln(Code(n))", "`Code` has no value that is 1"},
+		{"n: u64 = 18446744073709551615\n\tprintln(Code(n))", "`Code` has no value that is 18446744073709551615"},
+		{"n := -1\n\tprintln(Big(n))", "`Big` has no value that is -1"},
 		{"s := \"abc\"\n\ti := 3\n\tprintln(s[i])", "expected an index from 0 to 2, got 3"},
 		{"s := \"abc\"\n\ti := -1\n\tprintln(s[i])", "expected an index from 0 to 2, got -1"},
 		{"s := \"abc\"\n\ti: u64 = 18000000000000000000\n\tprintln(s[i])", "expected an index from 0 to 2, got 18000000000000000000"},
@@ -3196,7 +3202,7 @@ slice_panics :: proc(t: ^testing.T) {
 		{"s := []int{1, 2}\n\ti := -1\n\t_ = s[:i]", "expected an end from 0 to 2, got -1"},
 		{"s := []int{1, 2}\n\ti: u64 = 18000000000000000000\n\t_ = s[i:]", "expected a start from 0 to 2, got 18000000000000000000"},
 	}) {
-		_, stderr, code, ok := run_program(t, strings.concatenate({"Main :: proc()\n\t", c.body, "\n;\n"}, context.temp_allocator))
+		_, stderr, code, ok := run_program(t, strings.concatenate({"Main :: proc()\n\t", c.body, "\n;\nColor :: enum\n\tRed\n\tGreen\n\tBlue\n;\nCode :: enum\n\tNone\n\tBad = -1\n;\nBig :: enum u64\n\tZero\n\tMost = 18446744073709551615\n;\n"}, context.temp_allocator))
 		if ok {
 			testing.expectf(t, code != 0 && strings.contains(stderr, c.message), "exit code %d\nwant: %s\ngot: %s", code, c.message, stderr)
 		}
@@ -4266,4 +4272,119 @@ a😀b true 2 2
 <a�>
 � � �
 `)
+}
+
+@(test)
+build_and_run_enums :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "paint"
+
+Color :: enum
+	Red
+	Green
+	Blue
+;
+Code :: enum i8
+	None
+	Bad = -1
+	Ok = 100
+	more
+;
+Big :: enum u64
+	Zero
+	Most = 18446744073709551615
+;
+Wide :: enum i64
+	Zero
+	Least = -5000000000
+;
+Car :: struct
+	color: Color
+	big: Big
+	speed: int
+;
+Garage :: struct
+	cars: [2]Car
+	colors: [*]Color
+;
+const DEFAULT := Color.Green
+G: Color = .Blue
+unset: Code
+yes := true
+next :: func(c: Color) -> Color => c == .Red ? .Green : .Blue
+swap :: func(a, b: Color) -> (Color, Color)
+	return b, a
+;
+paint_it :: proc(c: &Color)
+	c = .Blue
+;
+Main :: proc()
+	c: Color
+	println(c, G, unset, DEFAULT, Color.Red, $"{c}/{Color.Blue}")
+	c = .Green
+	println(c == .Green, c != .Green, c == zero, .Red == c, Color.Red == .Red, c == (yes ? .Green : .Red))
+	println(next(.Red), next(next(.Red)), yes ? c : .Red, yes ? .Red : c)
+	a, b := swap(.Red, .Blue)
+	println(a, b)
+	paint_it(&c)
+	println(c)
+	n := 1
+	small: u8 = 100
+	println(Color(n), Color(n + 1), Code(small), Code(n - 2), int(c), u8(c), i64(Code.Bad), Code.more)
+	most := Big.Most
+	wide := Wide.Least
+	println(most, u64(most), wide, i64(wide), Big(u64(most)), Wide(i64(wide)), most == .Most, wide == .Zero)
+	car := Car{.Blue, .Most, 5}
+	other := car
+	println(car, car == other, new Car{})
+	other.big = zero
+	println(other, car == other)
+	g := Garage{colors = {.Red, .Green}}
+	h := g
+	g.cars[1].color = .Blue
+	append(&h.colors, .Blue)
+	println(g, h.colors, g == h, h.colors == [*]Color{.Red, .Green, .Blue})
+	made := make([]Color, 2)
+	made[1] = .Green
+	for x, i in made do println(i, x)
+	println([]Wide{.Least, .Zero}, new [2]Color{.Red, .Blue})
+	brush := paint.Brush{.Thick}
+	brush.Size = paint.Size.Thin
+	println(brush, paint.Size.Thick, paint.Pick(1), brush.Size == .Thin)
+;
+`}, {"paint/p.nido", `Size :: enum
+	Thin
+	Thick
+;
+Brush :: struct
+	Size: Size
+;
+Pick :: func(n: int) -> Size => Size(n)
+`}}, `Red Blue None Green Red Red/Blue
+true false false false true true
+Green Blue Green Red
+Blue Red
+Blue
+Green Blue Ok Bad 2 2 -1 more
+Most 18446744073709551615 Least -5000000000 Most Least true false
+Car{color = .Blue, big = .Most, speed = 5} true new Car{color = .Red, big = .Zero, speed = 0}
+Car{color = .Blue, big = .Zero, speed = 5} false
+Garage{cars = [Car{color = .Red, big = .Zero, speed = 0}, Car{color = .Blue, big = .Zero, speed = 0}], colors = [.Red, .Green]} [.Red, .Green, .Blue] false true
+0 Red
+1 Green
+[.Least, .Zero] new [.Red, .Blue]
+paint.Brush{Size = .Thin} Thick Thick true
+`)
+}
+
+@(test)
+enum_values_of_other_packages :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_problems(t, {{"a.nido", "import \"paint\"\nMain :: proc()\n\ts: paint.Size = .thick\n\tprintln(s, paint.Size.thick, paint.kind.A, paint.Size.No)\n\tc: paint.Size = 1\n;\n"}, {"paint/p.nido", "Size :: enum\n\tThin\n\tthick\n;\nkind :: enum\n\tA\n;\n"}}, {
+		"/a.nido:3:19: error: `thick` is private to the package `paint`",
+		"/a.nido:4:24: error: `thick` is private to the package `paint`",
+		"/a.nido:4:31: error: `kind` is private to the package `paint`",
+		"/a.nido:4:56: error: `paint.Size` has no value `No`",
+		"/a.nido:5:18: error: expected a `paint.Size`, got an `int`",
+	})
 }

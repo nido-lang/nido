@@ -44,22 +44,23 @@ Type_Kind :: enum u8 {
 	Slice,   // `[]T`, a view of some elements
 	List,    // `[*]T`, any number of elements, a value that owns them
 	Array,   // `[N]T`, `N` elements, a value like a struct
+	Enum,    // a number with a name for each of its values
 	Ref,     // `&T`, a variable passed by reference; named only in messages
 }
 
 Type :: struct {
 	kind:  Type_Kind,
 	name:  string,  // as error messages show it; once its package is checked, with the package: `combat.Player`
-	declared: string, // a struct's or distinct type's name as declared: `Player`
+	declared: string, // a struct's, enum's or distinct type's name as declared: `Player`
 	elems: []^Type, // a tuple's types
-	elem:  ^Type,   // the type a `^T` points at, a `&T` refers to, or a `[]T`, `[*]T` or `[N]T` holds
+	elem:  ^Type,   // the type a `^T` points at, a `&T` refers to, or a `[]T`, `[*]T` or `[N]T` holds; an enum's number type
 	size:  int,     // how many elements a `[N]T` has
 
 	// A distinct type (`HP as distinct int`) has the kind of the type it is
 	// made from, so it works like it, and keeps that type in `original`.
 	// Being a different `^Type`, it never mixes with it.
 	original: ^Type,
-	pos:      lexer.Pos, // where a struct or distinct type is declared
+	pos:      lexer.Pos, // where a struct, enum or distinct type is declared
 
 	// A struct's fields, in order, and its declaration. `cyclic` marks a
 	// struct that contains itself, which has been reported.
@@ -67,7 +68,36 @@ Type :: struct {
 	methods: [dynamic]^ast.Proc_Decl, // in the order declared
 	decl:    ^ast.Struct_Decl,
 	cyclic:  bool,
-	fields_state: enum u8 {Unknown, Working_Out, Known}, // see know_fields
+	fields_state: enum u8 {Unknown, Working_Out, Known}, // see know_fields, and know_values for an enum
+
+	values:    [dynamic]Enum_Value, // an enum's, in order
+	enum_decl: ^ast.Enum_Decl,
+}
+
+Enum_Value :: struct {
+	name:   string,
+	pos:    lexer.Pos,
+	number: i128,
+}
+
+// find_enum_value returns an enum's value by name, or nil.
+find_enum_value :: proc(t: ^Type, name: string) -> ^Enum_Value {
+	for &v in t.values {
+		if v.name == name {
+			return &v
+		}
+	}
+	return nil
+}
+
+// enum_value_name is the name of the value with a number, or "" if there is none.
+enum_value_name :: proc(t: ^Type, number: i128) -> string {
+	for v in t.values {
+		if v.number == number {
+			return v.name
+		}
+	}
+	return ""
 }
 
 Field :: struct {
@@ -246,6 +276,7 @@ bits :: proc(t: ^Type) -> int {
 	case .I32, .U32, .F32:         return 32
 	case .I64, .U64, .F64:         return 64
 	case .Untyped_Int, .Untyped_Float: return 64
+	case .Enum:                    return bits(t.elem)
 	}
 	return 0
 }
@@ -498,6 +529,7 @@ Info :: struct {
 	packages: map[int]^ast.Package,              // each file's package, by the file's number
 	structs: [dynamic]^Type,                     // every struct type, by package, in the order declared, distinct structs last
 	distincts: [dynamic]^Type,                   // every distinct number and string type
+	enums: [dynamic]^Type,                       // every enum, by package, in the order declared
 	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
 	globals: [dynamic]^Entity,                   // every global variable, by package, in the order declared
 	init_order: [dynamic]^ast.Var_Decl,          // the globals' declarations that have values, in the order to work them out, by package
@@ -551,6 +583,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Index_Expr:    return n
 	case ^ast.Slice_Expr:    return n
 	case ^ast.Text_Expr:     return n
+	case ^ast.Dot_Name:      return n
 	}
 	return nil
 }
@@ -661,6 +694,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	info.packages = make(map[int]^ast.Package, allocator)
 	info.structs = make([dynamic]^Type, allocator)
 	info.distincts = make([dynamic]^Type, allocator)
+	info.enums = make([dynamic]^Type, allocator)
 	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
 	info.globals = make([dynamic]^Entity, allocator)
 	info.init_order = make([dynamic]^ast.Var_Decl, allocator)
@@ -770,7 +804,7 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 	clear(&c.global_decls)
 	clear(&c.distinct_structs)
 	c.methods_known = false
-	first_struct, first_distinct := len(info.structs), len(info.distincts)
+	first_struct, first_distinct, first_enum := len(info.structs), len(info.distincts), len(info.enums)
 
 	decls := make([dynamic]ast.Decl, c.allocator)
 	for file in pkg.files {
@@ -787,6 +821,9 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 				resolve_alias(c, e)
 			}
 		}
+	}
+	for t in info.enums[first_enum:] {
+		know_values(c, t)
 	}
 	for t in info.structs[first_struct:] {
 		know_fields(c, t)
@@ -831,7 +868,7 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 	order_globals(c)
 
 	if pkg.path != "" {
-		name_with_package(c, info.structs[first_struct:], info.distincts[first_distinct:])
+		name_with_package(c, info.structs[first_struct:], info.distincts[first_distinct:], info.enums[first_enum:])
 	}
 }
 
@@ -857,9 +894,9 @@ check_main :: proc(c: ^Checker) {
 // name_with_package puts the package's name before its types' names, now that
 // it is checked and only other packages' messages will show them:
 // `combat.Player`. The types made from them are named again to match.
-name_with_package :: proc(c: ^Checker, structs, distincts: []^Type) {
+name_with_package :: proc(c: ^Checker, structs, distincts, enums: []^Type) {
 	name := package_name(c, c.pkg)
-	for list in ([][]^Type{structs, distincts}) {
+	for list in ([][]^Type{structs, distincts, enums}) {
 		for t in list {
 			t.name = strings.concatenate({name, ".", t.declared}, c.allocator)
 		}
@@ -1014,6 +1051,22 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 			e.pkg = c.pkg
 			if declare(c, c.package_scope, e) {
 				append(&c.info.structs, t)
+				check_compiled_name(c, e)
+			}
+		case ^ast.Enum_Decl:
+			t := new(Type, c.allocator)
+			t.kind = .Enum
+			t.name = d.name.name
+			t.declared = t.name
+			t.pos = d.pos
+			t.elem = t_int
+			t.enum_decl = d
+			t.values = make([dynamic]Enum_Value, c.allocator)
+			t.methods = make([dynamic]^ast.Proc_Decl, c.allocator)
+			e := new_entity(c, .Type, d.name.name, d.pos, t)
+			e.pkg = c.pkg
+			if declare(c, c.package_scope, e) {
+				append(&c.info.enums, t)
 				check_compiled_name(c, e)
 			}
 		case ^ast.Alias_Decl:
@@ -1172,6 +1225,115 @@ resolve_fields :: proc(c: ^Checker, t: ^Type) {
 		}
 		append(&t.fields, Field{name = field.name.name, pos = field.name.pos, type = ft})
 	}
+}
+
+// know_values makes sure an enum's values are worked out, which may be needed
+// early, by a constant or the size of a fixed array. It returns false if that
+// is while working them out.
+know_values :: proc(c: ^Checker, t: ^Type) -> bool {
+	if t.fields_state == .Known {
+		return true
+	}
+	if t.fields_state == .Working_Out {
+		errorf(c, t.pos, "`%s` is defined in terms of itself", t.name)
+		return false
+	}
+	t.fields_state = .Working_Out
+	saved_scope := c.scope
+	c.scope = c.package_scope
+	resolve_values(c, t)
+	c.scope = saved_scope
+	t.fields_state = .Known
+	return true
+}
+
+// resolve_values works out an enum's number type and the number of each value: the
+// one given, or one more than the value before. Every number is different, and the
+// first is 0, so that an unset variable holds the first value.
+resolve_values :: proc(c: ^Checker, t: ^Type) {
+	ok := true
+	if t.enum_decl.type != nil {
+		number := resolve_type(c, t.enum_decl.type)
+		switch {
+		case number == t_invalid:
+			ok = false
+		case !is_integer(number) || number.original != nil:
+			errorf(c, ast.expr_pos(t.enum_decl.type), "expected an integer type after `enum`, got the type `%s`", number.name)
+			ok = false
+		case:
+			t.elem = number
+		}
+	}
+	next: i128
+	for value in t.enum_decl.values {
+		name := value.name
+		if value.number != nil {
+			at := ast.expr_pos(value.number)
+			nt := check_value(c, value.number)
+			if nt != t_invalid && nt != t_zero && !is_integer(nt) {
+				errorf(c, at, "expected an integer after `=`, got %s", a_type(c, nt))
+				nt = t_invalid
+			}
+			if assign_to(c, value.number, nt, t.elem) == t_invalid {
+				ok = false
+				continue
+			}
+			number, is_constant := value_of(c.info, value.number)
+			if !is_constant {
+				got := ", got a variable" if entity_of(c.info, value.number) != nil else ""
+				errorf(c, at, "expected a number known at compile time%s", got)
+				ok = false
+				continue
+			}
+			next = number.(i128)
+		} else if !fits(t.elem, next) {
+			errorf(c, name.pos, "`%s` would be %d, which doesn't fit in `%s`", name.name, next, t.elem.name)
+			return
+		}
+		if find_enum_value(t, name.name) != nil {
+			errorf(c, name.pos, "`%s` is already a value of `%s`", name.name, t.name)
+			ok = false
+			continue
+		}
+		if other := enum_value_name(t, next); other != "" {
+			errorf(c, name.pos, "`%s` and `%s` are both %d", other, name.name, next)
+			ok = false
+		}
+		append(&t.values, Enum_Value{name = name.name, pos = name.pos, number = next})
+		next += 1
+	}
+	switch {
+	case !ok:
+	case len(t.values) == 0:
+		errorf(c, t.pos, "`%s` has no values", t.name)
+	case t.values[0].number != 0:
+		errorf(c, t.values[0].pos, "expected the first value of `%s` to be 0, got %d", t.name, t.values[0].number)
+	}
+}
+
+// check_enum_value finds a value of an enum by its name, for `Color.Red` or `.Red`,
+// and records it as a constant.
+check_enum_value :: proc(c: ^Checker, e: ast.Expr, name: ^ast.Ident, t: ^Type) -> ^Type {
+	if !know_values(c, t) {
+		return t_invalid
+	}
+	v := find_enum_value(t, name.name)
+	if v == nil {
+		for declared in t.enum_decl.values {
+			if declared.name.name == name.name {
+				return t_invalid // its number was reported
+			}
+		}
+		errorf(c, name.pos, "`%s` has no value `%s`", t.name, name.name)
+		return t_invalid
+	}
+	if is_private_here(c, v.name, v.pos) {
+		report_private(c, name.pos, v.name, package_of(c.info, v.pos))
+		return t_invalid
+	}
+	c.info.values[expr_key(e)] = v.number
+	c.info.types[expr_key(e)] = t
+	return t
 }
 
 // check_struct_cycles reports each struct that contains itself, directly or
@@ -2882,6 +3044,9 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 	#partial switch n in root {
 	case ^ast.Ident, ^ast.Selector_Expr:
 		entity, name := entity_of(c.info, root), selector_text(c, root)
+		if entity != nil && entity.kind == .Type {
+			return .Not_Variable, "" // an enum's value, `Color.Red`
+		}
 		if entity == nil || entity.kind != .Variable {
 			return .Reported, name
 		}
@@ -3748,6 +3913,12 @@ describe_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> string {
 	if _, is_new := e.(^ast.New_Expr); is_new {
 		return "`new {…}`"
 	}
+	if dot, is_dot := e.(^ast.Dot_Name); is_dot {
+		return fmt.aprintf("`.%s`", dot.name.name, allocator = c.allocator)
+	}
+	if ternary, is_ternary := e.(^ast.Ternary_Expr); is_ternary {
+		return describe_value(c, ternary.then_value, t_zero)
+	}
 	return "`nil`" if is_nil(e) else "`zero`"
 }
 
@@ -3870,6 +4041,10 @@ report_no_type :: proc(c: ^Checker, e: ast.Expr) {
 		error_at(c, ast.expr_pos(e), NIL_HAS_NO_TYPE)
 	} else if _, is_new := e.(^ast.New_Expr); is_new {
 		error_at(c, ast.expr_pos(e), NEW_HAS_NO_TYPE)
+	} else if dot, is_dot := e.(^ast.Dot_Name); is_dot {
+		errorf(c, dot.pos, "`.%s` has no type of its own, and nothing here gives it one", dot.name.name)
+	} else if ternary, is_ternary := e.(^ast.Ternary_Expr); is_ternary {
+		report_no_type(c, ternary.then_value)
 	} else {
 		error_at(c, ast.expr_pos(e), ZERO_HAS_NO_TYPE)
 	}
@@ -3893,6 +4068,34 @@ is_nil :: proc(e: ast.Expr) -> bool {
 // about an operand: " on the right of `==`".
 convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type {
 	key := expr_key(e)
+	if n, is_ternary := e.(^ast.Ternary_Expr); is_ternary {
+		// Both branches have no type of their own, so each gets it.
+		if to.kind == .Zero {
+			report_no_type(c, e)
+			return t_invalid
+		}
+		if convert_zero(c, n.then_value, to, place) == t_invalid || convert_zero(c, n.else_value, to, place) == t_invalid {
+			return t_invalid
+		}
+		if cond, is_constant := value_of(c.info, n.cond); is_constant {
+			if v, is_known := value_of(c.info, n.then_value if cond.(bool) else n.else_value); is_known {
+				c.info.values[key] = v
+			}
+		}
+		c.info.types[key] = to
+		return to
+	}
+	if dot, is_dot := e.(^ast.Dot_Name); is_dot {
+		switch {
+		case to.kind == .Zero || is_untyped(to):
+			report_no_type(c, e)
+			return t_invalid
+		case to.kind != .Enum:
+			errorf(c, dot.pos, "expected %s%s, got `.%s`", a_type(c, to), place, dot.name.name)
+			return t_invalid
+		}
+		return check_enum_value(c, e, dot.name, to)
+	}
 	if lit, is_lit := e.(^ast.Composite_Lit); is_lit {
 		switch {
 		case to.kind == .Zero || is_untyped(to):
@@ -4206,9 +4409,27 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		return t.elem
 
+	case ^ast.Dot_Name:
+		return t_zero // like `zero`, its type comes from its surroundings
+
 	case ^ast.Selector_Expr:
 		if entity, is_name := resolve_name(c, n); is_name {
 			return check_name(c, n, entity)
+		}
+		// `Color.Red`, or `game.Color.Red`.
+		if entity, _ := find_name(c, n.expr); entity != nil && entity.kind == .Type {
+			if visible, _ := resolve_name(c, n.expr); visible == nil {
+				return t_invalid // private to its package
+			}
+			if entity.alias != nil {
+				resolve_alias(c, entity)
+			}
+			if entity.type == t_invalid {
+				return t_invalid
+			}
+			if entity.type.kind == .Enum {
+				return check_enum_value(c, n, n.field, entity.type)
+			}
 		}
 		return check_field(c, n)
 	}
@@ -4240,7 +4461,7 @@ check_text :: proc(c: ^Checker, n: ^ast.Text_Expr) -> ^Type {
 		if !is_constant || is_float(t) {
 			is_known = false
 		} else {
-			strings.write_string(&b, constant_text(value, c.allocator))
+			strings.write_string(&b, constant_text(value, t, c.allocator))
 		}
 	}
 	if !ok {
@@ -4252,8 +4473,12 @@ check_text :: proc(c: ^Checker, n: ^ast.Text_Expr) -> ^Type {
 	return t_string
 }
 
-// constant_text is how `println` prints a constant other than a decimal.
-constant_text :: proc(value: Constant, allocator := context.allocator) -> string {
+// constant_text is how `println` prints a constant of type `t` other than a
+// decimal.
+constant_text :: proc(value: Constant, t: ^Type, allocator := context.allocator) -> string {
+	if t.kind == .Enum {
+		return enum_value_name(t, value.(i128))
+	}
 	switch v in value {
 	case i128:   return fmt.aprintf("%d", v, allocator = allocator)
 	case f64:    panic("checker: decimals are formatted while running")
@@ -4575,6 +4800,30 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 		}
 		c.info.calls[call] = to
 		return to
+	case to.kind == .Enum:
+		// Only a number that one of its values has.
+		if !is_integer(from) && from != to {
+			errorf(c, ast.expr_pos(arg), "expected an integer to convert to `%s`, got %s", name, a_type(c, from))
+			return t_invalid
+		}
+		if !know_values(c, to) || settle(c, arg, from) == t_invalid {
+			return t_invalid
+		}
+		if v, is_constant := value_of(c.info, arg); is_constant {
+			if enum_value_name(to, v.(i128)) == "" {
+				if len(to.values) < len(to.enum_decl.values) {
+					return t_invalid // one of its values was reported
+				}
+				errorf(c, ast.expr_pos(arg), "`%s` has no value that is %d", name, v.(i128))
+				return t_invalid
+			}
+			if is_untyped(from) {
+				c.info.types[expr_key(arg)] = to.elem // it has that number, so it fits
+			}
+			c.info.values[call] = v
+		}
+		c.info.calls[call] = to
+		return to
 	case is_sequence(to):
 		// A copy of the elements, or a string's characters.
 		if !((is_sequence(from) || from.kind == .Array) && identical(from.elem, to.elem)) && !(is_runes(to) && from.kind == .String) {
@@ -4598,7 +4847,7 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 		c.info.calls[call] = to
 		return to
 	}
-	if !(is_number(from) || from.kind == .Rune && is_integer(to)) || !is_number(to) {
+	if !(is_number(from) || (from.kind == .Rune || from.kind == .Enum) && is_integer(to)) || !is_number(to) {
 		errorf(c, ast.expr_pos(arg), "expected a number to convert to `%s`, got %s", name, a_type(c, from))
 		return t_invalid
 	}
@@ -5157,10 +5406,10 @@ check_ternary :: proc(c: ^Checker, n: ^ast.Ternary_Expr) -> ^Type {
 		return t_invalid
 	}
 
-	// `zero` takes the other branch's type.
+	// `zero`, `.Red` and so on take the other branch's type; if neither has one,
+	// both take the type their surroundings give (convert_zero).
 	if tt == t_zero && et == t_zero {
-		report_no_type(c, n.then_value)
-		return t_invalid
+		return t_zero
 	}
 	if tt == t_zero {
 		tt = convert_zero(c, n.then_value, et, " after `?`")

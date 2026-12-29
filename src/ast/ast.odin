@@ -38,6 +38,7 @@ Decl :: union {
 	^Proc_Decl,
 	^Var_Decl,
 	^Struct_Decl,
+	^Enum_Decl,
 	^Alias_Decl,
 }
 
@@ -56,6 +57,21 @@ Struct_Decl :: struct {
 	name:   ^Ident,
 	fields: [dynamic]^Field,
 	end:    Pos, // the closing `;`
+}
+
+// Name :: enum [type], then one value per line, then `;`
+Enum_Decl :: struct {
+	pos:    Pos, // the name
+	name:   ^Ident,
+	type:   Expr, // the number type, or nil if it isn't given
+	values: [dynamic]^Enum_Value,
+	end:    Pos, // the closing `;`
+}
+
+// One value of an enum: `Red`, or `Red = 1`.
+Enum_Value :: struct {
+	name:   ^Ident,
+	number: Expr, // nil if it isn't given
 }
 
 // One field. Grouped names (`X, Y: int`) become one Field each, sharing the
@@ -203,6 +219,13 @@ Expr :: union {
 	^Index_Expr,
 	^Slice_Expr,
 	^Text_Expr,
+	^Dot_Name,
+}
+
+// .Red, a value of the enum its surroundings expect.
+Dot_Name :: struct {
+	pos:  Pos, // the `.`
+	name: ^Ident,
 }
 
 // $"text {value} text", a string with values in it.
@@ -370,6 +393,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Index_Expr:    return n.pos
 	case ^Slice_Expr:    return n.pos
 	case ^Text_Expr:     return n.pos
+	case ^Dot_Name:      return n.pos
 	}
 	return {}
 }
