@@ -2050,3 +2050,38 @@ enum_uses :: proc(t: ^testing.T) {
 	expect_message(t, "C :: enum\n\tRed\n;\nC.Red :: proc()\n;\nMain :: proc()\n;", 4, 3, "`C` already has a value `Red`")
 	expect_message(t, "C :: enum\n\tRed\n;\nC.Go :: proc()\n;\nC.Go :: proc()\n;\nMain :: proc()\n;", 6, 3, "`C.Go` is already declared")
 }
+
+@(test)
+switches :: proc(t: ^testing.T) {
+	DECLS :: "Level :: enum\n\tLow\n\tMedium\n\tHigh\n;\nBig :: enum\n\tA\n\tB\n\tC\n\tD\n\tE\n;\nHP as distinct int\nName as distinct string\nconst MAX := 10\nl: Level\nn := 5\nname :: func(l: Level) -> string\n\tswitch l\n\tcase .Low do return \"low\"\n\tcase .Medium, .High\n\t\tif n2(l) do return \"b\"\n\t\treturn \"c\"\n\t;\n;\nn2 :: func(l: Level) -> bool => l == .High\nsize :: func(n: int) -> int\n\tswitch n\n\tcase 1 do return 5\n\telse do return 6\n\t;\n;\nPos :: struct\n\tx: int\n;\n"
+	ok :: proc(t: ^testing.T, body: string, loc := #caller_location) {
+		expect_ok(t, with_procs(body, DECLS), loc)
+	}
+	ok(t, "switch l\n\tcase .Low, .High do println(1)\n\tcase Level.Medium\n\t;\n\tprintln(name(.Low), size(1))")
+	ok(t, "switch n\n\tcase 1, 2, MAX, MAX + 1\n\t\tx := 1\n\t\tprintln(x)\n\tcase -1\n\t\tx := \"a\"\n\t\tprintln(x)\n\t;")
+	ok(t, "s, r, b, h, m := \"a\", 'a', true, HP(1), Name(\"x\")\n\tswitch s\n\tcase \"a\", \"b\"\n\tcase \"\"\n\telse\n\t;\n\tswitch r\n\tcase 'a'\n\t;\n\tswitch b\n\tcase true\n\t;\n\tswitch h\n\tcase 1\n\t;\n\tswitch m\n\tcase \"x\"\n\t;\n\tswitch 2.5\n\tcase 1, 2.5\n\t;")
+	ok(t, "for i in 0..<3\n\t\tswitch i\n\t\tcase 0 do again\n\t\tcase 1 do break\n\t\t;\n\t\tprintln(i)\n\t;")
+
+	bad :: proc(t: ^testing.T, body: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(body, DECLS), line, column, message, loc)
+	}
+	bad(t, "switch l\n\tcase .Low\n\t;", 2, 2, "the `switch` doesn't cover `.Medium` and `.High`")
+	bad(t, "switch l\n\tcase .Low, .High\n\t;", 2, 2, "the `switch` doesn't cover `.Medium`")
+	bad(t, "b: Big\n\tswitch b\n\tcase .A\n\t;", 3, 2, "the `switch` doesn't cover `.B`, `.C`, `.D` and 1 more")
+	bad(t, "b: Big\n\tswitch b\n\tcase .A, .B\n\t;", 3, 2, "the `switch` doesn't cover `.C`, `.D` and `.E`")
+	bad(t, "switch l\n\tcase .Low\n\tcase .High, .Low\n\telse\n\t;", 4, 14, "`.Low` is already covered on line 3")
+	bad(t, "switch n\n\tcase 10\n\tcase MAX\n\t;", 4, 7, "`10` is already covered on line 3")
+	bad(t, "switch \"a\"\n\tcase \"a\", \"a\"\n\t;", 3, 12, "`\"a\"` is already covered on line 3")
+	bad(t, "switch l\n\tcase .Nope\n\telse\n\t;", 3, 8, "`Level` has no value `Nope`")
+	bad(t, "switch l\n\tcase 1\n\telse\n\t;", 3, 7, "expected a `Level`, got an `int`")
+	bad(t, "switch n\n\tcase \"a\"\n\t;", 3, 7, "expected an `int`, got a `string`")
+	bad(t, "switch n\n\tcase n\n\t;", 3, 7, "expected a value known at compile time after `case`, got a variable")
+	bad(t, "switch n\n\tcase size(1)\n\t;", 3, 7, "expected a value known at compile time after `case`")
+	bad(t, "switch Pos{1}\n\tcase 1\n\t;", 2, 9, "expected a number, a string, a rune, a `bool` or an enum after `switch`, got a `Pos`")
+	bad(t, "switch .Low\n\tcase .Low\n\t;", 2, 9, "`.Low` has no type of its own, and nothing here gives it one")
+	bad(t, "switch n\n\tcase 1 do break\n\t;", 3, 12, "`break` can only be used inside a loop")
+	bad(t, "switch n\n\tcase 1 do x := 1\n\telse do println(x)\n\t;", 4, 18, "`x` is not declared")
+	// A proc can end in a `switch` only if it covers everything, and each case returns.
+	expect_message(t, "f :: proc(n: int) -> int\n\tswitch n\n\tcase 1 do return 1\n\t;\n;\nMain :: proc() => println(f(1))", 5, 1, "missing `return` at the end of `f`")
+	expect_message(t, "f :: proc(n: int) -> int\n\tswitch n\n\tcase 1 do return 1\n\telse do println(1)\n\t;\n;\nMain :: proc() => println(f(1))", 6, 1, "missing `return` at the end of `f`")
+}

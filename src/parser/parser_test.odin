@@ -1060,3 +1060,34 @@ dot_names :: proc(t: ^testing.T) {
 	expect_ast(t, in_main("c = Color.Red"), main_tree("(= c (. Color Red))"))
 	expect_message(t, in_main("c = .5"), 2, 6, "expected an expression, got `.`")
 }
+
+@(test)
+switches :: proc(t: ^testing.T) {
+	expect_ast(t, in_main_lines("switch x", "case 1, 2", "\tf()", "\tg()", "case 3 do h()", "", "else", ";"),
+		main_tree("(switch x (case 1 2 : (call f) (call g)) (case 3 : (call h)) (else :))"))
+	expect_ast(t, in_main_lines("switch c", "case .Red", "case .Blue", "\tif a do f()", "else do g()", ";"),
+		main_tree("(switch c (case .Red :) (case .Blue : (if a ((call f)))) (else : (call g)))"))
+	// The `else` after an `if` block that is closed belongs to the `switch`.
+	expect_ast(t, in_main_lines("switch c", "case 1", "\tif a", "\t\tf()", "\telse", "\t\tg()", "\t;", "else", "\th()", ";"),
+		main_tree("(switch c (case 1 : (if a ((call f)) ((call g)))) (else : (call h)))"))
+	expect_ast(t, in_main_lines("switch a", "case 1", "\tswitch b", "\tcase 2 do f()", "\t;", "case 3", ";"),
+		main_tree("(switch a (case 1 : (switch b (case 2 : (call f)))) (case 3 :))"))
+	expect_ast(t, in_main_lines("switch a", "case 1,", "\t2", "\tf()", ";"), main_tree("(switch a (case 1 2 : (call f)))"))
+}
+
+@(test)
+switch_errors :: proc(t: ^testing.T) {
+	expect_message(t, in_main_lines("switch x", "case 1:", "\tf()", ";"), 3, 8, "expected a new line or `do` after the values of `case`, got `:`")
+	expect_message(t, in_main_lines("switch x", "case 1", "else:", "\tf()", ";"), 4, 6, "expected a new line or `do` after `else`, got `:`")
+	expect_message(t, in_main_lines("switch x", "\tf()", ";"), 3, 3, "expected `case` after the first line of `switch`, got `f`")
+	expect_message(t, in_main_lines("switch x", ";"), 3, 2, "expected `case` after the first line of `switch`, got `;`")
+	expect_message(t, in_main_lines("switch x do f()"), 2, 11, "expected a new line after the value of `switch`, got `do`")
+	expect_message(t, in_main_lines("switch x", "case", "\tf()", ";"), 3, 6, "expected an expression, got a new line")
+	expect_message(t, in_main_lines("switch x", "else do f()", "case 1", ";"), 3, 2, "expected `case` after the first line of `switch`, got `else`")
+	expect_message(t, in_main_lines("switch x", "case 1", "else do f()", "case 2", ";"), 5, 2, "`else` must be the last case of a `switch`")
+	expect_message(t, in_main_lines("switch x", "case 1 do f()", "\tg()", ";"), 4, 3, "expected `case`, `else` or `;` after a case with `do`, got `g`")
+	// A forgotten `;` is noticed at the next case.
+	expect_message(t, in_main_lines("switch x", "case 1", "\tif a", "\t\tf()", "case 2", ";"), 6, 2, "expected `;` to close the `if` from line 4, got `case`")
+	expect_message(t, in_main_lines("switch x", "case 1", "\tf()"), 5, 2, "expected `;` to close the body of `Main` from line 1, got the end of the file")
+	expect_message(t, in_main_lines("case 1"), 2, 2, "expected `;` to close the body of `Main` from line 1, got `case`")
+}

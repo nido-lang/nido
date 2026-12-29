@@ -327,7 +327,7 @@ A block starts on the line after its header, holds one statement per line and en
 ### Statements
 
 ```
-Statement    = VarDecl | AssignStmt | IfStmt | ForStmt | BranchStmt | ReturnStmt | ExprStmt .
+Statement    = VarDecl | AssignStmt | IfStmt | ForStmt | SwitchStmt | BranchStmt | ReturnStmt | ExprStmt .
 ForStmt      = [ identifier ":" ] "for" [ [ Setup ] ( Expr | Range | Each ) ] ( "do" Statement | BlockBody ";" ) .
 Range        = identifier "in" Expr ( "..<" | "..=" ) Expr [ "step" Expr ] .
 Each         = [ "&" ] identifier [ "," identifier ] "in" Expr .
@@ -335,6 +335,9 @@ BranchStmt   = ( "break" | "again" ) [ identifier ] .
 ReturnStmt   = "return" [ ExprList ] .
 IfStmt       = "if" [ Setup ] Expr ( "do" Statement
              | BlockBody { "else" "if" [ Setup ] Expr BlockBody } [ "else" BlockBody ] ";" ) .
+SwitchStmt   = "switch" Expr NL Case { Case } [ "else" CaseBody ] ";" .
+Case         = "case" ExprList CaseBody .
+CaseBody     = BlockBody | "do" Statement NL .
 Setup        = NameList ( ":=" ExprList | "::" ExprList | ":" [ Type ] ( "=" ExprList | ":" ExprList | ) ) "," .
 BlockBody    = NL { Statement NL } .
 AssignStmt   = ExprList "=" ExprList | Expr assign_op Expr .
@@ -350,6 +353,7 @@ ExprStmt     = Expr .
 - A **setup** is a declaration followed by a comma at the start of an `if`, `else if` or `for` header: `if x := f(), x > 10`. Its names belong to that statement and end at its `;`; an `else if` setup's names are visible from there to the end of the chain (NIDO_DESIGN.md, "Conditions and blocks"). The parser recognizes one by a list of names followed by `:=`, `::` or `:`, which no condition can start with. A `for` with a setup must also have a condition or a range, and a setup can't be `const`. The comma-separated values run on into the condition, so the last expression is the condition (in a `for`, possibly the name that starts a range): `if a, b := f(), g(), a < b`, `for n := len(s), i in 0..<n`. In `for n := 3, r, i in s` the last two are the loop's names; that needs one value per name before them, so a call with several results can't be the setup of a loop with a position.
 - A label (`name:`) can only come before `for`. The parser tells `name: for` apart from a typed declaration such as `x: int` by the keyword after the `:`.
 - An `if` chain ends with a single `;`: each `BlockBody` runs until the `else` or `;` after it. A one-line `if … do` takes one statement and has no `else`; an `else if` takes a block, not `do`.
+- A `switch` (milestone 7c) ends with a single `;` too: each case's body runs until the next `case`, `else` or `;`. An `else` right after an `if` block that has no `;` yet belongs to that `if`; after its `;`, or after a one-line `if … do`, it belongs to the `switch`. The checker, not the grammar, requires the values of a `case` to be constants.
 
 ### Expressions
 
@@ -395,7 +399,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 7c, `switch`:** `switch` with `case` and `else`, and a setup before the value (`switch d := f(), d`).
+- **Milestone 7c, the rest of `switch`:** ranges in a `case` (`1..=5`), a setup before the value (`switch d := f(), d`), and the `switch` with no value.
 - **Milestone 7d, maps:** map types and literals, and loops over maps.
 - **Milestone 8, .NET bindings:** `foreign "Assembly"` blocks; `class`, `struct` and `enum` declarations inside them; the `static`, `readonly` and `new` modifiers before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10. The forms are in NIDO_DESIGN.md, ".NET bindings".
 - **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup), `x.(T)`, variadic parameters (`..args`), default values (`limit: int = 0`) and named arguments (`limit = 2`).

@@ -134,6 +134,7 @@ Stmt :: union {
 	^Assign_Stmt,
 	^If_Stmt,
 	^For_Stmt,
+	^Switch_Stmt,
 	^Branch_Stmt,
 	^Return_Stmt,
 }
@@ -191,6 +192,22 @@ Assign_Stmt :: struct {
 	op:      lexer.Token, // the operator token, with its position
 	targets: [dynamic]Expr,
 	values:  [dynamic]Expr,
+}
+
+// switch value, then its cases, then `;`
+Switch_Stmt :: struct {
+	pos:   Pos, // `switch`
+	value: Expr,
+	cases: [dynamic]^Case, // `else`, if there is one, comes last
+	end:   Pos, // the closing `;`
+}
+
+// case a, b <block>, or `case a, b do` and one statement; or `else`
+Case :: struct {
+	pos:     Pos, // `case` or `else`
+	values:  [dynamic]Expr,
+	is_else: bool,
+	body:    ^Block,
 }
 
 // An expression used as a statement. The checker requires it to be a call.

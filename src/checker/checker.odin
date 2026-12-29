@@ -2020,6 +2020,20 @@ is_terminating :: proc(c: ^Checker, stmt: ast.Stmt) -> bool {
 				return is_terminating_block(c, branch.else_block)
 			}
 		}
+	case ^ast.Switch_Stmt:
+		// One on an enum without an `else` covers every value, or it was an error.
+		if len(s.cases) == 0 {
+			return false
+		}
+		if t := type_of(c.info, s.value); !s.cases[len(s.cases) - 1].is_else && (t == nil || t.kind != .Enum) {
+			return false
+		}
+		for one in s.cases {
+			if !is_terminating_block(c, one.body) {
+				return false
+			}
+		}
+		return true
 	case ^ast.For_Stmt:
 		return s.cond == nil && s.var == nil && !c.broken[s]
 	}
@@ -2107,6 +2121,8 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 		check_if(c, s)
 	case ^ast.For_Stmt:
 		check_for(c, s)
+	case ^ast.Switch_Stmt:
+		check_switch(c, s)
 	case ^ast.Branch_Stmt:
 		check_branch(c, s)
 	case ^ast.Return_Stmt:
@@ -2362,6 +2378,91 @@ check_if :: proc(c: ^Checker, s: ^ast.If_Stmt) {
 	} else if s.else_block != nil {
 		check_block(c, s.else_block)
 	}
+}
+
+// check_switch checks `switch value`. Each case holds constants of the value's
+// type, and no value is in two of them. On an enum, without an `else`, every
+// value must be covered.
+check_switch :: proc(c: ^Checker, s: ^ast.Switch_Stmt) {
+	t := use_value(c, s.value, check_value(c, s.value))
+	if t != t_invalid && !is_number(t) && t.kind != .String && t.kind != .Rune && t.kind != .Bool && t.kind != .Enum {
+		errorf(c, ast.expr_pos(s.value), "expected a number, a string, a rune, a `bool` or an enum after `switch`, got %s", a_type(c, t))
+		t = t_invalid
+	}
+
+	Covered :: struct {
+		value: Constant,
+		line:  int,
+	}
+	covered := make([dynamic]Covered, c.allocator)
+	ok, has_else := t != t_invalid, false
+	for one in s.cases {
+		has_else = has_else || one.is_else
+		values: for value in one.values {
+			vt := check_value(c, value)
+			if assign_to(c, value, vt, t) == t_invalid {
+				ok = false
+				continue
+			}
+			v, is_constant := value_of(c.info, value)
+			if !is_constant {
+				got := ", got a variable" if entity_of(c.info, value) != nil else ""
+				errorf(c, ast.expr_pos(value), "expected a value known at compile time after `case`%s", got)
+				ok = false
+				continue
+			}
+			for other in covered {
+				if other.value == v {
+					text := describe_constant(c, value, v)
+					if t.kind == .Enum {
+						text = strings.concatenate({".", enum_value_name(t, v.(i128))}, c.allocator)
+					}
+					errorf(c, ast.expr_pos(value), "`%s` is already covered on line %d", text, other.line)
+					ok = false
+					continue values
+				}
+			}
+			append(&covered, Covered{v, ast.expr_pos(value).line})
+		}
+		check_block(c, one.body)
+	}
+	if !ok || has_else || t.kind != .Enum {
+		return
+	}
+
+	missing := make([dynamic]string, c.allocator)
+	misses_private := false
+	names: for v in t.values {
+		for other in covered {
+			if other.value == v.number {
+				continue names
+			}
+		}
+		if is_private_here(c, v.name, v.pos) {
+			misses_private = true
+		} else {
+			append(&missing, v.name)
+		}
+	}
+	if len(missing) == 0 {
+		if misses_private {
+			errorf(c, s.pos, "the `switch` doesn't cover the private values of `%s`", t.name)
+		}
+		return
+	}
+	// "`.A`", "`.A` and `.B`", "`.A`, `.B` and `.C`", "`.A`, `.B`, `.C` and 2 more".
+	b := strings.builder_make(c.allocator)
+	SHOWN :: 3
+	for name, i in missing[:min(len(missing), SHOWN)] {
+		if i > 0 {
+			strings.write_string(&b, " and " if i == len(missing) - 1 else ", ")
+		}
+		fmt.sbprintf(&b, "`.%s`", name)
+	}
+	if len(missing) > SHOWN {
+		fmt.sbprintf(&b, " and %d more", len(missing) - SHOWN)
+	}
+	errorf(c, s.pos, "the `switch` doesn't cover %s", strings.to_string(b))
 }
 
 // check_local_decl checks a declaration inside a proc. The values are

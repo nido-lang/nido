@@ -4480,3 +4480,148 @@ Sun true true
 Mon false true
 `)
 }
+
+@(test)
+build_and_run_switches :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "paint"
+
+Level :: enum
+	Low
+	Medium
+	High
+;
+Big :: enum u64
+	Zero
+	Most = 18446744073709551615
+;
+HP as distinct u8
+Name as distinct string
+calls := 0
+next :: proc() -> int
+	calls += 1
+	return calls
+;
+label :: func(l: Level) -> string
+	switch l
+	case .Low do return "low"
+	case .Medium do return "medium"
+	case .High do return "high"
+	;
+;
+Level.Raise :: proc()
+	switch self
+	case .Low do self = .Medium
+	case .Medium, .High do self = .High
+	;
+;
+kind :: func(s: string) -> int
+	switch s
+	case "" do return 0
+	case "cola", "café"
+		return 1
+	else
+		return 2
+	;
+;
+sign :: func(x: f64) -> rune
+	switch x
+	case 0 do return '0'
+	case 1, 2.5 do return 'y'
+	;
+	return 'n'
+;
+Main :: proc()
+	for l in Level do print(label(l), "")
+	println()
+	l: Level
+	l.Raise()
+	l.Raise()
+	println(l)
+	empty: string
+	println(kind(empty), kind("cola"), kind("caf" + "é"), kind("tea"))
+	nan := 0.0
+	nan = nan / nan
+	println(sign(0), sign(2.5), sign(7), sign(nan))
+	switch next()
+	case 2 do println("two")
+	case 1
+		println("one")
+		println("once", calls)
+	;
+	r, b, hp, name, big := '😀', false, HP(200), Name("Sam"), Big.Most
+	switch r
+	case 'a' do println("a")
+	case '😀', 'b' do println("face")
+	;
+	switch b
+	case true do println("yes")
+	case false do println("no")
+	;
+	switch hp
+	case 200 do println("healthy")
+	;
+	switch name
+	case "Sam", zero do println("it's Sam")
+	;
+	switch big
+	case .Most do println("most")
+	case .Zero do println("zero")
+	;
+	switch hp
+	case 1 do println("never")
+	;
+	switch 3
+	case 3 do println("three")
+	;
+	for i in 0..<10
+		switch i
+		case 1 do again
+		case 4
+			switch b
+			case false do break
+			case true
+			;
+		;
+		print(i, "")
+	;
+	println()
+	n := 0
+	for
+		n += 1
+		switch n
+		case 3 do break
+		else
+		;
+	;
+	println(n)
+	switch paint.Mix(.Red)
+	case .Red do println("red")
+	case .Purple do println("purple")
+	;
+;
+`}, {"paint/p.nido", `Color :: enum
+	Red
+	Purple
+;
+Mix :: func(c: Color) -> Color => c == .Red ? .Purple : .Red
+`}}, `low medium high 
+High
+0 1 1 2
+0 y n n
+one
+once 1
+face
+no
+healthy
+it's Sam
+most
+three
+0 2 3 
+3
+purple
+`)
+	expect_problems(t, {{"a.nido", "import \"p\"\nMain :: proc()\n\tc: p.Color\n\tswitch c\n\tcase .Red\n\t;\n\tswitch c\n\tcase .Red\n\telse\n\t;\n;\n"}, {"p/p.nido", "Color :: enum\n\tRed\n\tblue\n;\n"}}, {
+		"/a.nido:4:2: error: the `switch` doesn't cover the private values of `p.Color`",
+	})
+}

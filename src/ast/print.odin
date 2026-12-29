@@ -217,6 +217,26 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 		strings.write_byte(b, ')')
 	case ^If_Stmt:
 		write_if(b, s)
+	case ^Switch_Stmt:
+		// (switch x (case a b : stmts…) (else : stmts…))
+		strings.write_string(b, "(switch ")
+		write_expr(b, s.value)
+		for one in s.cases {
+			strings.write_string(b, " (else" if one.is_else else " (case")
+			for value in one.values {
+				strings.write_byte(b, ' ')
+				write_expr(b, value)
+			}
+			strings.write_string(b, " :")
+			if one.body != nil {
+				for inner in one.body.stmts {
+					strings.write_byte(b, ' ')
+					write_stmt(b, inner)
+				}
+			}
+			strings.write_byte(b, ')')
+		}
+		strings.write_byte(b, ')')
 	case ^For_Stmt:
 		// (for cond (body)), `_` for no condition, wrapped as (name: …) if labeled.
 		if s.label != nil {

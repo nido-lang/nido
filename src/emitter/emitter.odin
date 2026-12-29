@@ -848,6 +848,9 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 	case ^ast.For_Stmt:
 		write_for(e, s, d)
 
+	case ^ast.Switch_Stmt:
+		write_switch(e, s, d)
+
 	case ^ast.Branch_Stmt:
 		labels := e.loop_labels[e.info.branches[s]]
 		opf(e, 0, "br L%d", labels.done if s.kind == .Break else labels.again)
@@ -1177,6 +1180,53 @@ write_block :: proc(e: ^Emitter, b: ^ast.Block, d: ^ast.Proc_Decl) {
 	for stmt in b.stmts {
 		write_statement(e, stmt, d)
 	}
+}
+
+// write_switch writes a `switch`: the value is worked out once and compared with
+// each constant, which jumps to its case. On an enum without an `else`, whose
+// cases cover every value, the last case needs no comparison.
+write_switch :: proc(e: ^Emitter, s: ^ast.Switch_Stmt, d: ^ast.Proc_Decl) {
+	t := checker.type_of(e.info, s.value)
+	value := new_temp(e, d, "__switch", checker.base_of(t))
+	write_base(e, s.value)
+	if t.kind == .String {
+		call_helper(e, .Str)
+	}
+	opf(e, -1, "stloc %d", value)
+
+	labels := make([]int, len(s.cases), e.allocator)
+	done := new_label(e)
+	otherwise := done
+	for one, i in s.cases {
+		labels[i] = new_label(e)
+		if one.is_else || t.kind == .Enum && i == len(s.cases) - 1 {
+			otherwise = labels[i]
+			continue
+		}
+		for v in one.values {
+			opf(e, +1, "ldloc %d", value)
+			write_base(e, v)
+			#partial switch t.kind {
+			case .String:
+				op(e, "call bool [System.Runtime]System.String::op_Equality(string, string)", -1)
+				opf(e, -1, "brtrue L%d", labels[i])
+			case .Rune:
+				op(e, "call bool " + RUNE + "::op_Equality(" + RUNE + ", " + RUNE + ")", -1)
+				opf(e, -1, "brtrue L%d", labels[i])
+			case:
+				opf(e, -2, "beq L%d", labels[i])
+			}
+		}
+	}
+	opf(e, 0, "br L%d", otherwise)
+	for one, i in s.cases {
+		write_label(e, labels[i])
+		write_block(e, one.body, d)
+		if i < len(s.cases) - 1 && !flow_ended(e) {
+			opf(e, 0, "br L%d", done)
+		}
+	}
+	write_label(e, done)
 }
 
 // write_if writes an `if` chain. With a constant condition only the branch

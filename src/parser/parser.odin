@@ -906,7 +906,7 @@ parse_block_body :: proc(p: ^Parser) -> ^ast.Block {
 	b.stmts = make([dynamic]ast.Stmt, p.allocator)
 	skip_newlines(p)
 
-	for p.tok.kind != .Semicolon && p.tok.kind != .Else && p.tok.kind != .EOF {
+	for p.tok.kind != .Semicolon && p.tok.kind != .Else && p.tok.kind != .Case && p.tok.kind != .EOF {
 		if stmt := parse_statement(p); stmt != nil {
 			append(&b.stmts, stmt)
 			expect_line_end(p, "the statement", in_block = true)
@@ -1149,6 +1149,88 @@ parse_if :: proc(p: ^Parser, in_chain := false, chain := lexer.Pos{}) -> ^ast.If
 	return s
 }
 
+// SwitchStmt = "switch" Expr NL Case { Case } [ "else" CaseBody ] ";" .
+// Case       = "case" ExprList CaseBody .
+// CaseBody   = NL { Statement NL } | "do" Statement NL .
+// After an error in the value or in a case's first line, the rest still parses.
+parse_switch :: proc(p: ^Parser) -> ^ast.Switch_Stmt {
+	// skip_to_body skips the rest of a broken line, up to a `do`.
+	skip_to_body :: proc(p: ^Parser) {
+		for p.tok.kind != .Newline && p.tok.kind != .Do && p.tok.kind != .EOF {
+			next(p)
+		}
+	}
+
+	s := new_node(p, ast.Switch_Stmt)
+	s.pos = p.tok.pos
+	s.cases = make([dynamic]^ast.Case, p.allocator)
+	next(p) // switch
+	s.value = parse_expr(p)
+	if s.value == nil {
+		skip_to_body(p)
+	} else if p.tok.kind != .Newline {
+		error_here(p, fmt.aprintf("expected a new line after the value of `switch`, got %s", describe(p, p.tok), allocator = p.allocator))
+		skip_to_body(p)
+	}
+	skip_newlines(p)
+	if p.tok.kind != .Case {
+		error_here(p, fmt.aprintf("expected `case` after the first line of `switch`, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+
+	has_else := false
+	for p.tok.kind == .Case || p.tok.kind == .Else {
+		one := new_node(p, ast.Case)
+		one.pos = p.tok.pos
+		one.is_else = p.tok.kind == .Else
+		one.values = make([dynamic]ast.Expr, p.allocator)
+		if has_else {
+			error_here(p, "`else` must be the last case of a `switch`")
+		}
+		has_else = has_else || one.is_else
+		next(p) // case or else
+		if !one.is_else && !parse_expr_list(p, &one.values) {
+			skip_to_body(p)
+		}
+		append(&s.cases, one)
+
+		#partial switch p.tok.kind {
+		case .Do:
+			next(p)
+			one.body = new_node(p, ast.Block)
+			one.body.pos = one.pos
+			one.body.stmts = make([dynamic]ast.Stmt, 0, 1, p.allocator)
+			if stmt := parse_statement(p); stmt != nil {
+				append(&one.body.stmts, stmt)
+				expect_line_end(p, "the statement", in_block = true)
+			} else {
+				skip_statement(p)
+			}
+			if p.tok.kind != .Case && p.tok.kind != .Else && p.tok.kind != .Semicolon {
+				error_here(p, fmt.aprintf("expected `case`, `else` or `;` after a case with `do`, got %s", describe(p, p.tok), allocator = p.allocator))
+				return nil
+			}
+		case .Newline:
+			one.body = parse_block_body(p)
+		case:
+			after := "`else`" if one.is_else else "the values of `case`"
+			error_here(p, fmt.aprintf("expected a new line or `do` after %s, got %s", after, describe(p, p.tok), allocator = p.allocator))
+			skip_to_body(p)
+			one.body = parse_block_body(p) if p.tok.kind == .Newline else nil
+		}
+		if one.body == nil {
+			return nil
+		}
+	}
+	if p.tok.kind != .Semicolon {
+		error_here(p, fmt.aprintf("expected `;` to close the `switch` from line %d, got %s", s.pos.line, describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	s.end = p.tok.pos
+	next(p) // ;
+	return s
+}
+
 // --- Imports ----------------------------------------------------------------
 
 // ImportDecl = "import" [ identifier ] string_lit .
@@ -1186,6 +1268,11 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 		return nil
 	case .For:
 		if s := parse_for(p, nil); s != nil {
+			return s
+		}
+		return nil
+	case .Switch:
+		if s := parse_switch(p); s != nil {
 			return s
 		}
 		return nil
