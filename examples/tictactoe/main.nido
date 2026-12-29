@@ -1,0 +1,42 @@
+Board :: struct
+	cells: [3][3]rune
+;
+
+Main :: proc()
+	board := NewBoard()
+	moves := [?]string{"b2", "a1", "c1", "a2", "a3"}
+	for move, i in moves
+		who := i % 2 == 0 ? 'X' : 'O'
+		board.Play(move, who)
+		if board.Won(who)
+			board.Show()
+			println($"{who} wins in {i + 1} moves")
+			return
+		;
+	;
+	println("It's a draw")
+;
+
+NewBoard :: func() -> Board
+	board: Board
+	for &row in board.cells do row = {'.', '.', '.'}
+	return board
+;
+
+Board.Play :: proc(move: string, who: rune)
+	self.cells[move[1] - '1'][move[0] - 'a'] = who
+;
+
+Board.Won :: func(who: rune) -> bool
+	c := self.cells
+	line := [?]rune{who, who, who}
+	for i in 0..<3
+		if c[i] == line do return true
+		if {c[0][i], c[1][i], c[2][i]} == line do return true
+	;
+	return {c[0][0], c[1][1], c[2][2]} == line || {c[0][2], c[1][1], c[2][0]} == line
+;
+
+Board.Show :: proc()
+	for row in self.cells do println($"{row[0]} {row[1]} {row[2]}")
+;

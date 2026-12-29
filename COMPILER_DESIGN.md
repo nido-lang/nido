@@ -57,7 +57,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 5b | `^T`, `new`, `&` parameters, `as` declarations (aliases and `distinct` of built-in types and Nido structs) | A small game with shared players and a distinct type (done) |
 | 6 | Multiple files and packages: the loader (part 4); privacy across packages (capitalized types, fields and methods are visible to other packages, lowercase ones aren't); global variables, set up by each package's `__init()` in dependency order; distinct types made from another package's struct; warnings: unused variables and imports, and hiding a built-in type's name | An arena in three packages (done) |
 | 7a | **Slices and text** (see "Milestone 7a: slices and text"): slices `[]T` and lists `[*]T`, with `make`, `len`, `append`, `pop`, `delete`, `clear` and slicing (`s[1:3]`); `rune`, and conversions between runes and strings; loops over strings, slices and lists; changing an element and passing it by reference (`s[3].hp = 5`, `&s[3]`); slices of references (`[]^Player`) | A Caesar cipher (done) |
-| 7b | **Fixed arrays, and more on strings:** `[N]T`, arrays inside arrays, copying and comparing them, passing their elements by reference, and copying one to a slice (`[]int(a)`), and `new [N]T{…}`; reading strings by position (`s[i]`, `s[1:3]`), with `i` in `for r, i in s` changed to match; values inside strings (`$"{name} has {hp} hp"`); `min`, `max` | Tic-tac-toe |
+| 7b | **Fixed arrays, and more on strings:** `[N]T`, arrays inside arrays, copying and comparing them, passing their elements by reference, and copying one to a slice (`[]int(a)`), and `new [N]T{…}`; reading strings by position (`s[i]`, `s[1:3]`), with `i` in `for r, i in s` changed to match; values inside strings (`$"{name} has {hp} hp"`); `min`, `max` | Tic-tac-toe (done) |
 | 7c | Maps and loops over them, enums and `.Name`, `switch` (with setups); maps are values, copied when stored and shared through `new`, as lists are; deciding about distinct maps and `distinct bool` | Word count |
 | 8 | **.NET bindings** (parts 5 and 6), complete: `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, .NET classes, structs and enums, static and instance members, procedure groups for overloads, `New` constructors, properties, constants, `&` for `ref` and `out`, .NET methods that take or return arrays, aliases of .NET types; the first binding, `System` | A number-guessing program (see "Milestone 8: .NET bindings") |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), default values and named arguments (`Split(line, limit = 2)`) (revisit when decimals switch to exponent form; see "Decisions"); options for values in strings (`{price:.2}`) | Shapes behind an interface |
@@ -691,9 +691,9 @@ Khoor, Fdié!
 Hello, Café!
 ```
 
-### Milestone 7b: fixed arrays, and more on strings (planned)
+### Milestone 7b: fixed arrays, and more on strings (done)
 
-Agreed 2026-12-28; the language decisions are in NIDO_DESIGN.md, "Slices and lists" ("Maps and fixed arrays"), "Strings" and "Printing". `println` and `print` came first, replacing `core:fmt`, which `$"…"` had left with almost nothing to do.
+Agreed and finished 2026-12-28; the program is [examples/tictactoe](examples/tictactoe/main.nido). The language decisions are in NIDO_DESIGN.md, "Slices and lists" ("Maps and fixed arrays"), "Strings" and "Printing". `println` and `print` came first, replacing `core:fmt`, which `$"…"` had left with almost nothing to do.
 
 **In scope:** fixed arrays `[N]T` as values, with a constant size, `[?]T`, literals, `zero`, `len`, `==`, printing, loops, changing elements and passing them by reference, arrays inside arrays, structs, slices and lists, `new [N]T{…}`, and the copying conversion `[]T(a)`; reading strings by position; values in strings; `min` and `max`.
 
@@ -707,7 +707,7 @@ Agreed 2026-12-28; the language decisions are in NIDO_DESIGN.md, "Slices and lis
 4. `min` and `max`: two or more values of one type, of any type `<` works on; constants give a constant, and a list isn't accepted
 5. The example and the docs
 
-**Target program,** `examples/tictactoe`. `min` and `max` aren't in it, and get their own tests. `u8"…"` strings moved to 9b (2026-12-28), where files first need raw bytes; until then `[]u8{72, 105}` does the job:
+**Target program,** now `examples/tictactoe`. `min` and `max` aren't in it, and have their own tests. `u8"…"` strings moved to 9b (2026-12-28), where files first need raw bytes; until then `[]u8{72, 105}` does the job:
 
 ```odin
 Board :: struct
