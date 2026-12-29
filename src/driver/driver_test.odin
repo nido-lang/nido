@@ -3181,14 +3181,10 @@ slice_panics :: proc(t: ^testing.T) {
 		{"s := \"abc\"\n\ti := -1\n\tprintln(s[i])", "expected an index from 0 to 2, got -1"},
 		{"s := \"abc\"\n\ti: u64 = 18000000000000000000\n\tprintln(s[i])", "expected an index from 0 to 2, got 18000000000000000000"},
 		{"s: string\n\tprintln(s[0])", "got index 0, but the string is empty"},
-		{"s := \"a😀b\"\n\tprintln(s[2])", "position 2 is in the middle of a character"},
-		{"s := \"a😀b\"\n\tprintln(s[2:])", "position 2 is in the middle of a character"},
-		{"s := \"a😀b\"\n\tprintln(s[:2])", "position 2 is in the middle of a character"},
 		{"s := \"abc\"\n\ti := 4\n\tprintln(s[:i])", "expected an end from 0 to 3, got 4"},
 		{"s := \"abc\"\n\ti := 4\n\tprintln(s[i:])", "expected a start from 0 to 3, got 4"},
 		{"s := \"abc\"\n\ti := 2\n\tprintln(s[i:i - 1])", "expected a start from 0 to 1, got 2"},
 		{"s := \"abc\"\n\ti: u64 = 18000000000000000000\n\tprintln(s[:i])", "expected an end from 0 to 3, got 18000000000000000000"},
-		{"s := \"a😀\"\n\tfor i in 0..<len(s) do println(s[i])", "position 2 is in the middle of a character"},
 		{"a: [3]int\n\ti := 3\n\ta[i] = 1", "expected an index from 0 to 2, got 3"},
 		{"a: [3]int\n\ti: i64 = -4294967296\n\tprintln(a[i])", "expected an index from 0 to 2, got -4294967296"},
 		{"a := new [3]int{}\n\ti: u64 = 18000000000000000000\n\ta[i] += 1", "expected an index from 0 to 2, got 18000000000000000000"},
@@ -4229,5 +4225,45 @@ q p q! true a
 3 3 -1 8 6 3
 1 1 A 2.5 [1, 0.5] [2]
 01
+`)
+}
+
+// A position in the middle of a character reads as `�` and never stops the
+// program, and cutting there loses nothing.
+@(test)
+build_and_run_half_characters :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `Name as distinct string
+Main :: proc()
+	s := "a😀b"
+	for i in 0..<len(s) do print(s[i], "")
+	println()
+	println(s[2] == '\uFFFD', int(s[2]), s[1], s[2:3] == s[1:2])
+	println(s[:2])
+	println(s[2:])
+	left, right := s[:2], s[2:]
+	println(left + right, left + right == s, len(left), len(right))
+	for r, i in left do println(i, r)
+	for r, i in right do println(i, r)
+	println([]rune(left), len([]rune(right)))
+	println([]string{left, right})
+	println($"<{left}>")
+	n: Name = "😀"
+	k := 1
+	println(n[k], n[k:], "x😀"[k + 1])
+;
+`}}, `a 😀 � b 
+true 65533 😀 false
+a�
+�b
+a😀b true 2 2
+0 a
+1 �
+0 �
+1 b
+['a', '�'] 2
+["a�", "�b"]
+<a�>
+� � �
 `)
 }

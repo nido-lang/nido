@@ -92,7 +92,6 @@ Helper :: enum u8 {
 	Rune,                               // a number as the rune it stands for, which must be a real character
 	Next_Rune,                          // the character at a place in a string, which moves past it
 	Char_At, Substring,                 // `s[i]` and `s[low:high]` for a string
-	Check_Start,                        // that a position isn't in the middle of a character
 	Runes, Runes_Text,                  // a string's characters as a `[]rune`, and the string they make
 	Min_String, Max_String,             // the smaller and the larger of two strings, as `<` orders them
 	Min_Rune, Max_Rune,                 // and of two runes
@@ -2037,7 +2036,6 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			op(e, "ldc.i4 1" if suffix != "" else "ldc.i4 0", +1)
 			call_helper(e, .Char_At)
 			e.slices = true // the helper uses its messages
-			e.helpers += {.Check_Start}
 			return
 		}
 		write_address(e, n)
@@ -2074,7 +2072,6 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		if is_string {
 			call_helper(e, .Substring)
 			e.slices = true // the helper uses its messages
-			e.helpers += {.Check_Start}
 			wrap(e, t)
 			return
 		}
@@ -4097,7 +4094,6 @@ helper_info :: proc(h: Helper) -> Helper_Info {
 	case .Next_Rune:  return {"__next_rune", RUNE + " '%s'::'__next_rune'(string, int32&)", 2}
 	case .Char_At:     return {"__char_at", RUNE + " '%s'::'__char_at'(string, int64, int32)", 3}
 	case .Substring:   return {"__substring", "string '%s'::'__substring'(string, int64, int64, int32)", 4}
-	case .Check_Start: return {"__check_start", "void '%s'::'__check_start'(string, int64)", 2}
 	case .Runes:      return {"__runes", RUNES + " '%s'::'__runes'(string)", 1}
 	case .Runes_Text: return {"__runes_text", "string '%s'::'__runes_text'(" + RUNES + ")", 1}
 	case .Min_String: return {"__min_string", "string '%s'::'__min_string'(string, string)", 2}
@@ -4229,36 +4225,26 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 	case .Char_At:
 		// The index was 64 bits without a sign if `is_u64`, which matters only
 		// in the message.
-		start := fmt.aprintf(helper_info(.Check_Start).signature, e.name, allocator = e.allocator)
 		LENGTH_64 :: "    ldarg.0\n    callvirt instance int32 [System.Runtime]System.String::get_Length()\n    conv.i8\n"
 		strings.write_string(b, "  .method assembly static " + RUNE + " '__char_at'(string s, int64 i, int32 is_u64) cil managed\n  {\n    .maxstack 8\n    .locals init (" + RUNE + ")\n")
 		strings.write_string(b, "    ldarg.1\n" + LENGTH_64 + "    blt.un L2\n    ldarga 1\n    " + INVARIANT + "\n    ldarg.2\n    brtrue L0\n")
 		strings.write_string(b, "    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)\n    br L1\n")
 		strings.write_string(b, "  L0:\n    call instance string [System.Runtime]System.UInt64::ToString(class [System.Runtime]System.IFormatProvider)\n")
 		strings.write_string(b, "  L1:\n" + LENGTH_64 + "    conv.i4\n    ldstr \"string\"\n    call void valuetype '__Slice'<int32>::'bad_index'(string, int32, string)\n")
-		fmt.sbprintf(b, "  L2:\n    ldarg.0\n    ldarg.1\n    call %s\n", start)
-		// Half a character on its own is read as `\uFFFD`, as in a loop.
-		strings.write_string(b, "    ldarg.0\n    ldarg.1\n    conv.i4\n    ldloca 0\n    call bool " + RUNE + "::TryGetRuneAt(string, int32, " + RUNE + "&)\n    brtrue L3\n")
+		// Half a character is read as `\uFFFD`, as in a loop.
+		strings.write_string(b, "  L2:\n    ldarg.0\n    ldarg.1\n    conv.i4\n    ldloca 0\n    call bool " + RUNE + "::TryGetRuneAt(string, int32, " + RUNE + "&)\n    brtrue L3\n")
 		strings.write_string(b, "    call " + RUNE + " " + RUNE + "::get_ReplacementChar()\n    ret\n  L3:\n    ldloc 0\n    ret\n  }\n")
 
 	case .Substring:
 		// `how` is as for the `slice` of SLICE.
-		start := fmt.aprintf(helper_info(.Check_Start).signature, e.name, allocator = e.allocator)
 		LENGTH_64 :: "    ldarg.0\n    callvirt instance int32 [System.Runtime]System.String::get_Length()\n    conv.i8\n"
 		BAD_BOUND :: "    call void valuetype '__Slice'<int32>::'bad_bound'(string, int64, int64, int32)\n"
 		strings.write_string(b, "  .method assembly static string '__substring'(string s, int64 low, int64 high, int32 how) cil managed\n  {\n    .maxstack 8\n")
 		strings.write_string(b, "    ldarg.3\n    ldc.i4 4\n    and\n    brfalse L0\n" + LENGTH_64 + "    starg 2\n    br L1\n")
 		strings.write_string(b, "  L0:\n    ldarg.2\n" + LENGTH_64 + "    ble.un L1\n    ldstr \"expected an end from 0 to \"\n" + LENGTH_64 + "    ldarg.2\n    ldarg.3\n    ldc.i4 2\n    and\n" + BAD_BOUND)
 		strings.write_string(b, "  L1:\n    ldarg.1\n    ldarg.2\n    ble.un L2\n    ldstr \"expected a start from 0 to \"\n    ldarg.2\n    ldarg.1\n    ldarg.3\n    ldc.i4 1\n    and\n" + BAD_BOUND)
-		fmt.sbprintf(b, "  L2:\n    ldarg.0\n    ldarg.1\n    call %s\n    ldarg.0\n    ldarg.2\n    call %s\n", start, start)
-		strings.write_string(b, "    ldarg.0\n    ldarg.1\n    conv.i4\n    ldarg.2\n    ldarg.1\n    sub\n    conv.i4\n    callvirt instance string [System.Runtime]System.String::Substring(int32, int32)\n    ret\n  }\n")
-
-	case .Check_Start:
-		strings.write_string(b, "  .method assembly static void '__check_start'(string s, int64 i) cil managed\n  {\n    .maxstack 8\n")
-		strings.write_string(b, "    ldarg.1\n    ldc.i8 0\n    ble L0\n    ldarg.1\n    ldarg.0\n    callvirt instance int32 [System.Runtime]System.String::get_Length()\n    conv.i8\n    bge L0\n")
-		strings.write_string(b, "    ldarg.0\n    ldarg.1\n    conv.i4\n    ldc.i4 1\n    sub\n    call bool [System.Runtime]System.Char::IsSurrogatePair(string, int32)\n    brfalse L0\n")
-		strings.write_string(b, "    ldstr \"position \"\n    ldarga 1\n    " + INVARIANT + "\n    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)\n    ldstr \" is in the middle of a character\"\n")
-		strings.write_string(b, "    call string [System.Runtime]System.String::Concat(string, string, string)\n    newobj instance void [System.Runtime]System.IndexOutOfRangeException::.ctor(string)\n    throw\n  L0:\n    ret\n  }\n")
+		// Cuts exactly there, even through a character.
+		strings.write_string(b, "  L2:\n    ldarg.0\n    ldarg.1\n    conv.i4\n    ldarg.2\n    ldarg.1\n    sub\n    conv.i4\n    callvirt instance string [System.Runtime]System.String::Substring(int32, int32)\n    ret\n  }\n")
 
 	case .Runes:
 		// Counted first, then read into an array of that size.
