@@ -1633,7 +1633,7 @@ slice_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\ts[1.5] = 2", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 4, "expected an integer index, got an `f64`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\ts[0] = \"a\"", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 9, "expected an `int`, got a `string`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\ts[0].X = 3", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 2, "expected a struct before `.X`, got an `int`")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(\"abc\"[0])", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 10, "expected a slice, a list or a fixed array before `[`, got a `string`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(5[0])", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 10, "expected a string, a slice, a list or a fixed array before `[`, got an `int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(zero[0])", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 10, "`zero` has no type of its own, and nothing here gives it one")
 	expect_ok(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"))
 	expect_ok(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(Two{})", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"))
@@ -1668,7 +1668,7 @@ slicing_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = s[2:1]", ""), 4, 8, "expected a start from 0 to 1, got 2")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = s[\"a\":]", ""), 4, 8, "expected an integer start, got a `string`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = s[:1.5]", ""), 4, 9, "expected an integer end, got an `f64`")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = \"abc\"[1:]", ""), 4, 6, "expected a slice, a list or a fixed array before `[`, got a `string`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = 5[1:]", ""), 4, 6, "expected a string, a slice, a list or a fixed array before `[`, got an `int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\ts[:1] = s", ""), 4, 2, "expected a variable on the left of `=`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tf(&s[:1])", "f :: proc(s: &[]int)\n\ts = zero\n;\n"), 4, 5, "expected a variable after `&`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\t_ = g(s)", "g :: func(s: []int) -> int\n\ts[1:][0] = 1\n\treturn 1\n;\n"), 7, 2, "a `func` can only change the elements of a slice it made, got `s[1:]`")
@@ -1854,4 +1854,37 @@ fixed_arrays :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("", "Row as [len(R)]int\nR: Row\n"), 4, 1, "`Row` is defined in terms of itself: `Row` -> `R` -> `Row`")
 	expect_ok(t, with_procs("", "W :: struct\n\ta: [len(T)]int\n;\nT :: [?]P{{1, 2}}\nP :: struct\n\tx, y: int\n;\n"))
 	expect_ok(t, with_procs("", "W :: struct\n\ta: [len(T)]int\n;\nT :: t(3)\nt :: func(n: int) -> [4]int\n\treturn zero\n;\n"))
+}
+
+@(test)
+reading_strings_by_position :: proc(t: ^testing.T) {
+	DECLS :: "Name as distinct string\nPerson :: struct\n\tname: string\n;\nfirst :: func(s: string) -> rune => s[0]\nrest :: func(n: Name) -> Name => n[1:]\nconst WORD := \"a😀b\"\nconst FIRST := WORD[0]\nconst FACE: rune = WORD[1]\nconst END := WORD[3:]\nconst BOTH: Name = WORD[:3] + END\n"
+	ok :: proc(t: ^testing.T, body: string, loc := #caller_location) {
+		expect_ok(t, with_procs(body, DECLS), loc)
+	}
+	bad :: proc(t: ^testing.T, body: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(body, DECLS), line, column, message, loc)
+	}
+	ok(t, "s := \"abc\"\n\tr: rune = s[1]\n\tpart: string = s[1:] + s[:2] + s[0:1] + s[:]\n\tp := Person{s}\n\tprintln(r, part, p.name[0], first(s), rest(\"ab\"), FIRST, FACE, END, BOTH)")
+	ok(t, "n: Name = \"abc\"\n\tm: Name = n[1:]\n\ti: u64 = 1\n\tprintln(m, n[i] - 'a', n[0] == 'a', n[0:i], []string{\"x\"}[0][0])")
+	ok(t, "println(\"\"[:], \"\"[0:0], \"ab\"[2:], len(\"ab\"[1:]))")
+
+	bad(t, "s := \"abc\"\n\ts[0] = 'b'", 3, 2, "`s[0]` can't be changed: `s` is a string")
+	bad(t, "s := \"abc\"\n\ts[0] += 1", 3, 2, "`s[0]` can't be changed: `s` is a string")
+	bad(t, "s := []string{\"abc\"}\n\ts[0][1] = 'b'", 3, 2, "`s[0][1]` can't be changed: `s[0]` is a string")
+	bad(t, "s := \"abc\"\n\tf(&s[0])\n;\nf :: proc(r: &rune)", 3, 5, "`s[0]` can't be passed by reference: `s` is a string")
+	bad(t, "s := \"abc\"\n\ts[0:1] = \"b\"", 3, 2, "expected a variable on the left of `=`")
+	bad(t, "s := \"abc\"\n\t_ = s[\"x\"]", 3, 8, "expected an integer index, got a `string`")
+	bad(t, "s := \"abc\"\n\t_ = s[-1]", 3, 8, "expected an index of 0 or more, got -1")
+	bad(t, "s := \"abc\"\n\t_ = s[2:1]", 3, 8, "expected a start from 0 to 1, got 2")
+	bad(t, "s := \"abc\"\n\tx: string = s[0]", 3, 14, "expected a `string`, got a `rune`")
+	bad(t, "s := \"abc\"\n\t_ = s[0] == \"a\"", 3, 14, "expected a `rune` on the right of `==`, got a `string`")
+	bad(t, "_ = \"abc\"[3]", 2, 12, "expected an index from 0 to 2, got 3")
+	bad(t, "_ = \"abc\"[-1]", 2, 12, "expected an index from 0 to 2, got -1")
+	bad(t, "_ = \"\"[0]", 2, 9, "got index 0, but the string is empty")
+	bad(t, "_ = WORD[2]", 2, 11, "position 2 is in the middle of a character")
+	bad(t, "_ = WORD[2:]", 2, 11, "position 2 is in the middle of a character")
+	bad(t, "_ = WORD[:2]", 2, 12, "position 2 is in the middle of a character")
+	bad(t, "_ = WORD[5:]", 2, 11, "expected a start from 0 to 4, got 5")
+	bad(t, "_ = WORD[:5]", 2, 12, "expected an end from 0 to 4, got 5")
 }

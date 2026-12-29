@@ -2060,7 +2060,7 @@ check_elements_changeable :: proc(c: ^Checker, list: ast.Expr) -> (owned: bool, 
 	case .In_Slice:
 		return false, slice_reached(c, list)
 	case .Reported, .In_Func:
-	case .Loop_Var, .Param, .Immutable:
+	case .Loop_Var, .Param, .Immutable, .In_String:
 		errorf(c, pos, "the elements of `%s` can't be changed: `%s` %s", selector_text(c, list), root, unchangeable_text[why])
 	case .Call_Result:
 		error_at(c, pos, "an element of a call's result can't be changed")
@@ -2747,7 +2747,7 @@ check_part_changeable :: proc(c: ^Checker, part, whole: ast.Expr, op_text: strin
 	case .Changeable:
 		return true
 	case .Reported:
-	case .Loop_Var, .Param, .Immutable:
+	case .Loop_Var, .Param, .Immutable, .In_String:
 		errorf(c, pos, "`%s` can't be changed: `%s` %s", selector_text(c, part), root, unchangeable_text[why])
 	case .In_Func:
 		errorf(c, pos, "`%s` can't be changed in a `func`", selector_text(c, part))
@@ -2776,6 +2776,7 @@ Unchangeable :: enum u8 {
 	Immutable,    // declared with `::`
 	In_Func,      // `self` in a `func` method, or what a reference points at in a `func`
 	In_Slice,     // an element of a slice in a `func`, which must have made it
+	In_String,    // a character of a string, which never changes
 	Call_Result,
 	Not_Variable, // a literal, a conditional expression and so on
 }
@@ -2788,6 +2789,7 @@ unchangeable_text := [Unchangeable]string {
 	.Immutable    = "is declared with `::`",
 	.In_Func      = "",
 	.In_Slice     = "",
+	.In_String    = "is a string",
 	.Call_Result  = "",
 	.Not_Variable = "",
 }
@@ -2808,6 +2810,9 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 		// So can the elements a slice looks at, which aren't its own. A
 		// list's and a fixed array's are part of it, as a struct's fields are.
 		if index, is_index := root.(^ast.Index_Expr); is_index {
+			if t := c.info.types[expr_key(index.expr)]; t != nil && t.kind == .String {
+				return .In_String, selector_text(c, index.expr)
+			}
 			if !owns_elements(c, index.expr) {
 				return .In_Slice if in_func(c) else .Changeable, ""
 			}
@@ -3237,8 +3242,11 @@ check_index :: proc(c: ^Checker, n: ^ast.Index_Expr) -> ^Type {
 		report_no_type(c, n.expr)
 		return t_invalid
 	}
+	if t.kind == .String {
+		return check_string_index(c, n, it)
+	}
 	if sequence_in(t) == nil {
-		errorf(c, ast.expr_pos(n.expr), "expected a slice, a list or a fixed array before `[`, got %s", a_type(c, t))
+		errorf(c, ast.expr_pos(n.expr), "expected a string, a slice, a list or a fixed array before `[`, got %s", a_type(c, t))
 		return t_invalid
 	}
 	most, wrong := i128(max(u64)), string(NEGATIVE_INDEX)
@@ -3283,7 +3291,7 @@ check_sliceable :: proc(c: ^Checker, list: ast.Expr) -> bool {
 	case .Changeable, .In_Func, .In_Slice: // a `func` can't change elements through it
 		return true
 	case .Reported:
-	case .Loop_Var, .Param, .Immutable:
+	case .Loop_Var, .Param, .Immutable, .In_String:
 		name := selector_text(c, list)
 		if name == root {
 			errorf(c, pos, "`%s` can't be sliced: it %s", name, unchangeable_text[why])
@@ -3310,18 +3318,20 @@ check_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> ^Type {
 		report_no_type(c, n.expr)
 		return t_invalid
 	}
-	if sequence_in(t) == nil {
-		errorf(c, ast.expr_pos(n.expr), "expected a slice, a list or a fixed array before `[`, got %s", a_type(c, t))
+	if t.kind != .String && sequence_in(t) == nil {
+		errorf(c, ast.expr_pos(n.expr), "expected a string, a slice, a list or a fixed array before `[`, got %s", a_type(c, t))
 		return t_invalid
 	}
-	if sequence_in(t).kind == .Array {
+	if t.kind != .String && sequence_in(t).kind == .Array {
 		error_at(c, ast.expr_pos(n.expr), "a fixed array can't be sliced")
 		return t_invalid
 	}
 	if t.kind == .List && !check_sliceable(c, n.expr) {
 		return t_invalid
 	}
-	t = slice_of(c, sequence_in(t).elem)
+	if t.kind != .String {
+		t = slice_of(c, sequence_in(t).elem)
+	}
 	if n.low != nil && !check_position(c, n.low, lt, "an integer start", i128(max(u64)), "expected a start of 0 or more, got %d") {
 		return t_invalid
 	}
@@ -3336,7 +3346,107 @@ check_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> ^Type {
 			return t_invalid
 		}
 	}
+	if t.kind == .String && !check_string_slicing(c, n) {
+		return t_invalid
+	}
 	return t
+}
+
+// check_string_index checks `s[i]` for a string, the character that starts at a
+// position, and works it out if both are constants.
+check_string_index :: proc(c: ^Checker, n: ^ast.Index_Expr, it: ^Type) -> ^Type {
+	text, text_known := value_of(c.info, n.expr)
+	index, index_known := value_of(c.info, n.index)
+	if !text_known || !index_known || !is_integer(it) {
+		return t_rune if check_position(c, n.index, it, "an integer index", i128(max(u64)), NEGATIVE_INDEX) else t_invalid
+	}
+	s := text.(string)
+	i, count := index.(i128), units(s)
+	switch {
+	case count == 0:
+		errorf(c, ast.expr_pos(n.index), "got index %d, but the string is empty", i)
+		return t_invalid
+	case i < 0 || i >= count:
+		errorf(c, ast.expr_pos(n.index), "expected an index from 0 to %d, got %d", count - 1, i)
+		return t_invalid
+	}
+	at, ok := byte_at(c, s, n.index, i)
+	if !ok || use_value(c, n.index, it) == t_invalid {
+		return t_invalid
+	}
+	for r in s[at:] {
+		c.info.values[n] = r
+		break
+	}
+	return t_rune
+}
+
+// check_string_slicing finishes check_slicing for a constant string: its known
+// bounds must be in it, and with no others, the result is a constant.
+check_string_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> bool {
+	text, text_known := value_of(c.info, n.expr)
+	if !text_known {
+		return true
+	}
+	s := text.(string)
+	count := units(s)
+	from, to := 0, len(s)
+	all_known := true
+	if n.high != nil {
+		high, known := value_of(c.info, n.high)
+		all_known = known
+		if known {
+			if high.(i128) > count {
+				errorf(c, ast.expr_pos(n.high), "expected an end from 0 to %d, got %d", count, high.(i128))
+				return false
+			}
+			to = byte_at(c, s, n.high, high.(i128)) or_return
+		}
+	}
+	if n.low != nil {
+		low, known := value_of(c.info, n.low)
+		all_known = all_known && known
+		if known {
+			if low.(i128) > count {
+				errorf(c, ast.expr_pos(n.low), "expected a start from 0 to %d, got %d", count, low.(i128))
+				return false
+			}
+			from = byte_at(c, s, n.low, low.(i128)) or_return
+		}
+	}
+	if all_known {
+		c.info.values[n] = s[from:to]
+	}
+	return true
+}
+
+// units is how many UTF-16 units .NET stores a string in: two for a character
+// past 0xFFFF, and one for any other.
+units :: proc(s: string) -> i128 {
+	count: i128
+	for r in s {
+		count += 2 if r > 0xFFFF else 1
+	}
+	return count
+}
+
+// byte_at finds where a position in a string, counted in UTF-16 units, is among
+// its bytes. In the middle of a character, it is an error at `e`.
+byte_at :: proc(c: ^Checker, s: string, e: ast.Expr, position: i128) -> (at: int, ok: bool) {
+	count: i128
+	for r, i in s {
+		if count >= position {
+			at = i
+			break
+		}
+		count += 2 if r > 0xFFFF else 1
+		at = len(s)
+	}
+	if count > position {
+		errorf(c, ast.expr_pos(e), "position %d is in the middle of a character", position)
+		return 0, false
+	}
+	return at, true
 }
 
 // find_slice finds a slice inside a struct, which then can't be compared: the
@@ -3415,7 +3525,7 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		case .Changeable:
 		case .Reported:
 			return false
-		case .Loop_Var, .Param, .Immutable:
+		case .Loop_Var, .Param, .Immutable, .In_String:
 			errorf(c, callee.pos, "the `proc` method `%s` can't be called on `%s`: `%s` %s", name, selector_text(c, callee.expr), root, unchangeable_text[why])
 			return false
 		case .In_Func, .In_Slice:
@@ -3542,7 +3652,7 @@ check_referable :: proc(c: ^Checker, x: ast.Expr) -> bool {
 		case .Changeable, .In_Func, .In_Slice:
 			return true
 		case .Reported:
-		case .Loop_Var, .Param, .Immutable:
+		case .Loop_Var, .Param, .Immutable, .In_String:
 			errorf(c, pos, "`%s` can't be passed by reference: `%s` %s", selector_text(c, x), root, unchangeable_text[why])
 		case .Call_Result:
 			errorf(c, pos, "%s of a call's result can't be passed by reference", part_kind(x))

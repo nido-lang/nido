@@ -1493,7 +1493,7 @@ first :: func(s: string) -> rune
 	return zero
 ;
 `
-	expect_output(t, {{"main.nido", src}}, "0 H\n1 i\n2  \n3 😀\n4 é\n5 !\na 0\nc 2\nd 3\nchanged 2 é 0\nonce\nx1\nonce\ny1\ng 0 go\no 1 go\n")
+	expect_output(t, {{"main.nido", src}}, "0 H\n1 i\n2  \n3 😀\n5 é\n6 !\na 0\nc 2\nd 3\nchanged 2 é 0\nonce\nx1\nonce\ny1\ng 0 go\no 1 go\n")
 }
 
 @(test)
@@ -3177,6 +3177,18 @@ slice_panics :: proc(t: ^testing.T) {
 		{"a := [*]int{1, 2}\n\tfor x, i in a\n\t\tif i == len(a) - 1 do append(&a, x)\n\t;", "the list was resized or replaced inside a loop over it"},
 		{"a := new [*]int{1, 2}\n\tfor x in a do append(a, x)", "the list was resized or replaced inside a loop over it"},
 		{"a: ^[*]int\n\tfor _ in a do append(a, 1)", "NullReferenceException"},
+		{"s := \"abc\"\n\ti := 3\n\tprintln(s[i])", "expected an index from 0 to 2, got 3"},
+		{"s := \"abc\"\n\ti := -1\n\tprintln(s[i])", "expected an index from 0 to 2, got -1"},
+		{"s := \"abc\"\n\ti: u64 = 18000000000000000000\n\tprintln(s[i])", "expected an index from 0 to 2, got 18000000000000000000"},
+		{"s: string\n\tprintln(s[0])", "got index 0, but the string is empty"},
+		{"s := \"a😀b\"\n\tprintln(s[2])", "position 2 is in the middle of a character"},
+		{"s := \"a😀b\"\n\tprintln(s[2:])", "position 2 is in the middle of a character"},
+		{"s := \"a😀b\"\n\tprintln(s[:2])", "position 2 is in the middle of a character"},
+		{"s := \"abc\"\n\ti := 4\n\tprintln(s[:i])", "expected an end from 0 to 3, got 4"},
+		{"s := \"abc\"\n\ti := 4\n\tprintln(s[i:])", "expected a start from 0 to 3, got 4"},
+		{"s := \"abc\"\n\ti := 2\n\tprintln(s[i:i - 1])", "expected a start from 0 to 1, got 2"},
+		{"s := \"abc\"\n\ti: u64 = 18000000000000000000\n\tprintln(s[:i])", "expected an end from 0 to 3, got 18000000000000000000"},
+		{"s := \"a😀\"\n\tfor i in 0..<len(s) do println(s[i])", "position 2 is in the middle of a character"},
 		{"a: [3]int\n\ti := 3\n\ta[i] = 1", "expected an index from 0 to 2, got 3"},
 		{"a: [3]int\n\ti: i64 = -4294967296\n\tprintln(a[i])", "expected an index from 0 to 2, got -4294967296"},
 		{"a := new [3]int{}\n\ti: u64 = 18000000000000000000\n\ta[i] += 1", "expected an index from 0 to 2, got 18000000000000000000"},
@@ -4021,4 +4033,70 @@ Main :: proc()
 	expect_problems(t, {{"main.nido", "import \"combat\"\nMain :: proc()\n\tx: [2]int = combat.Start()\n;\n"}, {"combat/c.nido", COMBAT}}, {
 		"/main.nido:3:14: error: expected a `[2]int`, got a `[2]combat.Player`",
 	})
+}
+
+@(test)
+build_and_run_reading_strings_by_position :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `Name as distinct string
+Person :: struct
+	name: Name
+	nick: string
+;
+const WORD := "a😀b"
+const FACE := WORD[1]
+calls := 0
+next :: proc() -> string
+	calls += 1
+	return "xyz"
+;
+split :: func(s: string, by: rune) -> [*]string
+	parts: [*]string
+	start := 0
+	for r, i in s
+		if r != by do again
+		append(&parts, s[start:i])
+		start = i + 1
+	;
+	append(&parts, s[start:])
+	return parts
+;
+Main :: proc()
+	s := "a😀b"
+	println(s[0], s[1], s[3], s[0:1], s[1:3], s[3:], s[:3], s[:], len(s[1:3]))
+	println(WORD[0], FACE, WORD[3:], WORD[:1] + "!", WORD[i32(1)])
+	for r, i in s do println(i, r, s[i] == r, s[:i], s[i:])
+	p := Person{"Sam", zero}
+	n: Name = p.name[1:]
+	i: u64 = 2
+	k: u8 = 1
+	println(n, p.name[0], p.name[i], p.name[k:i], p.nick[:] == "", p.nick[0:0] == "", len(p.nick[0:]))
+	println(s[4:] == "", next()[1], next()[1:2], calls)
+	println(split("one,two,,😀", ','))
+	moves := [?]string{"b2", "a1"}
+	cells: [3][3]int
+	for move in moves do cells[move[1] - '1'][move[0] - 'a'] += 5
+	println(cells, moves[1][0], moves[0][1:])
+	x := []int{1, 2}
+	x[s[0] - 'a'], x[1] = 7, 8
+	println(x)
+	for r, j in "é😀!😀"
+		if j == 1 do again
+		println(r, j)
+	;
+;
+`}}, `a 😀 b a 😀 b a😀 a😀b 2
+a 😀 b a! 😀
+0 a true  a😀b
+1 😀 true a 😀b
+3 b true a😀 b
+am S m a true true 0
+true y y 2
+["one", "two", "", "😀"]
+[[5, 0, 0], [0, 5, 0], [0, 0, 0]] a 2
+[7, 8]
+é 0
+! 3
+😀 4
+`)
 }

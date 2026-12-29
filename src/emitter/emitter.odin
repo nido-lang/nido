@@ -91,6 +91,8 @@ Helper :: enum u8 {
 	Quote,                              // a string in quotes, with escapes, inside a printed struct
 	Rune,                               // a number as the rune it stands for, which must be a real character
 	Next_Rune,                          // the character at a place in a string, which moves past it
+	Char_At, Substring,                 // `s[i]` and `s[low:high]` for a string
+	Check_Start,                        // that a position isn't in the middle of a character
 	Runes, Runes_Text,                  // a string's characters as a `[]rune`, and the string they make
 	Rune_Value, Rune_Text, Rune_Quote,  // a rune as a number, as text, and in quotes inside a printed struct
 }
@@ -600,6 +602,9 @@ il_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	return il_kind_type(e, t)
 }
 
+// INVARIANT pushes the culture that writes numbers the same on every computer.
+INVARIANT :: "call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()"
+
 // RUNE is the .NET type of a `rune`. NEW_RUNE makes one from its number,
 // which must already be known to be a real character.
 RUNE :: "valuetype [System.Runtime]System.Text.Rune"
@@ -959,8 +964,8 @@ in_list :: proc(e: ^Emitter, place: ast.Expr) -> bool {
 	case ^ast.Selector_Expr:
 		return !is_reference(e, n.expr) && in_list(e, n.expr)
 	case ^ast.Index_Expr:
-		if s := checker.sequence_in(checker.type_of(e.info, n.expr)); s.kind != .Array {
-			return s.kind == .List
+		if s := checker.sequence_in(checker.type_of(e.info, n.expr)); s == nil || s.kind != .Array {
+			return s != nil && s.kind == .List
 		}
 		return !is_reference(e, n.expr) && in_list(e, n.expr)
 	}
@@ -1302,34 +1307,24 @@ write_string_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
 	e.loop_labels[s] = labels
 
-	write_base(e, s.over)
-	if _, is_constant := checker.value_of(e.info, s.over); !is_constant {
-		call_helper(e, .Str)
-	}
+	write_string_value(e, s.over)
 	opf(e, -1, "stloc %d", text)
 	op(e, "ldc.i4 0", +1)
 	opf(e, -1, "stloc %d", next)
-	if has_index {
-		// Each pass, `again` ones included, starts by adding 1.
-		op(e, "ldc.i4 -1", +1)
-		opf(e, -1, "stloc %d", index.local)
-	}
 
 	write_label(e, labels.again)
 	opf(e, +1, "ldloc %d", next)
 	opf(e, +1, "ldloc %d", text)
 	op(e, "callvirt instance int32 [System.Runtime]System.String::get_Length()", 0)
 	opf(e, -2, "bge L%d", labels.done)
+	if has_index {
+		opf(e, +1, "ldloc %d", next)
+		opf(e, -1, "stloc %d", index.local)
+	}
 	opf(e, +1, "ldloc %d", text)
 	opf(e, +1, "ldloca %d", next)
 	call_helper(e, .Next_Rune)
 	opf(e, -1, "stloc %d", e.info.loop_vars[s].local)
-	if has_index {
-		opf(e, +1, "ldloc %d", index.local)
-		op(e, "ldc.i4 1", +1)
-		op(e, "add", -1)
-		opf(e, -1, "stloc %d", index.local)
-	}
 	write_block(e, s.body, d)
 	opf(e, 0, "br L%d", labels.again)
 	write_label(e, labels.done)
@@ -1488,10 +1483,7 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 				write_len(e, write_sequence(e, arg))
 				return
 			}
-			write_base(e, arg)
-			if _, is_constant := checker.value_of(e.info, arg); !is_constant {
-				call_helper(e, .Str)
-			}
+			write_string_value(e, arg)
 			op(e, "callvirt instance int32 [System.Runtime]System.String::get_Length()", 0)
 		case .Make:
 			t := checker.type_of(e.info, call)
@@ -1763,7 +1755,7 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 		case .U32: overload = "uint32"
 		case .U64: overload = "uint64"
 		}
-		op(e, "call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()", +1)
+		op(e, INVARIANT, +1)
 		opf(e, -1, "call string [System.Runtime]System.Convert::ToString(%s, class [System.Runtime]System.IFormatProvider)", overload)
 	case .F32:
 		call_helper(e, .F32_Text)
@@ -1993,14 +1985,27 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		opf(e, 0, "ldobj %s", il_type(e, t))
 
 	case ^ast.Index_Expr:
+		if checker.type_of(e.info, n.expr).kind == .String {
+			write_string_value(e, n.expr)
+			suffix, _ := write_position(e, n.index)
+			op(e, "ldc.i4 1" if suffix != "" else "ldc.i4 0", +1)
+			call_helper(e, .Char_At)
+			e.slices = true // the helper uses its messages
+			e.helpers += {.Check_Start}
+			return
+		}
 		write_address(e, n)
 		opf(e, 0, "ldobj %s", il_type(e, t))
 
 	case ^ast.Slice_Expr:
-		if from := write_sequence(e, n.expr); from.kind == .List {
+		is_string := t.kind == .String
+		if is_string {
+			write_string_value(e, n.expr)
+		} else if from := write_sequence(e, n.expr); from.kind == .List {
 			write_all(e, from)
 		}
 		if n.low == nil && n.high == nil {
+			wrap(e, t)
 			return // all of it
 		}
 		flags := 0
@@ -2020,6 +2025,13 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			flags |= 4
 		}
 		opf(e, +1, "ldc.i4 %d", flags)
+		if is_string {
+			call_helper(e, .Substring)
+			e.slices = true // the helper uses its messages
+			e.helpers += {.Check_Start}
+			wrap(e, t)
+			return
+		}
 		opf(e, -3, "call valuetype '__Slice'<!0> %s::'slice'(valuetype '__Slice'<!0>, int64, int64, int32)", il_type(e, t))
 
 	case ^ast.Selector_Expr:
@@ -2153,6 +2165,14 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 	}
 }
 
+// write_string_value pushes a string, with "" for .NET's null.
+write_string_value :: proc(e: ^Emitter, expr: ast.Expr) {
+	write_base(e, expr)
+	if _, is_constant := checker.value_of(e.info, expr); !is_constant {
+		call_helper(e, .Str)
+	}
+}
+
 // addressable reports whether an expression is a variable, a field of one,
 // the value a reference points at (`p^`, `p.hp`), or an element of a slice,
 // which has an address of its own.
@@ -2164,7 +2184,7 @@ addressable :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 	case ^ast.Selector_Expr:
 		return is_reference(e, n.expr) || addressable(e, n.expr)
 	case ^ast.Index_Expr:
-		return true
+		return checker.type_of(e.info, n.expr).kind != .String
 	case ^ast.Deref_Expr:
 		return true
 	}
@@ -4026,6 +4046,9 @@ helper_info :: proc(h: Helper) -> Helper_Info {
 	case .Quote:    return {"__quote", "string '%s'::'__quote'(string)", 1}
 	case .Rune:       return {"__rune", RUNE + " '%s'::'__rune'(int64)", 1}
 	case .Next_Rune:  return {"__next_rune", RUNE + " '%s'::'__next_rune'(string, int32&)", 2}
+	case .Char_At:     return {"__char_at", RUNE + " '%s'::'__char_at'(string, int64, int32)", 3}
+	case .Substring:   return {"__substring", "string '%s'::'__substring'(string, int64, int64, int32)", 4}
+	case .Check_Start: return {"__check_start", "void '%s'::'__check_start'(string, int64)", 2}
 	case .Runes:      return {"__runes", RUNES + " '%s'::'__runes'(string)", 1}
 	case .Runes_Text: return {"__runes_text", "string '%s'::'__runes_text'(" + RUNES + ")", 1}
 	case .Rune_Value: return {"__rune_value", "int32 '%s'::'__rune_value'(" + RUNE + ")", 1}
@@ -4137,6 +4160,40 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		strings.write_string(b, "    ldarg.0\n    ldarg.1\n    ldind.i4\n    ldloca 0\n    call bool " + RUNE + "::TryGetRuneAt(string, int32, " + RUNE + "&)\n    brtrue L0\n")
 		strings.write_string(b, "    call " + RUNE + " " + RUNE + "::get_ReplacementChar()\n    stloc 0\n")
 		strings.write_string(b, "  L0:\n    ldarg.1\n    ldarg.1\n    ldind.i4\n    ldloca 0\n    call instance int32 " + RUNE + "::get_Utf16SequenceLength()\n    add\n    stind.i4\n    ldloc 0\n    ret\n  }\n")
+
+	case .Char_At:
+		// The index was 64 bits without a sign if `is_u64`, which matters only
+		// in the message.
+		start := fmt.aprintf(helper_info(.Check_Start).signature, e.name, allocator = e.allocator)
+		LENGTH_64 :: "    ldarg.0\n    callvirt instance int32 [System.Runtime]System.String::get_Length()\n    conv.i8\n"
+		strings.write_string(b, "  .method assembly static " + RUNE + " '__char_at'(string s, int64 i, int32 is_u64) cil managed\n  {\n    .maxstack 8\n    .locals init (" + RUNE + ")\n")
+		strings.write_string(b, "    ldarg.1\n" + LENGTH_64 + "    blt.un L2\n    ldarga 1\n    " + INVARIANT + "\n    ldarg.2\n    brtrue L0\n")
+		strings.write_string(b, "    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)\n    br L1\n")
+		strings.write_string(b, "  L0:\n    call instance string [System.Runtime]System.UInt64::ToString(class [System.Runtime]System.IFormatProvider)\n")
+		strings.write_string(b, "  L1:\n" + LENGTH_64 + "    conv.i4\n    ldstr \"string\"\n    call void valuetype '__Slice'<int32>::'bad_index'(string, int32, string)\n")
+		fmt.sbprintf(b, "  L2:\n    ldarg.0\n    ldarg.1\n    call %s\n", start)
+		// Half a character on its own is read as `\uFFFD`, as in a loop.
+		strings.write_string(b, "    ldarg.0\n    ldarg.1\n    conv.i4\n    ldloca 0\n    call bool " + RUNE + "::TryGetRuneAt(string, int32, " + RUNE + "&)\n    brtrue L3\n")
+		strings.write_string(b, "    call " + RUNE + " " + RUNE + "::get_ReplacementChar()\n    ret\n  L3:\n    ldloc 0\n    ret\n  }\n")
+
+	case .Substring:
+		// `how` is as for the `slice` of SLICE.
+		start := fmt.aprintf(helper_info(.Check_Start).signature, e.name, allocator = e.allocator)
+		LENGTH_64 :: "    ldarg.0\n    callvirt instance int32 [System.Runtime]System.String::get_Length()\n    conv.i8\n"
+		BAD_BOUND :: "    call void valuetype '__Slice'<int32>::'bad_bound'(string, int64, int64, int32)\n"
+		strings.write_string(b, "  .method assembly static string '__substring'(string s, int64 low, int64 high, int32 how) cil managed\n  {\n    .maxstack 8\n")
+		strings.write_string(b, "    ldarg.3\n    ldc.i4 4\n    and\n    brfalse L0\n" + LENGTH_64 + "    starg 2\n    br L1\n")
+		strings.write_string(b, "  L0:\n    ldarg.2\n" + LENGTH_64 + "    ble.un L1\n    ldstr \"expected an end from 0 to \"\n" + LENGTH_64 + "    ldarg.2\n    ldarg.3\n    ldc.i4 2\n    and\n" + BAD_BOUND)
+		strings.write_string(b, "  L1:\n    ldarg.1\n    ldarg.2\n    ble.un L2\n    ldstr \"expected a start from 0 to \"\n    ldarg.2\n    ldarg.1\n    ldarg.3\n    ldc.i4 1\n    and\n" + BAD_BOUND)
+		fmt.sbprintf(b, "  L2:\n    ldarg.0\n    ldarg.1\n    call %s\n    ldarg.0\n    ldarg.2\n    call %s\n", start, start)
+		strings.write_string(b, "    ldarg.0\n    ldarg.1\n    conv.i4\n    ldarg.2\n    ldarg.1\n    sub\n    conv.i4\n    callvirt instance string [System.Runtime]System.String::Substring(int32, int32)\n    ret\n  }\n")
+
+	case .Check_Start:
+		strings.write_string(b, "  .method assembly static void '__check_start'(string s, int64 i) cil managed\n  {\n    .maxstack 8\n")
+		strings.write_string(b, "    ldarg.1\n    ldc.i8 0\n    ble L0\n    ldarg.1\n    ldarg.0\n    callvirt instance int32 [System.Runtime]System.String::get_Length()\n    conv.i8\n    bge L0\n")
+		strings.write_string(b, "    ldarg.0\n    ldarg.1\n    conv.i4\n    ldc.i4 1\n    sub\n    call bool [System.Runtime]System.Char::IsSurrogatePair(string, int32)\n    brfalse L0\n")
+		strings.write_string(b, "    ldstr \"position \"\n    ldarga 1\n    " + INVARIANT + "\n    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)\n    ldstr \" is in the middle of a character\"\n")
+		strings.write_string(b, "    call string [System.Runtime]System.String::Concat(string, string, string)\n    newobj instance void [System.Runtime]System.IndexOutOfRangeException::.ctor(string)\n    throw\n  L0:\n    ret\n  }\n")
 
 	case .Runes:
 		// Counted first, then read into an array of that size.
