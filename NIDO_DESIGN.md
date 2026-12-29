@@ -271,6 +271,27 @@ Player :: struct
 ;
 ```
 
+## Idioms
+
+How good Nido code looks (agreed 2026-12-29). This is advice: the compiler doesn't check any of it, and gives no warnings about it. The list stays short, and grows only when real programs show something worth adding.
+
+1. **Let the type do the work.** Write `.Red` where the enum is already known, and `Color.Red` where nothing else says which it is: `paint(.Red)`, but `r := Color.Red`.
+2. **List an enum's best starting value first,** since that is what an unset one holds. If none makes sense, start with `None`.
+3. **Use `::` unless the value will change:** `g :: Color.Green`. A `:=` then tells the reader to watch for changes.
+4. **Use `func` for what only works out an answer, and `proc` for what changes or prints something.** The first line then says whether a call is safe.
+5. **Name the fields in a literal,** unless it is tiny and obvious: `Car{color = .Blue, speed = 5}`, but `Point{1, 2}`. Without names, swapping two fields of the same type in the struct quietly swaps their values in every literal.
+6. **Use `switch` to choose between an enum's values,** not a chain of `? :`. When a value is added later, the compiler points at every `switch` that doesn't cover it, while a `? :` quietly treats it as one of the others:
+
+```odin
+next :: func(c: Color) -> Color
+	switch c
+	case .Red do return .Green
+	case .Green do return .Blue
+	case .Blue do return .Red
+	;
+;
+```
+
 ## Types and memory
 
 Every type is a struct (a CLR value type); `^T` is for references you keep, and `&` is for passing a variable by reference during a call.
