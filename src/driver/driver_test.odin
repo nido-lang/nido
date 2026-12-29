@@ -4192,3 +4192,42 @@ NaN NaN
 [0, 0, 0] 7
 `)
 }
+
+@(test)
+build_and_run_constant_branches :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `Name as distinct string
+HP as distinct u8
+yes := true
+no := false
+G: f32 = yes ? 1 : 2
+Main :: proc()
+	x: f64 = no ? 1 : 2
+	b: f64 = 3
+	println(x / 4, b / (yes ? 2 : 1), (yes ? 1 : 2) / b > 0.3, b - (no ? 1 : yes ? 2 : 3), G / 2)
+	b += yes ? 1 : 2.5
+	big: u64 = yes ? 18000000000000000000 : 1
+	hp: HP = no ? 1 : 255
+	println(b, big, hp, max(b, no ? 1 : 9) / 2, min(yes ? 5 : 6, 7) / 2)
+	y: f64 = max(no ? 1 : 2, 3)
+	z: f64 = true ? (no ? 1 : 5) : 3
+	println(y / 2, z / 2)
+	s: Name = no ? "p" : "q"
+	u: Name = max(yes ? "p" : zero, "b")
+	println(s, u, s + (yes ? "!" : "?"), s == (no ? "p" : "q"), no ? s : yes ? "a" : "b")
+	n := no ? 1 : 7
+	xs := []int{1, 2, 3}
+	println(n / 2, (no ? 1 : 7) / 2, -(yes ? 1 : 2), 1 << (yes ? 3 : 2), (yes ? 3 : 2) << 1, xs[no ? 0 : 2])
+	println(u8(yes ? 1 : 2), int(yes ? 1.5 : 2), rune(yes ? 65 : 66), $"{no ? 1 : 2.5}", []f64{yes ? 1 : 2, 0.5}, []f32{no ? 1 : 2})
+	for i in 0..<(yes ? 2 : 1) do print(i)
+	println()
+;
+`}}, `0.5 1.5 true 1 0.5
+4 18000000000000000000 255 4.5 2
+1.5 2.5
+q p q! true a
+3 3 -1 8 6 3
+1 1 A 2.5 [1, 0.5] [2]
+01
+`)
+}

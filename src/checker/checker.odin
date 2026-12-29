@@ -2627,7 +2627,7 @@ assign_to :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 		return convert_constant(c, e, target)
 	}
 	if fits_string_constant(c, e, vt, target) {
-		c.info.types[expr_key(e)] = target
+		convert_string_constant(c, e, target)
 		return target
 	}
 	if !identical(vt, target) {
@@ -2644,8 +2644,59 @@ fits_string_constant :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> boo
 	if vt != t_string || target.kind != .String || target == t_string {
 		return false
 	}
-	_, is_constant := value_of(c.info, e)
-	return is_constant
+	if _, is_constant := value_of(c.info, e); is_constant {
+		return true
+	}
+	choices := choices_of(c, e)
+	for choice in choices {
+		if !fits_string_constant(c, choice, type_of(c.info, choice), target) {
+			return false
+		}
+	}
+	return len(choices) > 0
+}
+
+// convert_string_constant gives a string constant that fits it the distinct
+// string type `to`.
+convert_string_constant :: proc(c: ^Checker, e: ast.Expr, to: ^Type) {
+	c.info.types[expr_key(e)] = to
+	if _, is_constant := value_of(c.info, e); is_constant {
+		return
+	}
+	for choice in choices_of(c, e) {
+		convert_string_constant(c, choice, to)
+	}
+}
+
+// choices_of returns the values that a `? :`, or a call to `min` or `max`,
+// picks its result from while the program runs, or nil for anything else. If
+// they are all constants, the result fits the types they fit.
+choices_of :: proc(c: ^Checker, e: ast.Expr) -> []ast.Expr {
+	#partial switch n in e {
+	case ^ast.Ternary_Expr:
+		choices := make([]ast.Expr, 2, c.allocator)
+		choices[0], choices[1] = n.then_value, n.else_value
+		if cond, is_constant := value_of(c.info, n.cond); is_constant {
+			// The other branch isn't written.
+			return choices[:1] if cond.(bool) else choices[1:]
+		}
+		return choices
+	case ^ast.Call_Expr:
+		if builtin, is_builtin := c.info.calls[n].(Builtin); is_builtin && (builtin == .Min || builtin == .Max) {
+			return n.args[:]
+		}
+	}
+	return nil
+}
+
+// settle gives a value whose constant is only known while running its usual
+// type, `int` or `f64`, before an operator works on it. Any other value keeps
+// its type.
+settle :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> ^Type {
+	if _, is_constant := value_of(c.info, e); is_constant || !is_untyped(t) {
+		return t
+	}
+	return use_value(c, e, t)
 }
 
 // check_assign checks `a, b = x, y` and the compound forms such as `+=`.
@@ -3223,7 +3274,6 @@ check_min_max :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin, name:
 		}
 		if is_float(common) {
 			value = as_float(value)
-			c.info.values[expr_key(arg)] = value
 		}
 		if best == nil || (constant_less(value, best) if builtin == .Min else constant_less(best, value)) {
 			best = value
@@ -3787,10 +3837,22 @@ use_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> ^Type {
 }
 
 // convert_constant gives a constant the number type `to`, if its value fits:
-// an integer type needs a whole number in its range.
+// an integer type needs a whole number in its range. If
+// which constant it is depends on something only known while running, each one
+// it can be must fit.
 convert_constant :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> ^Type {
 	key := expr_key(e)
-	value, ok := convert_value(c, e, c.info.values[key], to)
+	known, is_known := c.info.values[key]
+	if !is_known {
+		for choice in choices_of(c, e) {
+			if convert_constant(c, choice, to) == t_invalid {
+				return t_invalid
+			}
+		}
+		c.info.types[key] = to
+		return to
+	}
+	value, ok := convert_value(c, e, known, to)
 	if !ok {
 		return t_invalid
 	}
@@ -4501,6 +4563,9 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 			errorf(c, ast.expr_pos(arg), "expected an integer to convert to `%s`, got %s", name, a_type(c, from))
 			return t_invalid
 		}
+		if settle(c, arg, from) == t_invalid {
+			return t_invalid
+		}
 		if v, is_constant := value_of(c.info, arg); is_constant {
 			converted, ok := convert_value(c, arg, v, to)
 			if !ok {
@@ -4594,6 +4659,10 @@ check_unary :: proc(c: ^Checker, u: ^ast.Unary_Expr) -> ^Type {
 		errorf(c, operand_pos, "expected a number after `%s`, got %s", u.op.text, a_type(c, t))
 		return t_invalid
 	}
+	t = settle(c, u.operand, t)
+	if t == t_invalid {
+		return t_invalid
+	}
 	if v, is_constant := value_of(c.info, u.operand); is_constant {
 		if x, is_float_value := v.(f64); is_float_value {
 			c.info.values[u] = -x if u.op.kind == .Sub else x
@@ -4669,10 +4738,10 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		case .Add, .Cmp_Eq, .Not_Eq, .Lt, .Lt_Eq, .Gt, .Gt_Eq:
 			switch {
 			case fits_string_constant(c, right, rt, lt):
-				c.info.types[expr_key(right)] = lt
+				convert_string_constant(c, right, lt)
 				rt = lt
 			case fits_string_constant(c, left, lt, rt):
-				c.info.types[expr_key(left)] = rt
+				convert_string_constant(c, left, rt)
 				lt = rt
 			}
 			if rt != lt {
@@ -4718,9 +4787,16 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 			errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op, a_type(c, rt))
 			return t_invalid
 		}
+		lt, rt := lt, rt
 		common := common_number(lt, rt)
 		if is_untyped(common) {
-			return common
+			_, left_known := value_of(c.info, left)
+			_, right_known := value_of(c.info, right)
+			if left_known && right_known {
+				return common
+			}
+			// Worked out while running, so it needs a type now.
+			common = t_f64 if common.kind == .Untyped_Float else t_int
 		}
 		if is_untyped(lt) && convert_constant(c, left, common) == t_invalid {
 			return t_invalid
@@ -4756,8 +4832,11 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		// A shift has the type of its left side. An untyped left side
 		// shifted by a value only known while running becomes an `int`.
 		result := lt
-		if lt.kind == .Untyped_Int && !count_is_constant {
+		if _, left_is_constant := value_of(c.info, left); lt.kind == .Untyped_Int && !(left_is_constant && count_is_constant) {
 			result = convert_constant(c, left, t_int)
+			if result == t_invalid {
+				return t_invalid
+			}
 		}
 		if rt.kind == .Untyped_Int && result.kind != .Untyped_Int && convert_constant(c, right, t_int) == t_invalid {
 			return t_invalid
@@ -5063,7 +5142,9 @@ compare_utf16 :: proc(a, b: string) -> int {
 
 // check_ternary checks `cond ? a : b`. Both branches must have the same type;
 // an untyped constant or `zero` in one branch takes the other's type. If the
-// condition is a constant, so is the result when the picked branch is.
+// condition is a constant, so is the result when the picked branch is. Two
+// untyped branches give an untyped result, which then takes its type from its
+// surroundings, as each branch would on its own.
 check_ternary :: proc(c: ^Checker, n: ^ast.Ternary_Expr) -> ^Type {
 	ct := check_value(c, n.cond)
 	tt := check_value(c, n.then_value)
@@ -5092,13 +5173,6 @@ check_ternary :: proc(c: ^Checker, n: ^ast.Ternary_Expr) -> ^Type {
 	switch {
 	case is_untyped(tt) && is_untyped(et):
 		result = common_number(tt, et)
-		if result.kind == .Untyped_Float {
-			for branch in ([]ast.Expr{n.then_value, n.else_value}) {
-				if v, is_constant := value_of(c.info, branch); is_constant {
-					c.info.values[expr_key(branch)] = as_float(v)
-				}
-			}
-		}
 	case is_untyped(tt) && is_number(et):
 		if assign_to(c, n.then_value, tt, et) == t_invalid {
 			return t_invalid
@@ -5110,10 +5184,10 @@ check_ternary :: proc(c: ^Checker, n: ^ast.Ternary_Expr) -> ^Type {
 		}
 		result = tt
 	case fits_string_constant(c, n.then_value, tt, et):
-		c.info.types[expr_key(n.then_value)] = et
+		convert_string_constant(c, n.then_value, et)
 		result = et
 	case fits_string_constant(c, n.else_value, et, tt):
-		c.info.types[expr_key(n.else_value)] = tt
+		convert_string_constant(c, n.else_value, tt)
 		result = tt
 	case tt != et:
 		errorf(c, ast.expr_pos(n.else_value), "expected %s after `:`, got %s", a_type(c, tt), a_type(c, et))
@@ -5124,18 +5198,13 @@ check_ternary :: proc(c: ^Checker, n: ^ast.Ternary_Expr) -> ^Type {
 
 	cond, cond_is_constant := value_of(c.info, n.cond)
 	if !cond_is_constant {
-		// The result is only known while running, so it can't stay untyped:
-		// each branch gets the default type.
-		if is_untyped(result) {
-			use_value(c, n.then_value, result)
-			use_value(c, n.else_value, result)
-			result = t_f64 if result.kind == .Untyped_Float else t_int
-		}
+		// The result is only known while running. If it is untyped, the
+		// branches take the type its surroundings give it (choices_of).
 		return result
 	}
 	picked := n.then_value if cond.(bool) else n.else_value
 	if v, is_constant := value_of(c.info, picked); is_constant {
-		c.info.values[n] = v
+		c.info.values[n] = as_float(v) if is_float(result) else v
 	}
 	return result
 }

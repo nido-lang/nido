@@ -1925,3 +1925,30 @@ min_and_max :: proc(t: ^testing.T) {
 	bad(t, "min(1, 2)", 2, "`min` is a `func`, so its result must be used")
 	bad(t, "x: u8 = max(1, 300)", 10, "`300` doesn't fit in `u8`")
 }
+
+// Constants in the branches of `? :` take the type their surroundings give.
+@(test)
+constant_branches :: proc(t: ^testing.T) {
+	DECLS :: "HP as distinct int\nName as distinct string\nPos :: struct\n\tX: f64\n;\ncond := true\nhalf :: func(x: f64) -> f64 => cond2(x) ? 1 : 2\ncond2 :: func(x: f64) -> bool => x > 1\nshow :: proc(n: Name) => println(n)\nG: f32 = cond ? 1 : 2\nT := \"t\"\n"
+	ok :: proc(t: ^testing.T, body: string, loc := #caller_location) {
+		expect_ok(t, with_procs(body, DECLS), loc)
+	}
+	ok(t, "x: f64 = cond ? 1 : 2\n\ty: u8 = cond ? 1 : 255\n\tz: HP = cond ? 1 : zero\n\tprintln(x, y, z)")
+	ok(t, "b: f64 = 2\n\tprintln(b * (cond ? 1 : 2), (cond ? 1 : 2) < b, b == (cond ? 1 : 2.5))\n\tb += cond ? 1 : 2\n\tprintln(b)")
+	ok(t, "x: f64 = cond ? 1 : cond ? 2 : 3.5\n\ty: f64 = true ? (cond ? 1 : 2) : 3\n\tprintln(x, y, half(cond ? 1 : 2), Pos{cond ? 1 : 2}, []f64{cond ? 1 : 2, 3})")
+	ok(t, "x: f64 = max(cond ? 1 : 2, 3)\n\ty: u8 = min(5, max(1, cond ? 1 : 2))\n\tb := 2.5\n\tprintln(x, y, max(b, cond ? 1 : 2), cond ? b : cond ? 1 : 2)")
+	ok(t, "s: Name = cond ? \"p\" : \"q\"\n\tu: Name = max(cond ? \"p\" : zero, \"b\")\n\tshow(cond ? \"a\" : cond ? \"b\" : \"c\")\n\tprintln(s, u, s == (cond ? \"p\" : \"q\"), (cond ? \"p\" : \"q\") + s, cond ? s : cond ? \"a\" : \"b\")")
+	ok(t, "big: u64 = cond ? 18000000000000000000 : 1\n\tn := cond ? 1 : 2\n\ts := []int{1, 2, 3}\n\tprintln(big, n + 1, s[cond ? 1 : 2], -(cond ? 1 : 2) + n, 1 << (cond ? 1 : 2), (cond ? 1 : 2) << 3, u8(cond ? 1 : 2), int(cond ? 1.5 : 2), rune(cond ? 65 : 66), $\"{cond ? 1 : 2}\")\n\tfor i in 0..<(cond ? 1 : 2) do println(i)")
+
+	bad :: proc(t: ^testing.T, body: string, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(body, DECLS), 2, column, message, loc)
+	}
+	bad(t, "x: u8 = cond ? 1 : 300", 21, "`300` doesn't fit in `u8`")
+	bad(t, "x: int = cond ? 1 : 2.5", 22, "expected an `int`, got the decimal `2.5`")
+	bad(t, "x: int = max(cond ? 1 : 2, 3, 2.5)", 32, "expected an `int`, got the decimal `2.5`")
+	bad(t, "x: int = cond ? 1.5 : 2", 18, "expected an `int`, got the decimal `1.5`")
+	bad(t, "x: string = cond ? 1 : 2", 14, "expected a `string`, got an `int`")
+	bad(t, "x := cond ? 1 : 99999999999999999999", 18, "`99999999999999999999` doesn't fit in 64 bits")
+	bad(t, "x: Name = cond ? \"a\" : T", 12, "expected a `Name`, got a `string`")
+	bad(t, "x: f64 = (cond ? 1 : 2) + 1", 12, "expected an `f64`, got an `int`")
+}
