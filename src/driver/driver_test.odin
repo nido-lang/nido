@@ -4388,3 +4388,95 @@ enum_values_of_other_packages :: proc(t: ^testing.T) {
 		"/a.nido:5:18: error: expected a `paint.Size`, got an `int`",
 	})
 }
+
+@(test)
+build_and_run_enum_uses :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "work"
+
+Level :: enum
+	Low
+	Medium
+	High
+;
+Big :: enum u64
+	Zero
+	Most = 18446744073709551615
+	One = 1
+;
+Tiny :: enum i8
+	Zero
+	Least = -128
+	Ten = 10
+;
+Task :: struct
+	level: Level
+	name: string
+;
+Level.IsUrgent :: func() -> bool => self >= .Medium
+Level.Raise :: proc(by: int, note: string) -> int
+	if int(self) + by <= int(Level.High) do self = Level(int(self) + by)
+	println(note, self)
+	return by
+;
+Level.Next :: func() -> Level => self == .High ? .Low : Level(int(self) + 1)
+calls := 0
+next :: proc() -> Level
+	calls += 1
+	return Level(calls % 3)
+;
+Main :: proc()
+	l: Level
+	println(l < .High, l > .Low, l <= zero, l >= .Medium, max(l, .Medium), min(.High, l), max(next(), next(), next()), calls)
+	most, least := Big.Most, Tiny.Least
+	println(most > .One, most < .One, max(most, .One), min(most, .One), least < .Ten, max(least, .Zero), min(least, .Ten), Big.Most > .One)
+	println(l.IsUrgent(), Level.High.IsUrgent(), l.Next().Next(), next().IsUrgent())
+	println(l.Raise(1, "to"), l)
+	t := Task{.Low, "sweep"}
+	_ = t.level.Raise(2, "task")
+	p := new Task{.Low, "mop"}
+	_ = p.level.Raise(1, "shared")
+	ls := [*]Level{.Low, .High}
+	_ = ls[0].Raise(1, "list")
+	println(t, p, ls)
+	for level in Level do println(level, level.IsUrgent())
+	for b, i in Big
+		if b == .Most do again
+		println(i, b, u64(b))
+	;
+	outer: for x in Level
+		for y in Level
+			if y > x do again outer
+			if x == .High do break outer
+			print($"{x}-{y} ")
+		;
+	;
+	println()
+	for d in work.Day do println(d, d.Off(), work.Day.Sun.Off())
+;
+`}, {"work/w.nido", `Day :: enum
+	Sat
+	Sun
+	Mon
+;
+Day.Off :: func() -> bool => self < .Mon
+`}}, `true false true false Medium Low High 3
+true false Most One true Zero Least true
+false true High true
+to Medium
+1 Medium
+task High
+shared Medium
+list Medium
+Task{level = .High, name = "sweep"} new Task{level = .Medium, name = "mop"} [.Medium, .High]
+Low false
+Medium true
+High true
+0 Zero 0
+2 One 1
+Low-Low Medium-Low Medium-Medium 
+Sat true true
+Sun true true
+Mon false true
+`)
+}

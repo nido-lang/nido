@@ -160,7 +160,7 @@ emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator :=
 		for file in pkg.files {
 			for decl in file.decls {
 				d, is_proc := decl.(^ast.Proc_Decl)
-				if !is_proc || d.receiver != nil {
+				if !is_proc || d.receiver != nil && info.receivers[d].kind != .Enum {
 					continue // methods are written with their struct
 				}
 				if !first {
@@ -541,6 +541,12 @@ write_base :: proc(e: ^Emitter, expr: ast.Expr) {
 	unwrap(e, t)
 }
 
+// enum_method_name is an enum's method in IL. A .NET enum can't have methods, so
+// it is a static method of the package's class, and takes the address of `self`.
+enum_method_name :: proc(e: ^Emitter, d: ^ast.Proc_Decl) -> string {
+	return strings.concatenate({d.receiver.name, ".", d.name.name}, e.allocator)
+}
+
 // write_method writes one proc as a static method, or a method as an
 // instance method of its struct, whose `self` is the value's address in
 // argument 0. Public names are `public`; the rest are `assembly` (internal).
@@ -570,11 +576,16 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	strings.write_string(&e.b, "  .method ")
 	strings.write_string(&e.b, access)
 	result := e.info.results[d]
-	strings.write_string(&e.b, " instance " if d.receiver != nil else " static ")
+	receiver := e.info.receivers[d]
+	of_enum := receiver != nil && receiver.kind == .Enum
+	strings.write_string(&e.b, " instance " if receiver != nil && !of_enum else " static ")
 	strings.write_string(&e.b, il_type(e, result) if result != nil else "void")
 	strings.write_byte(&e.b, ' ')
-	write_name(e, name)
+	write_name(e, enum_method_name(e, d) if of_enum else name)
 	strings.write_byte(&e.b, '(')
+	if of_enum {
+		fmt.sbprintf(&e.b, "%s& self%s", il_type(e, receiver), ", " if len(d.params) > 0 else "")
+	}
 	// Copies, since looping over a missing key, as `__init` has, would crash.
 	params, locals := e.info.params[d], e.info.locals[d]
 	for param, i in params {
@@ -1434,6 +1445,8 @@ write_each_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 		opf(e, 0, "ldfld int32 %s::'changes'", list_il)
 		opf(e, -1, "stloc %d", changes)
 		opf(e, 0, "ldobj %s", list_il)
+	} else if over := checker.entity_of(e.info, s.over); over != nil && over.kind == .Type {
+		write_enum_values(e, t.elem)
 	} else {
 		write_sequence(e, s.over)
 	}
@@ -1592,7 +1605,7 @@ write_min_max :: proc(e: ^Emitter, call: ^ast.Call_Expr, target: checker.Builtin
 		case .String: call_helper(e, .Min_String if target == .Min else .Max_String)
 		case .Rune:   call_helper(e, .Min_Rune if target == .Min else .Max_Rune)
 		case:
-			number := il_kind_type(e, t)
+			number := il_kind_type(e, t.elem if t.kind == .Enum else t)
 			opf(e, -1, "call %s [System.Runtime]System.Math::%s(%s, %s)", number, "Min" if target == .Min else "Max", number, number)
 		}
 	}
@@ -1658,6 +1671,20 @@ write_elements :: proc(e: ^Emitter, elem: ^checker.Type, values: []ast.Expr) {
 	opf(e, 0, "call valuetype '__Slice'<!0> %s::'of'(!0[])", il_type(e, slice_type(e, elem)))
 }
 
+// write_enum_values pushes a slice of every value of an enum, in the order listed.
+write_enum_values :: proc(e: ^Emitter, t: ^checker.Type) {
+	ty := il_type(e, t)
+	opf(e, +1, "ldc.i4 %d", len(t.values))
+	opf(e, 0, "newarr %s", ty)
+	for v, i in t.values {
+		op(e, "dup", +1)
+		opf(e, +1, "ldc.i4 %d", i)
+		write_constant(e, v.number, t)
+		opf(e, -3, "stelem %s", ty)
+	}
+	opf(e, 0, "call valuetype '__Slice'<!0> %s::'of'(!0[])", il_type(e, slice_type(e, t)))
+}
+
 // write_sequence pushes the slice or list an expression gives, through a
 // `^[*]T` too, and returns its type.
 write_sequence :: proc(e: ^Emitter, expr: ast.Expr) -> ^checker.Type {
@@ -1708,9 +1735,16 @@ write_method_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, m: ^ast.Proc_Decl) 
 	params := e.info.params[m]
 	result := e.info.results[m]
 	b := strings.builder_make(e.allocator)
-	fmt.sbprintf(&b, "call instance %s %s::", il_type(e, result) if result != nil else "void", il_type(e, t))
-	write_quoted(&b, m.name.name)
-	strings.write_byte(&b, '(')
+	result_il := il_type(e, result) if result != nil else "void"
+	if t.kind == .Enum {
+		fmt.sbprintf(&b, "call %s %s::", result_il, class_at(e, t.pos))
+		write_quoted(&b, enum_method_name(e, m))
+		fmt.sbprintf(&b, "(%s&%s", il_type(e, t), ", " if len(params) > 0 else "")
+	} else {
+		fmt.sbprintf(&b, "call instance %s %s::", result_il, il_type(e, t))
+		write_quoted(&b, m.name.name)
+		strings.write_byte(&b, '(')
+	}
 	for param, i in params {
 		if i > 0 {
 			strings.write_string(&b, ", ")

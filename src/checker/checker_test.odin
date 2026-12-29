@@ -1551,8 +1551,8 @@ runes :: proc(t: ^testing.T) {
 @(test)
 loops_over_strings :: proc(t: ^testing.T) {
 	expect_ok(t, with_procs("s := \"abc\"\n\tfor r, i in s\n\t\tx: rune = r\n\t\tn: int = i\n\t\tprintln(x, n)\n\t;\n\tfor _ in s do println()\n\tfor _, _ in \"x\" + s do println()\n\tfor r in Name(s) do println(r, count(s))", "Name as distinct string\ncount :: func(s: string) -> int\n\tn := 0\n\tfor _ in s do n += 1\n\treturn n\n;\n"))
-	expect_message(t, with_procs("for x in 5 do println(x)", ""), 2, 11, "expected a range, a string, a slice, a list or a fixed array after `in`, got an `int`")
-	expect_message(t, with_procs("for x in 'a' do println(x)", ""), 2, 11, "expected a range, a string, a slice, a list or a fixed array after `in`, got a `rune`")
+	expect_message(t, with_procs("for x in 5 do println(x)", ""), 2, 11, "expected a range, a string, a slice, a list, a fixed array or the name of an enum after `in`, got an `int`")
+	expect_message(t, with_procs("for x in 'a' do println(x)", ""), 2, 11, "expected a range, a string, a slice, a list, a fixed array or the name of an enum after `in`, got a `rune`")
 	expect_message(t, with_procs("for x in zero do println(x)", ""), 2, 11, ZERO_HAS_NO_TYPE)
 	expect_message(t, with_procs("for r in \"a\"\n\t\tr = 'b'\n\t;", ""), 3, 3, "`r` can't be changed: it is a loop variable")
 	expect_message(t, with_procs("for r, i in \"a\"\n\t\ti += 1\n\t\tprintln(r)\n\t;", ""), 3, 3, "`i` can't be changed: it is a loop variable")
@@ -1586,7 +1586,7 @@ loops_over_sequences_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("for &x in [*]int{1} do x = 1", LOOP_DECLS), 2, 12, "only the elements of a list in a variable can be changed")
 	expect_message(t, with_procs("for &r in \"abc\" do println(r)", LOOP_DECLS), 2, 12, "expected a slice, a list or a fixed array after `in`, got a `string`")
 	expect_message(t, with_procs("for &r in 5 do println(r)", LOOP_DECLS), 2, 12, "expected a slice, a list or a fixed array after `in`, got an `int`")
-	expect_message(t, with_procs("for x in Bag{} do println(x)", LOOP_DECLS), 2, 11, "expected a range, a string, a slice, a list or a fixed array after `in`, got a `Bag`")
+	expect_message(t, with_procs("for x in Bag{} do println(x)", LOOP_DECLS), 2, 11, "expected a range, a string, a slice, a list, a fixed array or the name of an enum after `in`, got a `Bag`")
 	expect_message(t, with_procs("", LOOP_DECLS + "f :: proc(s: [*]int)\n\tfor &x in s do x = 1\n;\n"), 13, 12, "the elements of `s` can't be changed: `s` is a parameter")
 }
 
@@ -1918,8 +1918,8 @@ min_and_max :: proc(t: ^testing.T) {
 	bad(t, "_ = max(int(1), 2.5)", 18, "expected an `int`, got the decimal `2.5`")
 	bad(t, "_ = max(HP(1), int(2))", 17, "expected an `HP`, got an `int`")
 	bad(t, "_ = max(1, 'a')", 13, "expected an `int`, got a `rune`")
-	bad(t, "_ = min(true, false)", 10, "expected a number, a string or a rune in `min`, got a `bool`")
-	bad(t, "_ = min(1, Pos{})", 13, "expected a number, a string or a rune in `min`, got a `Pos`")
+	bad(t, "_ = min(true, false)", 10, "expected a number, a string, a rune or an enum in `min`, got a `bool`")
+	bad(t, "_ = min(1, Pos{})", 13, "expected a number, a string, a rune or an enum in `min`, got a `Pos`")
 	bad(t, "_ = min(zero, zero)", 10, "`zero` has no type of its own, and nothing here gives it one")
 	bad(t, "_ = min(nope, 1)", 10, "`nope` is not declared")
 	bad(t, "min(1, 2)", 2, "`min` is a `func`, so its result must be used")
@@ -2018,4 +2018,35 @@ enum_declaration_errors :: proc(t: ^testing.T) {
 	bad(t, "S :: enum\n\tA\n;\nT as distinct S", 4, 15, "expected a number type, `string` or a struct after `distinct`, got the type `S`")
 	bad(t, "S :: enum\n\tA\n;\nS :: struct\n;", 4, 1, "`S` is already declared")
 	expect_ok(t, "S :: enum i8\n\tA\n\tB = -2\n\tC\n;\nT :: enum u64\n\tA\n\tB = 18446744073709551615\n;\nMain :: proc() => println(S.A, T.B)\n")
+}
+
+@(test)
+enum_uses :: proc(t: ^testing.T) {
+	DECLS :: "Level :: enum\n\tLow\n\tMedium\n\tHigh\n;\nColor :: enum\n\tRed\n;\nRank as Level\nconst TOP := max(Level.Low, .High, .Medium)\nLevel.IsUrgent :: func() -> bool => self >= .Medium\nLevel.Raise :: proc()\n\tif self < .High do self = Level(int(self) + 1)\n;\nLevel.AtLeast :: func(other: Level) -> bool => self >= other\nat := Level.Low\n"
+	ok :: proc(t: ^testing.T, body: string, loc := #caller_location) {
+		expect_ok(t, with_procs(body, DECLS), loc)
+	}
+	ok(t, "l := Level.Low\n\tprintln(l < .High, .Low <= l, l > Level.Medium, Level.Low >= .High, l < zero, max(l, .Medium), min(.High, l, zero), TOP)")
+	ok(t, "l := Level.Low\n\tl.Raise()\n\tat.Raise()\n\tls := []Level{.Low}\n\tls[0].Raise()\n\tprintln(l.IsUrgent(), Level.High.IsUrgent(), ls[0].AtLeast(.High), max(l, .High).IsUrgent())")
+	ok(t, "for l in Level do println(l, l.IsUrgent())\n\tfor r, i in Rank do println(r, i)\n\tfor _ in Color do println(1)")
+
+	bad :: proc(t: ^testing.T, body: string, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(body, DECLS), 2, column, message, loc)
+	}
+	bad(t, "println(Level.Low < Color.Red)", 22, "expected a `Level` on the right of `<`, got a `Color`")
+	bad(t, "println(Level.Low < 1)", 22, "expected a `Level` on the right of `<`, got an `int`")
+	bad(t, "println(1 < Level.Low)", 14, "expected an `int` on the right of `<`, got a `Level`")
+	bad(t, "println(.Low < .High)", 10, "`.Low` has no type of its own, and nothing here gives it one")
+	bad(t, "println(max(Level.Low, Color.Red))", 25, "expected a `Level`, got a `Color`")
+	bad(t, "println(max(Level.Low, 1))", 25, "expected a `Level`, got an `int`")
+	bad(t, "println(max(.Low, .High))", 14, "`.Low` has no type of its own, and nothing here gives it one")
+	bad(t, "println(Level.Low.Foo())", 20, "`Level` has no method `Foo`")
+	bad(t, "Level.Low.Raise()", 2, "the `proc` method `Raise` can only be called on a variable")
+	bad(t, "for l in Level do l.Raise()", 20, "the `proc` method `Raise` can't be called on `l`: `l` is a loop variable")
+	bad(t, "for &l in Level do println(l)", 12, "expected a slice, a list or a fixed array after `in`, got the type `Level`")
+	bad(t, "for l in Level.Low do println(l)", 11, "expected a range, a string, a slice, a list, a fixed array or the name of an enum after `in`, got a `Level`")
+	bad(t, "for l in int do println(l)", 11, "expected a value, got the type `int`")
+	bad(t, "for l in Level do l = .Low", 20, "`l` can't be changed: it is a loop variable")
+	expect_message(t, "C :: enum\n\tRed\n;\nC.Red :: proc()\n;\nMain :: proc()\n;", 4, 3, "`C` already has a value `Red`")
+	expect_message(t, "C :: enum\n\tRed\n;\nC.Go :: proc()\n;\nC.Go :: proc()\n;\nMain :: proc()\n;", 6, 3, "`C.Go` is already declared")
 }

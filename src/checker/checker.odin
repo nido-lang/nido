@@ -264,6 +264,8 @@ is_unsigned :: proc(t: ^Type) -> bool {
 	#partial switch t.kind {
 	case .U8, .U16, .U32, .U64:
 		return true
+	case .Enum:
+		return is_unsigned(t.elem)
 	}
 	return false
 }
@@ -1151,7 +1153,7 @@ collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		}
 		return
 	}
-	if entity.type.kind != .Struct && entity.type.original == nil {
+	if entity.type.kind != .Struct && entity.type.kind != .Enum && entity.type.original == nil {
 		errorf(c, d.receiver.pos, "expected a struct type before `.%s`, got %s", d.name.name, describe_entity(c, entity))
 		return
 	}
@@ -1160,6 +1162,10 @@ collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	// struct, can't be seen here, so its name is free.
 	if f, _ := find_field(t, d.name.name); f != nil && !is_private_here(c, f.name, f.pos) {
 		errorf(c, d.name.pos, "`%s` already has a field `%s`", t.name, d.name.name)
+		return
+	}
+	if find_enum_value(t, d.name.name) != nil {
+		errorf(c, d.name.pos, "`%s` already has a value `%s`", t.name, d.name.name)
 		return
 	}
 	if find_method(t, d.name.name) != nil {
@@ -1309,6 +1315,25 @@ resolve_values :: proc(c: ^Checker, t: ^Type) {
 	case t.values[0].number != 0:
 		errorf(c, t.values[0].pos, "expected the first value of `%s` to be 0, got %d", t.name, t.values[0].number)
 	}
+}
+
+// named_enum returns the enum an expression names, `Color` or `game.Color`; nil if
+// it is anything else, and t_invalid if the name can't be used.
+named_enum :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
+	entity, _ := find_name(c, e)
+	if entity == nil || entity.kind != .Type {
+		return nil
+	}
+	if entity.alias != nil {
+		resolve_alias(c, entity)
+	}
+	if entity.type != t_invalid && entity.type.kind != .Enum {
+		return nil
+	}
+	if visible, _ := resolve_name(c, e); visible == nil {
+		return t_invalid // private to its package
+	}
+	return entity.type
 }
 
 // check_enum_value finds a value of an enum by its name, for `Color.Red` or `.Red`,
@@ -2186,9 +2211,18 @@ check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 	elem := t_invalid
 	owned := false
 	slice: ast.Expr
-	t := check_value(c, s.over)
+	enumeration := named_enum(c, s.over)
+	t := check_value(c, s.over) if enumeration == nil else enumeration
 	switch {
 	case t == t_invalid:
+	case enumeration != nil && s.by_ref:
+		errorf(c, ast.expr_pos(s.over), "expected a slice, a list or a fixed array after `in`, got the type `%s`", t.name)
+	case enumeration != nil:
+		// `for level in Level`: a loop over a slice of its values, which the
+		// emitter makes.
+		know_values(c, t)
+		c.info.types[expr_key(s.over)] = slice_of(c, t)
+		elem = t
 	case t == t_zero:
 		report_no_type(c, s.over)
 	case sequence_in(t) != nil:
@@ -2203,7 +2237,7 @@ check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 	case t.kind == .String:
 		elem = t_rune
 	case:
-		errorf(c, ast.expr_pos(s.over), "expected a range, a string, a slice, a list or a fixed array after `in`, got %s", a_type(c, t))
+		errorf(c, ast.expr_pos(s.over), "expected a range, a string, a slice, a list, a fixed array or the name of an enum after `in`, got %s", a_type(c, t))
 	}
 	var := declare_loop_var(c, s.var, elem)
 	var.by_ref, var.owned, var.slice = s.by_ref, owned, slice
@@ -3406,8 +3440,8 @@ check_min_max :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin, name:
 		case t == t_invalid:
 			ok = false
 		case t == t_zero:
-		case !is_number(t) && t.kind != .String && t.kind != .Rune:
-			errorf(c, ast.expr_pos(arg), "expected a number, a string or a rune in `%s`, got %s", name, a_type(c, t))
+		case !is_number(t) && t.kind != .String && t.kind != .Rune && t.kind != .Enum:
+			errorf(c, ast.expr_pos(arg), "expected a number, a string, a rune or an enum in `%s`, got %s", name, a_type(c, t))
 			ok = false
 		case common == nil || is_number(common) && is_untyped(common) && is_number(t):
 			common = t if common == nil else common_number(common, t)
@@ -3791,7 +3825,7 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		t = t.elem // a method is called through a reference
 	}
 	name := callee.field.name
-	if t.kind != .Struct && t.original == nil {
+	if t.kind != .Struct && t.kind != .Enum && t.original == nil {
 		errorf(c, ast.expr_pos(callee.expr), "expected a struct before `.%s`, got %s", name, a_type(c, t))
 		return false
 	}
@@ -3807,7 +3841,7 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		} else if f != nil {
 			errorf(c, callee.field.pos, "expected a proc to call, got the field `%s.%s`", t.name, name)
 		} else {
-			errorf(c, callee.field.pos, "`%s` has no field or method `%s`", t.name, name)
+			errorf(c, callee.field.pos, "`%s` has no %s `%s`", t.name, "field or method" if t.kind == .Struct else "method", name)
 		}
 		return false
 	}
@@ -4417,19 +4451,8 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 			return check_name(c, n, entity)
 		}
 		// `Color.Red`, or `game.Color.Red`.
-		if entity, _ := find_name(c, n.expr); entity != nil && entity.kind == .Type {
-			if visible, _ := resolve_name(c, n.expr); visible == nil {
-				return t_invalid // private to its package
-			}
-			if entity.alias != nil {
-				resolve_alias(c, entity)
-			}
-			if entity.type == t_invalid {
-				return t_invalid
-			}
-			if entity.type.kind == .Enum {
-				return check_enum_value(c, n, n.field, entity.type)
-			}
+		if t := named_enum(c, n.expr); t != nil {
+			return check_enum_value(c, n, n.field, t) if t != t_invalid else t_invalid
 		}
 		return check_field(c, n)
 	}
@@ -5005,6 +5028,18 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		#partial switch kind {
 		case .Add, .Sub, .Cmp_Eq, .Not_Eq, .Lt, .Lt_Eq, .Gt, .Gt_Eq:
 			return check_rune_types(c, kind, op_text, left, lt, right, rt)
+		}
+	}
+
+	// Enums are ordered by the numbers behind their names.
+	if lt.kind == .Enum || rt.kind == .Enum {
+		#partial switch kind {
+		case .Lt, .Lt_Eq, .Gt, .Gt_Eq:
+			if lt != rt {
+				errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op_text, a_type(c, rt))
+				return t_invalid
+			}
+			return t_bool
 		}
 	}
 
