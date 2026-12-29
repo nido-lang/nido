@@ -58,7 +58,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 6 | Multiple files and packages: the loader (part 4); privacy across packages (capitalized types, fields and methods are visible to other packages, lowercase ones aren't); global variables, set up by each package's `__init()` in dependency order; distinct types made from another package's struct; warnings: unused variables and imports, and hiding a built-in type's name | An arena in three packages (done) |
 | 7a | **Slices and text** (see "Milestone 7a: slices and text"): slices `[]T` and lists `[*]T`, with `make`, `len`, `append`, `pop`, `delete`, `clear` and slicing (`s[1:3]`); `rune`, and conversions between runes and strings; loops over strings, slices and lists; changing an element and passing it by reference (`s[3].hp = 5`, `&s[3]`); slices of references (`[]^Player`) | A Caesar cipher (done) |
 | 7b | **Fixed arrays, and more on strings:** `[N]T`, arrays inside arrays, copying and comparing them, passing their elements by reference, and copying one to a slice (`[]int(a)`), and `new [N]T{…}`; reading strings by position (`s[i]`, `s[1:3]`), with `i` in `for r, i in s` changed to match; values inside strings (`$"{name} has {hp} hp"`); `min`, `max` | Tic-tac-toe (done) |
-| 7c | Enums and `.Name`, `switch` (with setups); deciding about `distinct bool` | A vending machine that moves between states |
+| 7c | Enums and `.Name`, `switch` (with setups) (see "Milestone 7c: enums and `switch`") | A vending machine that moves between states |
 | 7d | Maps and loops over them, with enums and structs as keys too; maps are values, copied when stored and shared through `new`, as lists are; deciding about distinct maps | Word count |
 | 8 | **.NET bindings** (parts 5 and 6), complete: `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, .NET classes, structs and enums, static and instance members, procedure groups for overloads, `New` constructors, properties, constants, `&` for `ref` and `out`, .NET methods that take or return arrays, aliases of .NET types; the first binding, `System` | A number-guessing program (see "Milestone 8: .NET bindings") |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), default values and named arguments (`Split(line, limit = 2)`) (revisit when decimals switch to exponent form; see "Decisions"); options for values in strings (`{price:.2}`) | Shapes behind an interface |
@@ -763,6 +763,79 @@ O . X
 O X .
 X . .
 X wins in 5 moves
+```
+
+### Milestone 7c: enums and `switch` (planned)
+
+Agreed 2026-12-29; the language decisions are in NIDO_DESIGN.md, "Syntax basics" (`switch`, what a `case` holds, `break`) and "Types and memory" ("Enums", and `distinct bool` under "Distinct types").
+
+**In scope:** enums with chosen numbers and number types, `Color.Red` and `.Red`, `zero`, comparisons, `min` and `max`, conversions to and from numbers, printing, methods, `for level in Level`, and enums inside structs, arrays, slices and lists; `switch` on a constant's type with lists and ranges, `else`, `do`, setups, covering every value of an enum, and the form with no value.
+
+**Not in scope:** `fallthrough` (dropped, still reserved) and `distinct bool`, which are errors; distinct types made from an enum; bit sets (a possible future feature); type switches (9a); enums from .NET, which may have no 0, repeated numbers and values without a name (8).
+
+**Build order,** one commit each, tests first:
+
+1. Enums: declaring them, `Color.Red`, `.Red` where the type is known (both branches of `? :` too, as for constants), `==`, conversions and printing
+2. What else they do: ordering, `min` and `max`, methods, and loops over every value
+3. `switch` on a value: lists of constants, `else`, one-line cases with `do`, covering every value of an enum, `break` and `again`, and `return` in every case
+4. Ranges in a `case`, setups, and the `switch` with no value
+5. The example and the docs
+
+**Target program,** `examples/vending`. Methods on enums, loops over them, ranges and setups aren't in it, and get their own tests:
+
+```odin
+State :: enum
+	Idle
+	HasMoney
+	Empty
+;
+
+Machine :: struct
+	state: State
+	drinks: int
+;
+
+Machine.Press :: proc(button: string)
+	switch self.state
+	case .Idle
+		if button == "coin" do self.state = .HasMoney
+	case .HasMoney
+		switch button
+		case "cola", "water"
+			self.drinks -= 1
+			self.state = self.drinks == 0 ? .Empty : .Idle
+			println($"Here is your {button}")
+		case "refund"
+			self.state = .Idle
+		else
+			println($"We don't sell {button}")
+		;
+	case .Empty do println("Sold out")
+	;
+;
+
+Main :: proc()
+	m := Machine{drinks = 2}
+	for button in []string{"coin", "tea", "cola", "coin", "water", "coin"}
+		m.Press(button)
+		println(button, m.state)
+	;
+;
+```
+
+It must print:
+
+```
+coin HasMoney
+We don't sell tea
+tea HasMoney
+Here is your cola
+cola Idle
+coin HasMoney
+Here is your water
+water Empty
+Sold out
+coin Empty
 ```
 
 ### Milestone 8: .NET bindings (planned)

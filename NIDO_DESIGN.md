@@ -107,22 +107,26 @@ for                            // forever, until `break`
 
 **Line continuation.** A newline ends the statement, except that a line continues onto the next when it ends with an operator or comma (`+`, `&&`, `=`, `,` …), while brackets (`(`, `[`, `{`) are still open, or when the next line starts with `.` (for .NET's chained style, `query` / `.Where(...)` / `.OrderBy(...)`) or with `->` or `=>` (for a proc header broken before its result type or expression body). Otherwise `x := a` followed by a line `+ b` is an error, not a silent split.
 
-**`switch`.** Each `case` ends where the next begins, and the whole `switch` ends with one `;`. There is no automatic fall-through; `fallthrough` exists for the rare case. `else:` (with the colon, which tells it apart from an `if`'s `else`) is the "anything else" branch. A `switch` with no value is a cleaner `if`/`else if` chain. **A `switch` can start with a setup declaration,** as `if` and `for` can: `switch day := get_day(), day` (and for a type switch, `switch x := parse(s), v in x`). Its names are visible in every `case` and end at the `switch`'s `;`. A setup is followed by the value being switched on, so a `switch` with no value has no setup form.
+**`switch`.** Each `case` ends where the next begins, and the whole `switch` ends with one `;`. A case never runs on into the next. `fallthrough` was dropped (2026-12-29), and stays a reserved word: `case .Admin, .Editor` gives values the same code, and longer shared code goes in a proc. `else` is the "anything else" branch, and comes last. Neither has a `:` after it (agreed 2026-12-29): like an `if` or a `for`, a `case` or `else` is followed by a new line, or by `do` and one statement. An `if` block inside a case is closed by its own `;`, and a one-line `if` has no `else`, so an `else` after either belongs to the `switch`. A `switch` with no value is a cleaner `if`/`else if` chain. **A `switch` can start with a setup declaration,** as `if` and `for` can: `switch day := get_day(), day` (and for a type switch, `switch x := parse(s), v in x`). Its names are visible in every `case` and end at the `switch`'s `;`. A setup is followed by the value being switched on, so a `switch` with no value has no setup form.
 
 ```odin
 switch day
-case "sat", "sun":
+case "sat", "sun"
 	println("weekend")
-else:
+else
 	println("workday")
 ;
 
 switch
-case hp <= 0:  println("dead")
-case hp < 20:  println("hurt")
-else:          println("fine")
+case hp <= 0 do println("dead")
+case hp < 20 do println("hurt")
+else do println("fine")
 ;
 ```
+
+**A `case` holds constants and ranges of constants** (agreed 2026-12-29), separated by commas: `case 0`, `case "cola", "water"`, `case 1..=5, 9`, `case 'a'..='z'`. Ranges are for integers and runes, and use the loops' `..=` and `..<`. A value covered twice is an error. So a `switch` works on numbers, strings, runes, `bool`s and enums, and distinct types made from them, but not on structs or lists, which have no constants. A variable can't be a case, as in C#, since the compiler couldn't tell whether it repeats another; the `switch` with no value takes any condition: `case score == best`. Allowing variables later would break no code.
+
+**`break` in a `switch` leaves the loop around it** (agreed 2026-12-29), as in an `if`, and `again` skips to its next pass; with no loop around it, either is an error. A `case` ends by itself, so nothing is needed to leave the `switch`. In Go, Odin and C#, `break` leaves the `switch`, so ported code needs a look here.
 
 Indentation is never checked. A forgotten `;` is reported where the compiler finds something else instead, often the end of the file, and the error names the block left open and the line it starts on: "expected `;` to close the `if` from line 3, got the end of the file".
 
@@ -349,9 +353,13 @@ SetColor(.Green)
 ```
 
 - Block style, one name per line, like structs. They compile to real .NET enums, and printing shows the name.
-- Values count up from 0 unless set (`Red = 1`); a smaller number type can be chosen (`Color :: enum u8`). Converting to and from numbers is explicit: `int(c)`, `Color(2)`. Imported .NET enums work the same way.
-- **The short `.Red`** (Odin's implicit selector) works wherever the type is already known: assignments, arguments, `case .Red:`. A line starting with `.Red` is never a valid statement, so it doesn't conflict with leading-`.` line continuation.
-- **A `switch` on an enum must cover every value or have `else:`**, so adding a value later points to every switch that forgot it.
+- Values count up from 0 unless set (`Red = 1`), and the next one continues from there. The numbers are `int`s; a smaller type can be chosen (`Color :: enum u8`). Converting to and from numbers is explicit: `int(c)`, `Color(2)`. Imported .NET enums work the same way.
+- **An enum only holds its own values** (agreed 2026-12-29). `Color(n)` is a panic when no value of `Color` is `n`, and a compile error when `n` is a constant, as `rune(n)` is for a number that isn't a character. So a `switch` that covers every value really covers everything. C# allows it and prints the number, which also lets it combine values (`Bold | Italic`); that is left to bit sets. What to do with a value from .NET that has no name is settled in milestone 8.
+- **Every enum has a value that is 0** (agreed 2026-12-29), or it is a compile error, since an unset variable, field or element is always zero: `Status :: enum` with only `Ok = 200` and `NotFound = 404` needs a `None` as well. It doesn't have to come first. Enums from .NET are exempt.
+- **Each value has a number of its own** (agreed 2026-12-29): two names with the same number are an error, since printing, loops and `switch` couldn't tell them apart. A second name is a constant: `const DEFAULT := Level.Medium`. Enums from .NET are exempt.
+- **Enums compare, have methods and can be looped over** (agreed 2026-12-29). `<`, `<=`, `>` and `>=` compare the numbers behind the names, so `min` and `max` take enums too. Methods are written as for structs: `Level.IsUrgent :: func() -> bool => self >= .Medium`. `for level in Level` goes through every value in the order they are listed, as in Odin; it is the only place a type is used like a value. **There is no arithmetic:** `level + 1` could give a value that doesn't exist, so it is written `Level(int(level) + 1)`, which checks.
+- **The short `.Red`** (Odin's implicit selector) works wherever the type is already known: assignments, arguments, `case .Red`. A line starting with `.Red` is never a valid statement, so it doesn't conflict with leading-`.` line continuation.
+- **A `switch` on an enum must cover every value or have `else`**, so adding a value later points to every switch that forgot it.
 - Bit sets (Odin's `bit_set`) may come later.
 
 **Slices and lists**
@@ -440,7 +448,7 @@ Callback as proc(cmd: string) -> int
 
 - `Meters as distinct f64` makes a new type with the same representation as `f64` that can't be mixed with it, or with another distinct type like `Seconds`, without an explicit conversion (`f64(d)`).
 - A distinct number or string compiles to a struct with one field of the underlying type. The .NET optimizer treats such a struct almost exactly like the field itself, and an array of `Meters` takes the same memory as an array of `f64`, so it costs essentially nothing at runtime. A distinct struct compiles to a struct of its own with the same fields, so converting between it and its original copies the fields one by one (settled 2026-12-23).
-- **A distinct type can be made from a number type, `string` or a Nido struct,** or from an alias or another distinct type of one: `Armor as distinct HP` converts to and from `HP` and `int`. `distinct bool` is an error for now.
+- **A distinct type can be made from a number type, `string` or a Nido struct,** or from an alias or another distinct type of one: `Armor as distinct HP` converts to and from `HP` and `int`. `distinct bool` is an error, for good (agreed 2026-12-29): an enum says what each value means (`SetDoor(.Open)` rather than `SetDoor(true)`) and can grow, and a condition such as `if open` would either ignore the distinction or need `bool(open)` everywhere.
 - **A string constant fits a distinct string,** as an untyped number fits a distinct number: `n: Name = "Sam"`, `n + "!"`, `n == "Sam"`. A `string` variable doesn't: `n == s` with a `string` `s` is an error, and `Name(s)` converts it.
 - **A range can run over a distinct integer:** `for i in HP(1)..=4` gives an `HP` `i`.
 - Because it is a real type, a distinct type can have methods and satisfy interfaces, as in Go's `type Celsius float64` with a `String()` method: `Celsius as distinct f64`, then `Celsius.String :: func -> string => ...`. (.NET can't attach methods to a built-in type such as `double`.)
@@ -486,7 +494,7 @@ Callback as proc(cmd: string) -> int
   ```
 
   `return` with values is always allowed. Deferred calls run after the results are set and can change named results, as in Go (see `defer`).
-- **A proc with results must end in a `return`**, or in a statement that can't finish normally: an `if`/`else` whose every branch ends that way, or a `for` with no condition and no `break` out of it. Otherwise it is an error ("missing `return` at the end of `f`"). This is Go's rule, so ported code needs no change.
+- **A proc with results must end in a `return`**, or in a statement that can't finish normally: an `if`/`else` whose every branch ends that way, a `switch` that covers everything (with `else`, or every value of an enum) and whose every case ends that way, or a `for` with no condition and no `break` out of it. Otherwise it is an error ("missing `return` at the end of `f`"). This is Go's rule, so ported code needs no change.
 - **A `proc`'s results may be ignored:** calling it as a statement is fine. **Ignoring a `func`'s results is an error**, since a `func` has no side effects and the call could do nothing.
 - **`_` discards a value:** `q, _ := divmod(a, b)`, `_ = f()`, `for _ in 0..<n`. It can be assigned to but never read, and is never declared, so `a, _ := f()` still needs `a` to be new.
 - **A proc or func with no parameters and an `=>` body may leave out the `()`:** `Account.Owner :: func -> string => self.owner`, `Log :: proc => println("hi")`. `func() -> string` means the same and is still allowed; the short form is the one used in examples. **A block body always has the `()`**, `Main :: proc()`, since a bare `proc` or `func` ending a line reads oddly; without them the parser reports that the body must start with `=>`. The same goes for proc and func literals (milestone 10): `button.OnClick(proc => count += 1)`, but `button.OnClick(proc()` followed by a block. Signatures with no body, such as interface members (`Area :: func -> f64`), may leave them out. A call always has its parentheses (`a.Owner()`).
@@ -555,7 +563,7 @@ Interfaces are implicit: a type satisfies one just by having the matching method
 - **Values vs references:** with CLR boxing, a `^T` already *is* an interface object, so `s: Shape = p` reuses the same box and changes are shared. Putting a plain `T` into an interface stores a copy.
 - **`==` on interface values means "same object."** This covers `err == nil`, sentinel errors (`err == EndOfFile`, one shared `^T` error) and two interface values holding the same `^T`. A plain value put into two interface values makes two separate copies, which are not equal; to compare contents, take the values out and compare them directly. Unlike Go, which compares contents here, Nido can't tell at runtime whether a box came from `new T{}` or from a plain value. When an adapter wraps a .NET object, `==` compares the wrapped objects, so wrapping the same object twice still counts as equal.
 - Interface methods use the same `Name :: func/proc(...)` form, without a body.
-- **Type switches and checks** use Odin's spelling. `switch e in err` with `case ^FileError:` gives `e` that type in each branch, and `fe, ok := err.(^FileError)` checks a single type (without `ok`, a failed check crashes). Nido can't tell whether a value went into an interface as `^Circle` or as a plain `Circle` copy, so both cases match any circle: `case ^Circle:` gives a reference to the value inside the interface, `case Circle:` gives a copy, and listing both is a compile error.
+- **Type switches and checks** use Odin's spelling. `switch e in err` with `case ^FileError` gives `e` that type in each branch, and `fe, ok := err.(^FileError)` checks a single type (without `ok`, a failed check crashes). Nido can't tell whether a value went into an interface as `^Circle` or as a plain `Circle` copy, so both cases match any circle: `case ^Circle` gives a reference to the value inside the interface, `case Circle:` gives a copy, and listing both is a compile error.
 
 ```odin
 Shape :: interface
@@ -853,7 +861,7 @@ Main :: proc()
   - Operations on `T` need a `where` constraint, which compiles to a CLR constraint. Constraints are interfaces. Built-in names such as `Number` and `Comparable` map to .NET's generic-math interfaces (e.g. `INumber<T>`).
   - Still to decide when this is added: the CLR only accepts a type for a constraint if it formally declares the interface. Nido's own types need the compiler to declare it (for example, every interface a type matches). Foreign types, which only satisfy Nido interfaces through adapters, can't meet such a constraint at all; making that a compile error is the likely answer.
 
-- **Tagged unions:** a closed set of types fixed where the union is defined, with the syntax locked in now so they slot in later: block style like enums, `switch v in x` (the type-switch spelling), and a `switch` must cover every member or have `else:`. Values are stored inline with no boxing; the zero value holds nothing (`nil`), and `==` compares the tag, then the contents. They would compile to a generated struct with a tag plus one field per member. .NET forbids overlapping fields that hold references, so unlike Odin a union is as big as all its members together, not the largest; hold `^T` members when they are large. Interfaces cover the open-set case today.
+- **Tagged unions:** a closed set of types fixed where the union is defined, with the syntax locked in now so they slot in later: block style like enums, `switch v in x` (the type-switch spelling), and a `switch` must cover every member or have `else`. Values are stored inline with no boxing; the zero value holds nothing (`nil`), and `==` compares the tag, then the contents. They would compile to a generated struct with a tag plus one field per member. .NET forbids overlapping fields that hold references, so unlike Odin a union is as big as all its members together, not the largest; hold `^T` members when they are large. Interfaces cover the open-set case today.
   ```odin
   Shape :: union
   	Circle
