@@ -1,5 +1,5 @@
 Main :: proc()
-	secret := encode("Hello, Café!", 3)
+	secret :: encode("Hello, Café!", 3)
 	println(secret)
 	println(encode(secret, 26 - 3))
 ;

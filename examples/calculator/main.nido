@@ -2,26 +2,26 @@ const TaxRate := 0.25
 
 Main :: proc()
 	// Numbers and arithmetic
-	a := 17
-	b := 5
+	a :: 17
+	b :: 5
 	println(a + b, a - b, a * b, a / b, a % b)
 
 	// Decimals, and converting between number types
-	price := 12.5
-	quantity := 4
-	subtotal := price * f64(quantity)
+	price :: 12.5
+	quantity :: 4
+	subtotal :: price * f64(quantity)
 	total :: subtotal + subtotal * TaxRate
 	println("Total:", total)
 
 	// Comparisons and logic
 	println(a > b, a == b, !(a < b) && b != 0)
-	bigger := a > b ? a : b
+	bigger :: a > b ? a : b
 	println("Bigger:", bigger)
 
 	// Bits, large integers and strings
 	println(1 << 4, 0xFF & 0x0F, ~0)
 	big: i64 = 3_000_000_000
 	println(big * 2)
-	name := "Nido"
+	name :: "Nido"
 	println("Hello, " + name + "!")
 ;

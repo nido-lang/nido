@@ -1,4 +1,4 @@
-MaxHp := baseHp * 2      // a global set up from one declared after it
+MaxHp :: baseHp * 2      // a global set up from one declared after it
 Hits := 0
 baseHp :: 50             // private to combat
 damage :: 15

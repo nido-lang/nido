@@ -4,9 +4,9 @@ Board :: struct
 
 Main :: proc()
 	board := NewBoard()
-	moves := [?]string{"b2", "a1", "c1", "a2", "a3"}
+	moves :: [?]string{"b2", "a1", "c1", "a2", "a3"}
 	for move, i in moves
-		who := i % 2 == 0 ? 'X' : 'O'
+		who :: i % 2 == 0 ? 'X' : 'O'
 		board.Play(move, who)
 		if board.Won(who)
 			board.Show()
@@ -28,8 +28,8 @@ Board.Play :: proc(move: string, who: rune)
 ;
 
 Board.Won :: func(who: rune) -> bool
-	c := self.cells
-	line := [?]rune{who, who, who}
+	c :: self.cells
+	line :: [?]rune{who, who, who}
 	for i in 0..<3
 		if c[i] == line do return true
 		if {c[0][i], c[1][i], c[2][i]} == line do return true

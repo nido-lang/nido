@@ -2,8 +2,8 @@ import "combat"
 import "score"
 
 Main :: proc()
-	tausy := combat.NewPlayer("Tausy")
-	sam := combat.NewPlayer("Sam")
+	tausy :: combat.NewPlayer("Tausy")
+	sam :: combat.NewPlayer("Sam")
 	tausy.Attack(sam)
 	sam.Attack(tausy)
 	tausy.Attack(sam)

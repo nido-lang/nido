@@ -37,8 +37,9 @@ heal :: proc(hp: &HP, amount: HP)
 ;
 
 Main :: proc()
-	tausy := NewPlayer("Tausy", 100)
-	sam := NewPlayer("Sam", 80)
+	// A `::` reference always points at the same player, who can still change.
+	tausy :: NewPlayer("Tausy", 100)
+	sam :: NewPlayer("Sam", 80)
 	tausy.target = sam
 	sam.target = tausy
 	tausy.Attack(30)
@@ -46,12 +47,12 @@ Main :: proc()
 	println(tausy.Name, tausy.hp, "-", sam.Name, sam.hp)
 
 	// Two references to the same player share it.
-	same := sam
+	same :: sam
 	same.Hit(10)
 	println(sam.hp, same == sam, same == tausy)
 
 	// `^` copies the player out.
-	snapshot := sam^
+	snapshot :: sam^
 	sam.Hit(100)
 	println(snapshot.hp, sam.hp, snapshot.Alive(), sam.Alive())
 
@@ -59,14 +60,13 @@ Main :: proc()
 	heal(&tausy.hp, 25)
 	println(tausy.pos, tausy.hp)
 
-	// A `::` reference always points at the same player, who can still change.
 	boss :: NewPlayer("Boss", 500)
 	boss.Hit(1)
 	println(boss)
 	println(snapshot)
 
 	nobody: ^Player
-	ghost := new Player{Name = "Ghost"}
+	ghost :: new Player{Name = "Ghost"}
 	ghost.Attack(5)
 	println(nobody == nil, nobody, ghost.target == nil, int(ghost.hp) + 1)
 

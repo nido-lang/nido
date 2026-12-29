@@ -18,7 +18,7 @@ Main :: proc()
 	println("17 / 5 =", q, "remainder", r)
 	q, _ = divmod(-7, 2)
 	println("-7 / 2 =", q)
-	lo, hi := order(9, 4)
+	lo, hi :: order(9, 4)
 	println("in order:", lo, hi)
 	println("square of 12:", square(12))
 ;
