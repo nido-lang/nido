@@ -7,4 +7,21 @@ foreign "System.Console"
 	Console.ReadLine   :: static proc() -> (string, bool)
 	Console.Clear      :: static proc()
 	Console.ResetColor :: static proc()
+
+	// Values are written .NET's way, in the format of the computer's language; `print`
+	// writes them the same everywhere.
+	Console.Write       :: static proc{writeString, writeBool, writeI32, writeI64, writeF64}
+	Console.writeString :: static proc(value: string) = "Write"
+	Console.writeBool   :: static proc(value: bool) = "Write"
+	Console.writeI32    :: static proc(value: i32) = "Write"
+	Console.writeI64    :: static proc(value: i64) = "Write"
+	Console.writeF64    :: static proc(value: f64) = "Write"
+
+	Console.WriteLine       :: static proc{writeLineEmpty, writeLineString, writeLineBool, writeLineI32, writeLineI64, writeLineF64}
+	Console.writeLineEmpty  :: static proc() = "WriteLine"
+	Console.writeLineString :: static proc(value: string) = "WriteLine"
+	Console.writeLineBool   :: static proc(value: bool) = "WriteLine"
+	Console.writeLineI32    :: static proc(value: i32) = "WriteLine"
+	Console.writeLineI64    :: static proc(value: i64) = "WriteLine"
+	Console.writeLineF64    :: static proc(value: f64) = "WriteLine"
 ;

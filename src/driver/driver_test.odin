@@ -5887,3 +5887,150 @@ f :: func() -> bool
 		"/main.nido:2:21: error: `low` is private to the package `System`",
 	}, own_bindings = true)
 }
+
+@(test)
+build_and_run_dotnet_overloads :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "dotnet:System"
+
+Player :: struct
+	name: string
+	hp: i64
+;
+size :: func(x: f64) -> f64 => System.Math.Round(System.Math.Abs(x), 2)
+Main :: proc()
+	p := Player{hp = -5}
+	big: i64 = -7
+	n := 3
+	System.Console.WriteLine()
+	System.Console.WriteLine(p.name)
+	System.Console.WriteLine("text")
+	System.Console.WriteLine(5)
+	System.Console.WriteLine(3000000000)
+	System.Console.WriteLine(2.5)
+	System.Console.WriteLine(n > 2)
+	System.Console.WriteLine(p.hp)
+	System.Console.Write("a")
+	System.Console.Write(1)
+	System.Console.WriteLine($"b{n}")
+	println(System.Math.Abs(-5), System.Math.Abs(big), System.Math.Abs(-2.5), size(-1.2345))
+	println(System.Math.Max(3, 7), System.Math.Max(big, 7), System.Math.Max(2, 2.5), System.Math.Max(3000000000, 1))
+	println(System.Math.Min(n, 2), System.Math.Max(n > 2 ? 1 : 2, big), System.Math.Max(n > 5 ? 1 : 2, 0.5))
+	println(System.Math.Round(2.5), System.Math.Round(2), System.Math.Round(2.345, 1), System.Math.Max(zero, n))
+	println(System.Math.Abs(System.Math.Min(-1, -2)), System.Math.Sqrt(System.Math.Abs(-16.0)))
+	x: i64 = System.Math.Abs(p.hp)
+	println(x)
+;
+`}}, `
+
+text
+5
+3000000000
+2.5
+True
+-5
+a1b3
+5 7 2.5 1.23
+7 7 2.5 3000000000
+2 1 2
+2 2 2.3 3
+2 4
+5
+`)
+
+	expect_problems(t, {{"main.nido", `import "dotnet:System"
+HP as distinct int
+f :: func(x: int) -> int
+	System.Console.WriteLine(x)
+	return System.Math.Abs(x)
+;
+Main :: proc()
+	n: i32
+	u: u64 = 1
+	h: HP = 1
+	a := System.Math.Abs("x")
+	b := System.Math.Abs(zero)
+	c := System.Math.Abs()
+	d := System.Math.Round(1.5, 2, 3)
+	e := System.Math.Max(n, 2.5)
+	g := System.Math.Max(u, 1)
+	System.Math.Abs(5)
+	System.Math.Abs(h)
+	System.Console.WriteLine({1, 2})
+	System.Console.WriteLine(nil)
+	System.Console.WriteLine('a')
+	System.Console.WriteLine(&n)
+	i := System.Math.Max(zero, zero)
+	j := System.Math.Abs
+	k := System.Math.absI32(5)
+	l := System.Math.Abs(99999999999999999999)
+	m := System.Math.Abs(18446744073709551615)
+	o: i32 = System.Math.Abs(2.5)
+	p := System.Math.Abs(nope)
+	System.Console.WriteLine(1, 2)
+	q := System.Math.Max(1, "a")
+	System.Math.Abs = 5
+	r := System.Math.Round("a", 2)
+	s := System.Math.Round(2.5, "a")
+;
+`}}, {
+		"/main.nido:4:2: error: `System.Console.WriteLine` is a `proc`, and a `func` can only call `func`s",
+		"/main.nido:11:23: error: expected an `int`, an `i64` or an `f64` in a call to `System.Math.Abs`, got a `string`",
+		"/main.nido:12:23: error: `zero` matches more than one procedure in `System.Math.Abs`: `absI32`, `absI64` and `absF64`",
+		"/main.nido:13:23: error: expected 1 argument to `System.Math.Abs`, got none",
+		"/main.nido:14:25: error: expected 1 or 2 arguments to `System.Math.Round`, got 3",
+		"/main.nido:15:26: error: expected an `int` in a call to `System.Math.Max`, got `2.5`",
+		"/main.nido:16:23: error: expected an `int`, an `i64` or an `f64` in a call to `System.Math.Max`, got a `u64`",
+		"/main.nido:17:2: error: `System.Math.Abs` is a `func`, so its result must be used",
+		"/main.nido:18:18: error: expected an `int`, an `i64` or an `f64` in a call to `System.Math.Abs`, got an `HP`",
+		"/main.nido:19:27: error: expected a `string`, a `bool`, an `int`, an `i64` or an `f64` in a call to `System.Console.WriteLine`, got a `{…}` literal",
+		"/main.nido:20:27: error: expected a `string`, a `bool`, an `int`, an `i64` or an `f64` in a call to `System.Console.WriteLine`, got `nil`",
+		"/main.nido:21:27: error: expected a `string`, a `bool`, an `int`, an `i64` or an `f64` in a call to `System.Console.WriteLine`, got a `rune`",
+		"/main.nido:22:27: error: expected a `string`, a `bool`, an `int`, an `i64` or an `f64` in a call to `System.Console.WriteLine`, got a `&int`",
+		"/main.nido:23:23: error: the arguments match more than one procedure in `System.Math.Max`: `maxI32`, `maxI64` and `maxF64`",
+		"/main.nido:24:7: error: expected a value, got the procedure group `System.Math.Abs`",
+		"/main.nido:25:19: error: `absI32` is private to the package `System`",
+		"/main.nido:26:23: error: `99999999999999999999` doesn't fit in 64 bits",
+		"/main.nido:28:11: error: expected an `int`, got an `f64`",
+		"/main.nido:29:23: error: `nope` is not declared",
+		"/main.nido:30:27: error: expected 0 or 1 arguments to `System.Console.WriteLine`, got 2",
+		"/main.nido:31:26: error: expected an `int`, an `i64` or an `f64` in a call to `System.Math.Max`, got a `string`",
+		"/main.nido:32:2: error: expected a value, got the procedure group `System.Math.Abs`",
+		"/main.nido:33:25: error: expected an `f64` in a call to `System.Math.Round`, got a `string`",
+		"/main.nido:34:30: error: expected an `int` in a call to `System.Math.Round`, got a `string`",
+	})
+	expect_problems(t, {{"main.nido", "A :: proc()\n;\nB :: proc{A}\nMain :: proc()\n;\n"}}, {
+		"/main.nido:3:10: error: procedure groups outside Nido's .NET bindings are not supported in this version of Nido",
+	})
+
+	// How a constant picks, and what a group in a binding must be.
+	SCALE :: `foreign "System.Runtime"
+	Math :: class ;
+	Math.Big     :: static func{bigI32, bigI64}
+	Math.bigI32  :: static func(a, b: i32) -> i64 = "BigMul"
+	Math.bigI64  :: static func(a: i64, b: i64) -> i64 = "Max"
+	Math.Sign    :: static func{signI64, signU8,}
+	Math.signI64 :: static func(a: i64) -> i32 = "Sign"
+	Math.signU8  :: static func(a: u8) -> i32 = "Sign"
+;
+`
+	expect_problems(t, {{"main.nido", "import \"dotnet:System\"\nMain :: proc()\n\tprintln(System.Math.Sign(5))\n\tprintln(System.Math.Sign(-5), System.Math.Sign(2.5))\n;\n"}, {"dotnet/System/m.nido", SCALE}}, {
+		"/main.nido:3:27: error: `5` matches more than one procedure in `System.Math.Sign`: `signI64` and `signU8`",
+		"/main.nido:4:49: error: expected an `i64` or a `u8` in a call to `System.Math.Sign`, got `2.5`",
+	}, own_bindings = true)
+	expect_output(t, {{"main.nido", "import \"dotnet:System\"\nMain :: proc()\n\tprintln(System.Math.Big(100000, 100000), System.Math.Big(3000000000, 5), System.Math.Sign(-5))\n;\n"}, {"dotnet/System/m.nido", SCALE}}, "10000000000 3000000000 -1\n", own_bindings = true)
+	expect_problems(t, {{"main.nido", "import \"dotnet:System\"\nMain :: proc() => println(System.Int32.Go(1))\n"}, {"dotnet/System/m.nido", `foreign "System.Runtime"
+	Int32.Go :: static func{a, b, c, d, nope}
+	Int32.a :: static func(x: i32) -> i32
+	Int32.b :: static func(y: i32) -> i64
+	Int32.c :: static proc(y: i64) -> i64
+	Int32.d :: static func(y: &i32) -> i64
+	Int32.Go :: static func() -> int
+;
+`}}, {
+		"/dotnet/System/m.nido:2:29: error: `b` takes the same types as `a`, which is in the group too",
+		"/dotnet/System/m.nido:2:32: error: `System.Int32.Go` is a group of `func`s, but `c` is a `proc`",
+		"/dotnet/System/m.nido:2:38: error: `System.Int32` has no member `nope`",
+		"/dotnet/System/m.nido:7:8: error: `System.Int32.Go` is already declared",
+	}, own_bindings = true)
+}

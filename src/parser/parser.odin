@@ -533,7 +533,7 @@ parse_type_name :: proc(p: ^Parser) -> ast.Expr {
 	return sel
 }
 
-// ForeignDecl = "foreign" string_lit NL { ( ClassDecl | StaticDecl | ConstantDecl ) NL } ";" .
+// ForeignDecl = "foreign" string_lit NL { ( ClassDecl | StaticDecl | GroupDecl | ConstantDecl ) NL } ";" .
 // ClassDecl   = identifier "::" "class" [ NL ] ";" .
 // Returns nil after reporting an error in the header. A broken declaration is
 // reported and skipped, and the rest of the block still parses.
@@ -566,6 +566,7 @@ parse_foreign_decl :: proc(p: ^Parser) -> ^ast.Foreign_Decl {
 }
 
 // ConstantDecl = identifier "." identifier "::" Expr .
+// GroupDecl    = identifier "." identifier "::" "static" ( "proc" | "func" ) "{" identifier { "," identifier } [ "," ] "}" .
 // StaticDecl   = identifier "." identifier "::" "static" ( "proc" | "func" ) [ Signature ] [ "->" Results ] [ "=" string_lit ] .
 parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 	if p.tok.kind != .Ident {
@@ -625,6 +626,9 @@ parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 		error_here(p, fmt.aprintf("expected `proc` or `func` after `static`, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
+	if peek_kind(p, 1) == .Open_Brace {
+		return parse_group(p, d)
+	}
 	if parse_signature(p, d) == .Failed {
 		return nil
 	}
@@ -637,6 +641,38 @@ parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 		d.foreign_name = parse_basic_lit(p)
 	}
 	return d
+}
+
+// parse_group parses the rest of a procedure group, from `proc` or `func`. Newlines
+// inside the braces are skipped, as in a call.
+parse_group :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> ast.Decl {
+	g := new_node(p, ast.Group_Decl)
+	g.pos, g.receiver, g.name, g.is_func = d.pos, d.receiver, d.name, p.tok.kind == .Func
+	g.members = make([dynamic]^ast.Ident, p.allocator)
+	next(p) // proc or func
+	p.bracket_depth += 1
+	defer p.bracket_depth -= 1
+	next(p) // {
+	skip_newlines(p)
+	for {
+		if p.tok.kind != .Ident {
+			error_here(p, fmt.aprintf("expected the name of a proc in the group `%s.%s`, got %s", g.receiver.name, g.name.name, describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+		append(&g.members, parse_ident(p))
+		skip_newlines(p)
+		if p.tok.kind == .Comma {
+			next(p) // ,
+			skip_newlines(p)
+			if p.tok.kind != .Close_Brace {
+				continue
+			}
+		}
+		if !expect(p, .Close_Brace, "`,` or `}`") {
+			return nil
+		}
+		return g
+	}
 }
 
 // MethodDecl = identifier "." identifier "::" ( "proc" | "func" ) … , as ProcDecl.
@@ -724,6 +760,9 @@ parse_signature :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> (parens: enum u8 {Fail
 	// `Owner :: func -> string => self.owner`. A block body always has it.
 	parens = .Given
 	#partial switch p.tok.kind {
+	case .Open_Brace:
+		error_here(p, "procedure groups outside Nido's .NET bindings are not supported in this version of Nido")
+		return .Failed
 	case .Open_Paren:
 		if !parse_params(p, d) {
 			return .Failed

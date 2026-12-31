@@ -118,6 +118,17 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 		strings.write_string(b, "(class ")
 		strings.write_string(b, d.name.name)
 		strings.write_byte(b, ')')
+	case ^Group_Decl:
+		// (static proc Console.Write {one two})
+		strings.write_string(b, "(static func " if d.is_func else "(static proc ")
+		strings.write_string(b, d.receiver.name)
+		strings.write_byte(b, '.')
+		strings.write_string(b, d.name.name)
+		for member, i in d.members {
+			strings.write_string(b, " {" if i == 0 else " ")
+			strings.write_string(b, member.name)
+		}
+		strings.write_string(b, "})")
 	case ^Struct_Decl:
 		// (struct Date (Year int) (Month int))
 		strings.write_string(b, "(struct ")

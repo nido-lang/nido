@@ -43,6 +43,7 @@ Decl :: union {
 	^Alias_Decl,
 	^Foreign_Decl,
 	^Class_Decl,
+	^Group_Decl,
 }
 
 // decl_pos is where a declaration starts.
@@ -55,6 +56,7 @@ decl_pos :: proc(decl: Decl) -> Pos {
 	case ^Alias_Decl:   return d.pos
 	case ^Foreign_Decl: return d.pos
 	case ^Class_Decl:   return d.pos
+	case ^Group_Decl:   return d.pos
 	}
 	return {}
 }
@@ -73,6 +75,16 @@ Class_Decl :: struct {
 	pos:  Pos, // the name
 	name: ^Ident,
 	end:  Pos, // the closing `;`
+}
+
+// Type.Name :: static proc{one, two}: several procs under one name, of which a call
+// picks one by its arguments. So far only bindings have them.
+Group_Decl :: struct {
+	pos:      Pos, // the type's name
+	receiver: ^Ident,
+	name:     ^Ident,
+	is_func:  bool,
+	members:  [dynamic]^Ident,
 }
 
 // Name as Type: a second name for an existing type, or with `distinct`,

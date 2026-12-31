@@ -288,8 +288,9 @@ ProcDecl     = [ identifier "." ] identifier "::" ( "proc" | "func" ) [ Signatur
 Results      = Type | "(" Type { "," Type } [ "," ] ")"
              | "(" ParamGroup { "," ParamGroup } [ "," ] ")" .
 Signature    = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
-ForeignDecl  = "foreign" string_lit NL { ( ClassDecl | StaticDecl | ConstantDecl ) NL } ";" .
+ForeignDecl  = "foreign" string_lit NL { ( ClassDecl | StaticDecl | GroupDecl | ConstantDecl ) NL } ";" .
 ClassDecl    = identifier "::" "class" [ NL ] ";" .
+GroupDecl    = identifier "." identifier "::" "static" ( "proc" | "func" ) "{" identifier { "," identifier } [ "," ] "}" .
 ConstantDecl = identifier "." identifier "::" Expr .
 StaticDecl   = identifier "." identifier "::" "static" ( "proc" | "func" ) [ Signature ] [ "->" Results ] [ "=" string_lit ] .
 ParamGroup   = identifier { "," identifier } ":" [ "&" ] Type .
@@ -409,7 +410,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 8a, calling .NET** (`foreign` blocks with classes, static members and constants are done): `enum` declarations in `foreign` blocks; and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10.
+- **Milestone 8a, calling .NET** (`foreign` blocks with classes, static members, procedure groups and constants are done; only bindings can declare groups until milestone 10): `enum` declarations in `foreign` blocks.
 - **Milestone 8b, .NET's own objects:** `struct` declarations and properties in `foreign` blocks, and the `readonly` and `new` modifiers. The forms are in NIDO_DESIGN.md, ".NET bindings".
 - **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup), `x.(T)`, variadic parameters (`..args`), default values (`limit: int = 0`) and named arguments (`limit = 2`).
 - **Milestone 9b, errors:** `or_return`, `or_else` after a call, `try` and `defer`, and `u8"…"` strings.

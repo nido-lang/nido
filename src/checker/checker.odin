@@ -3,6 +3,7 @@ package checker
 import "core:fmt"
 import "core:math"
 import "core:mem"
+import "core:slice"
 import "core:strings"
 import "../ast"
 import "../lexer"
@@ -74,6 +75,7 @@ Type :: struct {
 	fields_state: enum u8 {Unknown, Working_Out, Known}, // see know_fields, and know_values for an enum
 
 	constants: map[string]^Entity, // a .NET class's
+	groups:    map[string]^Group,  // and its procedure groups
 
 	values:    [dynamic]Enum_Value, // an enum's, in order
 	enum_decl: ^ast.Enum_Decl,
@@ -83,6 +85,13 @@ Enum_Value :: struct {
 	name:   string,
 	pos:    lexer.Pos,
 	number: i128,
+}
+
+// A Group is several procs under one name. A call picks the one its arguments fit
+// (pick_member).
+Group :: struct {
+	decl:    ^ast.Group_Decl,
+	members: [dynamic]^ast.Proc_Decl,
 }
 
 // find_enum_value returns an enum's value by name, or nil.
@@ -902,6 +911,8 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 			if d.receiver != nil {
 				collect_member(c, d.receiver, d.names[0], d)
 			}
+		case ^ast.Group_Decl:
+			collect_member(c, d.receiver, d.name, d)
 		}
 	}
 	c.methods_known = true
@@ -912,6 +923,11 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 	for decl in decls {
 		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && !c.broken_methods[d] {
 			know_signature(c, d)
+		}
+	}
+	for decl in decls {
+		if d, is_group := decl.(^ast.Group_Decl); is_group {
+			check_group(c, d)
 		}
 	}
 	if pkg.path == "" {
@@ -1126,6 +1142,8 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 			declare(c, c.package_scope, e)
 		case ^ast.Foreign_Decl:
 			// What is in it was added to `decls`.
+		case ^ast.Group_Decl:
+			// Added to its .NET type later, as the other members are.
 		case ^ast.Class_Decl:
 			e := new_entity(c, .Type, d.name.name, d.pos, new_class(c, d.name.name, d.pos))
 			e.pkg = c.pkg
@@ -1200,37 +1218,52 @@ new_class :: proc(c: ^Checker, name: string, pos: lexer.Pos) -> ^Type {
 	t.pos = pos
 	t.methods = make([dynamic]^ast.Proc_Decl, c.allocator)
 	t.constants = make(map[string]^Entity, c.allocator)
+	t.groups = make(map[string]^Group, c.allocator)
 	return t
 }
 
 // member_type returns the .NET type a binding declares a member of, or nil after
 // reporting that there is none.
 member_type :: proc(c: ^Checker, receiver: ^ast.Ident, name: string) -> ^Type {
-	entity := find(c, receiver)
+	t, entity := find_member_type(c, receiver)
 	switch {
+	case t != nil:
+		return t
 	case entity == nil:
 		errorf(c, receiver.pos, "`%s` is not declared", receiver.name)
-	case entity.members != nil:
-		return entity.members
-	case entity.kind == .Type && entity.type != nil && entity.type.kind == .Class:
-		return entity.type
 	case:
 		errorf(c, receiver.pos, "expected a class before `.%s`, got %s", name, describe_entity(c, entity))
 	}
 	return nil
 }
 
-// collect_member adds a static member to its .NET type: a proc, or a constant.
+find_member_type :: proc(c: ^Checker, receiver: ^ast.Ident) -> (t: ^Type, entity: ^Entity) {
+	entity = find(c, receiver)
+	switch {
+	case entity == nil:
+	case entity.members != nil:
+		t = entity.members
+	case entity.kind == .Type && entity.type != nil && entity.type.kind == .Class:
+		t = entity.type
+	}
+	return
+}
+
+// collect_member adds a static member to its .NET type: a proc, a group of them or a
+// constant.
 collect_member :: proc(c: ^Checker, receiver, name: ^ast.Ident, d: ast.Decl) {
 	t := member_type(c, receiver, name.name)
 	if t == nil {
 		return
 	}
-	if find_method(t, name.name) != nil || t.constants[name.name] != nil {
+	if find_method(t, name.name) != nil || t.constants[name.name] != nil || t.groups[name.name] != nil {
 		errorf(c, name.pos, "`%s.%s` is already declared", t.name, name.name)
 		return
 	}
 	#partial switch member in d {
+	case ^ast.Group_Decl:
+		t.groups[name.name] = new(Group, c.allocator)
+		t.groups[name.name].decl = member
 	case ^ast.Proc_Decl:
 		append(&t.methods, member)
 		c.info.receivers[member] = t
@@ -1241,6 +1274,40 @@ collect_member :: proc(c: ^Checker, receiver, name: ^ast.Ident, d: ast.Decl) {
 		e.pkg = c.pkg
 		c.info.defs[name] = e
 		t.constants[name.name] = e
+	}
+}
+
+// check_group finds the procs in a group, once every signature is known. A call must
+// be able to tell them apart, so no two can take the same types.
+check_group :: proc(c: ^Checker, d: ^ast.Group_Decl) {
+	class, _ := find_member_type(c, d.receiver)
+	if class == nil || class.groups[d.name.name] == nil || class.groups[d.name.name].decl != d {
+		return // reported
+	}
+	group := class.groups[d.name.name]
+	group.members = make([dynamic]^ast.Proc_Decl, c.allocator)
+	members: for name in d.members {
+		m := find_method(class, name.name)
+		if m == nil {
+			errorf(c, name.pos, "`%s` has no member `%s`", class.name, name.name)
+			continue
+		}
+		if m.is_func != d.is_func {
+			errorf(c, name.pos, "`%s.%s` is a group of `%s`s, but `%s` is a `%s`", class.name, d.name.name, "func" if d.is_func else "proc", name.name, "func" if m.is_func else "proc")
+			continue
+		}
+		for other in group.members {
+			a, b := c.info.params[m], c.info.params[other]
+			same := len(a) == len(b)
+			for i := 0; same && i < len(a); i += 1 {
+				same = identical(a[i].type, b[i].type) && a[i].by_ref == b[i].by_ref
+			}
+			if same {
+				errorf(c, name.pos, "`%s` takes the same types as `%s`, which is in the group too", name.name, other.name.name)
+				continue members
+			}
+		}
+		append(&group.members, m)
 	}
 }
 
@@ -2264,7 +2331,8 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", selector_text(c, call.callee))
 			}
 			if target, is_proc := c.info.calls[call].(^ast.Proc_Decl); is_proc && target.is_func && result_of(c, target) != nil {
-				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", proc_name(c, target))
+				name := proc_name(c, target) if target.foreign_block == nil else selector_text(c, call.callee)
+				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", name)
 			}
 		}
 	case ^ast.Var_Decl:
@@ -4327,6 +4395,9 @@ named_class :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 check_static_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr, class: ^Type) -> bool {
 	name := callee.field
 	m := find_method(class, name.name)
+	if group := class.groups[name.name]; group != nil {
+		return check_group_call(c, call, callee, group)
+	}
 	switch {
 	case m == nil:
 		errorf(c, name.pos, "`%s` has no member `%s`", class.name, name.name)
@@ -4340,6 +4411,191 @@ check_static_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 	}
 	c.info.calls[call] = m
 	return check_arguments(c, call, m)
+}
+
+// How freely a constant in a call to a group takes a parameter's type. Each is tried
+// only if no member fits with the one before (NIDO_DESIGN.md, "Procedure groups").
+Fit :: enum u8 {
+	Usual,  // its usual type, `int` or `f64`
+	Kind,   // any type of its own kind
+	Number, // an integer can also be a decimal
+}
+
+// check_group_call checks a call to a procedure group, and records the member it
+// picks.
+check_group_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr, group: ^Group) -> bool {
+	name := selector_text(c, callee)
+	if in_func(c) && !group.decl.is_func {
+		errorf(c, callee.pos, "`%s` is a `proc`, and a `func` can only call `func`s", name)
+		return false
+	}
+	types, ok := check_argument_values(c, call)
+	if !ok {
+		return false
+	}
+	for fit in Fit {
+		found := make([dynamic]^ast.Proc_Decl, c.allocator)
+		members: for m in group.members {
+			params := c.info.params[m]
+			if len(params) != len(call.args) {
+				continue
+			}
+			for arg, i in call.args {
+				if !argument_fits(c, arg, types[i], params[i], fit) {
+					continue members
+				}
+			}
+			append(&found, m)
+		}
+		switch len(found) {
+		case 0:
+		case 1:
+			c.info.calls[call] = found[0]
+			return assign_arguments(c, call, found[0], types)
+		case:
+			names := make([]string, len(found), c.allocator)
+			for m, i in found {
+				names[i] = fmt.aprintf("`%s`", m.name.name, allocator = c.allocator)
+			}
+			what := "the arguments match"
+			if len(call.args) == 1 {
+				what = strings.concatenate({describe_argument(c, call.args[0], types[0]), " matches"}, c.allocator)
+			}
+			errorf(c, ast.expr_pos(call.args[0]), "%s more than one procedure in `%s`: %s", what, name, list_of_words(c, names, "and"))
+			return false
+		}
+	}
+	report_no_member(c, call, name, group, types)
+	return false
+}
+
+// report_no_member says why no member of a group fits a call: the number of
+// arguments, or else the first that none can take after those before it.
+report_no_member :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, group: ^Group, types: []^Type) {
+	left := make([dynamic]^ast.Proc_Decl, c.allocator)
+	counts: bit_set[0..<64]
+	for m in group.members {
+		n := len(c.info.params[m])
+		if n == len(call.args) {
+			append(&left, m)
+		}
+		counts += {min(n, 63)}
+	}
+	if len(left) == 0 {
+		words := make([dynamic]string, c.allocator)
+		for n in counts {
+			append(&words, fmt.aprintf("%d", n, allocator = c.allocator))
+		}
+		noun := "argument" if counts == {1} else "arguments"
+		pos := call.close if len(call.args) == 0 else ast.expr_pos(call.args[0])
+		errorf(c, pos, "expected %s %s to `%s`, got %s", list_of_words(c, words[:], "or"), noun, name, number_or_none(c, len(call.args)))
+		return
+	}
+	for arg, i in call.args {
+		fitting := make([dynamic]^ast.Proc_Decl, c.allocator)
+		expected := make([dynamic]string, c.allocator)
+		for m in left {
+			param := c.info.params[m][i]
+			if argument_fits(c, arg, types[i], param, max(Fit)) {
+				append(&fitting, m)
+			}
+			word := a_type(c, ref_to(c, param.type) if param.by_ref else param.type)
+			if !slice.contains(expected[:], word) {
+				append(&expected, word)
+			}
+		}
+		if len(fitting) == 0 {
+			errorf(c, ast.expr_pos(arg), "expected %s in a call to `%s`, got %s", list_of_words(c, expected[:], "or"), name, describe_argument(c, arg, types[i]))
+			return
+		}
+		left = fitting
+	}
+}
+
+// list_of_words joins words as in a sentence: "a, b and c".
+list_of_words :: proc(c: ^Checker, words: []string, last: string) -> string {
+	if len(words) == 1 {
+		return words[0]
+	}
+	most := strings.join(words[:len(words) - 1], ", ", c.allocator)
+	return strings.concatenate({most, " ", last, " ", words[len(words) - 1]}, c.allocator)
+}
+
+// describe_argument names an argument for a message about a group: a number as it is
+// written, since it has no type yet, and anything else by its type.
+describe_argument :: proc(c: ^Checker, arg: ast.Expr, t: ^Type) -> string {
+	if _, is_ref := reference(arg); is_ref {
+		return a_type(c, ref_to(c, t))
+	}
+	if value, is_constant := value_of(c.info, arg); is_constant && is_untyped(t) {
+		return fmt.aprintf("`%s`", describe_constant(c, arg, value), allocator = c.allocator)
+	}
+	return describe_value(c, arg, t)
+}
+
+// argument_fits reports whether an argument of type `t` can be passed to a
+// parameter.
+argument_fits :: proc(c: ^Checker, arg: ast.Expr, t: ^Type, param: ^Entity, fit: Fit) -> bool {
+	if _, is_ref := reference(arg); is_ref {
+		return param.by_ref && identical(t, param.type)
+	}
+	if param.by_ref {
+		return t.kind == .Pointer && identical(t.elem, param.type)
+	}
+	return value_fits(c, arg, t, param.type, fit)
+}
+
+value_fits :: proc(c: ^Checker, e: ast.Expr, t, to: ^Type, fit: Fit) -> bool {
+	switch {
+	case t == t_zero:
+		return could_be(c, e, to)
+	case !is_untyped(t):
+		return identical(t, to)
+	}
+	value, is_constant := value_of(c.info, e)
+	if !is_constant {
+		// `a ? 1 : 2` fits what both fit.
+		choices := choices_of(c, e)
+		for choice in choices {
+			if !value_fits(c, choice, type_of(c.info, choice), to, fit) {
+				return false
+			}
+		}
+		return len(choices) > 0
+	}
+	n, is_whole := value.(i128)
+	switch {
+	case !is_whole:
+		return to == t_f64 || fit != .Usual && is_float(to)
+	case fit == .Usual:
+		return to == t_int && fits(t_int, n)
+	case is_float(to):
+		return fit == .Number
+	}
+	return is_integer(to) && fits(to, n)
+}
+
+// could_be reports whether a value with no type of its own, such as `.Red`, could
+// have the type `to`.
+could_be :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> bool {
+	#partial switch n in e {
+	case ^ast.Dot_Name:
+		return to.kind == .Enum && know_values(c, to) && find_enum_value(to, n.name.name) != nil
+	case ^ast.New_Expr:
+		return to.kind == .Pointer
+	case ^ast.Composite_Lit:
+		return can_be_shared(to) || to.kind == .Slice
+	case ^ast.Ternary_Expr:
+		return could_be(c, n.then_value, to) && could_be(c, n.else_value, to)
+	case ^ast.Call_Expr:
+		for arg in n.args { // `min` or `max`
+			if !has_order(to) || !could_be(c, arg, to) {
+				return false
+			}
+		}
+		return true
+	}
+	return to.kind == .Pointer if is_nil(e) else true
 }
 
 // in_func reports whether the code being checked is in a `func`.
@@ -4360,16 +4616,41 @@ check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) ->
 		errorf(c, pos, "expected %s to `%s`, got %s", count_of(c, len(params), "argument"), proc_name(c, d), number_or_none(c, len(call.args)))
 		return false
 	}
+	types, ok := check_argument_values(c, call)
+	return assign_arguments(c, call, d, types) && ok
+}
+
+// reference returns the `&x` an argument is, if it is one.
+reference :: proc(arg: ast.Expr) -> (ref: ^ast.Unary_Expr, is_ref: bool) {
+	ref, is_ref = arg.(^ast.Unary_Expr)
+	return ref, is_ref && ref.op.kind == .And
+}
+
+// check_argument_values checks a call's arguments on their own, and returns their
+// types; for `&x`, that of `x`.
+check_argument_values :: proc(c: ^Checker, call: ^ast.Call_Expr) -> (types: []^Type, ok: bool) {
+	types = make([]^Type, len(call.args), c.allocator)
+	ok = true
+	for arg, i in call.args {
+		ref, is_ref := reference(arg)
+		types[i] = check_value(c, ref.operand if is_ref else arg)
+		ok = ok && types[i] != t_invalid
+	}
+	return
+}
+
+// assign_arguments gives each parameter of the proc its argument, whose types are
+// already worked out.
+assign_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl, types: []^Type) -> bool {
+	params := c.info.params[d]
 	ok := true
 	for arg, i in call.args {
-		param := params[i]
-		ref, is_ref := arg.(^ast.Unary_Expr)
-		is_ref = is_ref && ref.op.kind == .And
+		param, vt := params[i], types[i]
+		ref, is_ref := reference(arg)
 		switch {
 		case param.by_ref && is_ref:
 			// `&x`: a variable that can change, of exactly the parameter's
 			// type.
-			vt := check_value(c, ref.operand)
 			if vt == t_invalid || !check_referable(c, ref.operand) {
 				ok = false
 			} else if !identical(vt, param.type) {
@@ -4378,7 +4659,6 @@ check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) ->
 			}
 		case param.by_ref:
 			// Without a `&`, a `^T`: it already refers to a `T`.
-			vt := check_value(c, arg)
 			if vt.kind == .Pointer && identical(vt.elem, param.type) {
 				break
 			}
@@ -4387,13 +4667,12 @@ check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) ->
 			}
 			ok = false
 		case is_ref:
-			vt := check_value(c, ref.operand)
 			if vt != t_invalid {
 				errorf(c, ref.pos, "expected %s, got %s", a_type(c, param.type), a_type(c, ref_to(c, vt)))
 			}
 			ok = false
 		case:
-			if assign_to(c, arg, check_value(c, arg), param.type) == t_invalid {
+			if assign_to(c, arg, vt, param.type) == t_invalid {
 				ok = false
 			}
 		}
@@ -5212,6 +5491,8 @@ check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 	if class := named_class(c, n.expr); class != nil {
 		if m := find_method(class, n.field.name); m != nil && !is_private_here(c, m.name.name, m.pos) {
 			errorf(c, n.pos, "expected a value, got the proc `%s`", proc_name(c, m))
+		} else if class.groups[n.field.name] != nil {
+			errorf(c, n.pos, "expected a value, got the procedure group `%s`", selector_text(c, n))
 		} else {
 			errorf(c, n.field.pos, "`%s` has no member `%s`", class.name, n.field.name)
 		}
