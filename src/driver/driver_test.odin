@@ -4520,7 +4520,7 @@ kind :: func(s: string) -> int
 	case "" do return 0
 	case "cola", "café"
 		return 1
-	else
+	case else
 		return 2
 	;
 ;
@@ -4591,7 +4591,7 @@ Main :: proc()
 		n += 1
 		switch n
 		case 3 do break
-		else
+		case else
 		;
 	;
 	println(n)
@@ -4621,7 +4621,96 @@ three
 3
 purple
 `)
-	expect_problems(t, {{"a.nido", "import \"p\"\nMain :: proc()\n\tc: p.Color\n\tswitch c\n\tcase .Red\n\t;\n\tswitch c\n\tcase .Red\n\telse\n\t;\n;\n"}, {"p/p.nido", "Color :: enum\n\tRed\n\tblue\n;\n"}}, {
+	expect_problems(t, {{"a.nido", "import \"p\"\nMain :: proc()\n\tc: p.Color\n\tswitch c\n\tcase .Red\n\t;\n\tswitch c\n\tcase .Red\n\tcase else\n\t;\n;\n"}, {"p/p.nido", "Color :: enum\n\tRed\n\tblue\n;\n"}}, {
 		"/a.nido:4:2: error: the `switch` doesn't cover the private values of `p.Color`",
 	})
+}
+
+@(test)
+build_and_run_switch_ranges :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `HP as distinct i16
+calls := 0
+check :: proc(name: string, answer: bool) -> bool
+	calls += 1
+	print(name, "")
+	return answer
+;
+size :: func(n: int) -> string
+	switch n
+	case -10..=-1 do return "negative"
+	case 0 do return "zero"
+	case 1..<5, 7 do return "small"
+	case 5..=6, 8..=2147483647 do return "big"
+	case else do return "?"
+	;
+;
+kind :: func(r: rune) -> string
+	switch r
+	case 'a'..='z', 'A'..='Z', 'é' do return "letter"
+	case '0'..<':' do return "digit"
+	case '😀'..='😎' do return "face"
+	case else
+		return "other"
+	;
+;
+state :: func(hp: int) -> string
+	switch
+	case hp <= 0 do return "dead"
+	case hp < 20, hp == 50 do return "hurt"
+	case else do return "fine"
+	;
+;
+Main :: proc()
+	for n in -11..=9 do print(size(n), "")
+	println()
+	for r in "bZé0:9😀😎😏" do print(kind(r), "")
+	println()
+	println(state(-1), state(5), state(50), state(20))
+	big: u64 = 18446744073709551615
+	switch big
+	case 0..=9223372036854775807 do println("low")
+	case 9223372036854775808..=18446744073709551615 do println("high")
+	;
+	small: i8 = -100
+	switch small
+	case -128..<-50 do println("cold")
+	;
+	switch hp := HP(30), hp
+	case 1..=50
+		println("half", hp)
+	;
+	switch u8(200)
+	case 0..<200 do println("no")
+	case 200..=255 do println("yes")
+	;
+	// Only the conditions up to the first true one run.
+	switch
+	case check("a", false), check("b", true)
+		println("found")
+	case check("c", true) do println("never")
+	;
+	println(calls)
+	for i in 0..<3
+		switch x := i * 10, x
+		case 5..=15 do again
+		;
+		print(i, "")
+	;
+	println()
+	switch
+	case calls > 100 do println("never")
+	;
+;
+`}}, `? negative negative negative negative negative negative negative negative negative negative zero small small small small big big small big big 
+letter letter letter digit other digit face face other 
+dead hurt hurt fine
+high
+cold
+half 30
+yes
+a b found
+2
+0 2 
+`)
 }

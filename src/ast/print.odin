@@ -219,13 +219,28 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 		write_if(b, s)
 	case ^Switch_Stmt:
 		// (switch x (case a b : stmts…) (else : stmts…))
-		strings.write_string(b, "(switch ")
-		write_expr(b, s.value)
+		strings.write_string(b, "(switch")
+		if s.setup != nil {
+			strings.write_byte(b, ' ')
+			write_var_decl(b, s.setup)
+		}
+		if s.value != nil {
+			strings.write_byte(b, ' ')
+			write_expr(b, s.value)
+		}
 		for one in s.cases {
-			strings.write_string(b, " (else" if one.is_else else " (case")
+			strings.write_string(b, " (case else" if one.is_else else " (case")
 			for value in one.values {
 				strings.write_byte(b, ' ')
-				write_expr(b, value)
+				if value.high == nil {
+					write_expr(b, value.low)
+					continue
+				}
+				strings.write_string(b, "(..= " if value.inclusive else "(..< ")
+				write_expr(b, value.low)
+				strings.write_byte(b, ' ')
+				write_expr(b, value.high)
+				strings.write_byte(b, ')')
 			}
 			strings.write_string(b, " :")
 			if one.body != nil {

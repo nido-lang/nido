@@ -1182,39 +1182,81 @@ write_block :: proc(e: ^Emitter, b: ^ast.Block, d: ^ast.Proc_Decl) {
 	}
 }
 
-// write_switch writes a `switch`: the value is worked out once and compared with
-// each constant, which jumps to its case. On an enum without an `else`, whose
-// cases cover every value, the last case needs no comparison.
-write_switch :: proc(e: ^Emitter, s: ^ast.Switch_Stmt, d: ^ast.Proc_Decl) {
-	t := checker.type_of(e.info, s.value)
-	value := new_temp(e, d, "__switch", checker.base_of(t))
-	write_base(e, s.value)
-	if t.kind == .String {
-		call_helper(e, .Str)
+// write_case_value jumps to `label` if the local `value`, of type `t`, is `v` or
+// in the range `v`.
+write_case_value :: proc(e: ^Emitter, v: ast.Case_Value, t: ^checker.Type, value, label: int) {
+	if v.high != nil {
+		// Runes compare as their numbers.
+		write_side :: proc(e: ^Emitter, end: ast.Expr, t: ^checker.Type, value: int) {
+			if t.kind == .Rune {
+				opf(e, +1, "ldloca %d", value)
+				op(e, "call instance int32 " + RUNE + "::get_Value()", 0)
+				number, _ := checker.value_of(e.info, end)
+				opf(e, +1, "ldc.i4 %d", int(number.(rune)))
+				return
+			}
+			opf(e, +1, "ldloc %d", value)
+			write_base(e, end)
+		}
+		un := ".un" if checker.is_unsigned(t) else ""
+		below := new_label(e)
+		write_side(e, v.low, t, value)
+		opf(e, -2, "blt%s L%d", un, below)
+		write_side(e, v.high, t, value)
+		opf(e, -2, "%s%s L%d", "ble" if v.inclusive else "blt", un, label)
+		write_label(e, below)
+		return
 	}
-	opf(e, -1, "stloc %d", value)
+	opf(e, +1, "ldloc %d", value)
+	write_base(e, v.low)
+	#partial switch t.kind {
+	case .String:
+		op(e, "call bool [System.Runtime]System.String::op_Equality(string, string)", -1)
+		opf(e, -1, "brtrue L%d", label)
+	case .Rune:
+		op(e, "call bool " + RUNE + "::op_Equality(" + RUNE + ", " + RUNE + ")", -1)
+		opf(e, -1, "brtrue L%d", label)
+	case:
+		opf(e, -2, "beq L%d", label)
+	}
+}
+
+// write_switch writes a `switch`: the value is worked out once and compared with
+// each constant, which jumps to its case. On an enum without a `case else`, whose
+// cases cover every value, the last case needs no comparison. With no value to
+// switch on, each condition jumps to its case.
+write_switch :: proc(e: ^Emitter, s: ^ast.Switch_Stmt, d: ^ast.Proc_Decl) {
+	if s.setup != nil {
+		write_statement(e, s.setup, d)
+	}
+	is_enum := false
+	value: int
+	if s.value != nil {
+		t := checker.type_of(e.info, s.value)
+		is_enum = t.kind == .Enum
+		value = new_temp(e, d, "__switch", checker.base_of(t))
+		write_base(e, s.value)
+		if t.kind == .String {
+			call_helper(e, .Str)
+		}
+		opf(e, -1, "stloc %d", value)
+	}
 
 	labels := make([]int, len(s.cases), e.allocator)
 	done := new_label(e)
 	otherwise := done
 	for one, i in s.cases {
 		labels[i] = new_label(e)
-		if one.is_else || t.kind == .Enum && i == len(s.cases) - 1 {
+		if one.is_else || is_enum && i == len(s.cases) - 1 {
 			otherwise = labels[i]
 			continue
 		}
 		for v in one.values {
-			opf(e, +1, "ldloc %d", value)
-			write_base(e, v)
-			#partial switch t.kind {
-			case .String:
-				op(e, "call bool [System.Runtime]System.String::op_Equality(string, string)", -1)
+			if s.value == nil {
+				write_expr(e, v.low)
 				opf(e, -1, "brtrue L%d", labels[i])
-			case .Rune:
-				op(e, "call bool " + RUNE + "::op_Equality(" + RUNE + ", " + RUNE + ")", -1)
-				opf(e, -1, "brtrue L%d", labels[i])
-			case:
-				opf(e, -2, "beq L%d", labels[i])
+			} else {
+				write_case_value(e, v, checker.type_of(e.info, s.value), value, labels[i])
 			}
 		}
 	}

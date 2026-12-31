@@ -769,7 +769,7 @@ X wins in 5 moves
 
 Agreed 2026-12-29; the language decisions are in NIDO_DESIGN.md, "Syntax basics" (`switch`, what a `case` holds, `break`) and "Types and memory" ("Enums", and `distinct bool` under "Distinct types").
 
-**In scope:** enums with chosen numbers and number types, `Color.Red` and `.Red`, `zero`, comparisons, `min` and `max`, conversions to and from numbers, printing, methods, `for level in Level`, and enums inside structs, arrays, slices and lists; `switch` on a constant's type with lists and ranges, `else`, `do`, setups, covering every value of an enum, and the form with no value.
+**In scope:** enums with chosen numbers and number types, `Color.Red` and `.Red`, `zero`, comparisons, `min` and `max`, conversions to and from numbers, printing, methods, `for level in Level`, and enums inside structs, arrays, slices and lists; `switch` on a constant's type with lists and ranges, `case else`, `do`, setups, covering every value of an enum, and the form with no value.
 
 **Not in scope:** `fallthrough` (dropped, still reserved) and `distinct bool`, which are errors; distinct types made from an enum; bit sets (a possible future feature); type switches (9a); enums from .NET, which may have no 0, repeated numbers and values without a name (8).
 
@@ -777,7 +777,7 @@ Agreed 2026-12-29; the language decisions are in NIDO_DESIGN.md, "Syntax basics"
 
 1. Enums: declaring them, `Color.Red`, `.Red` where the type is known (both branches of `? :` too, as for constants), `==`, conversions and printing
 2. What else they do: ordering, `min` and `max`, methods, and loops over every value
-3. `switch` on a value: lists of constants, `else`, one-line cases with `do`, covering every value of an enum, `break` and `again`, and `return` in every case
+3. `switch` on a value: lists of constants, `case else`, one-line cases with `do`, covering every value of an enum, `break` and `again`, and `return` in every case
 4. Ranges in a `case`, setups, and the `switch` with no value
 5. The example and the docs
 
@@ -807,7 +807,7 @@ Machine.Press :: proc(button: string)
 			println($"Here is your {button}")
 		case "refund"
 			self.state = .Idle
-		else
+		case else
 			println($"We don't sell {button}")
 		;
 	case .Empty do println("Sold out")
@@ -986,7 +986,7 @@ What the compiler can build so far, and the shortcuts it takes until later stage
 - **Reading a string by position** goes through two helpers, `__char_at` for `s[i]` and `__substring` for `s[1:3]`, which check that each position is in the string. Between the two halves of a character, `__char_at` gives `\uFFFD` and `__substring` cuts them apart. A character isn't stored anywhere as a `rune`, so unlike an element it has no address. The compiler keeps constant strings as UTF-8, and counts them in UTF-16 units to work out the same results.
 - **Strings with values** (`$"{name} has {hp} hp"`) turn each value into the text `println` prints for it, and join the parts with `String.Concat`. The lexer gives their parts as separate tokens, so the parser reads each value as an ordinary expression, and errors in one point at the right place.
 - **Enums** are real .NET enums. `.Red` has no type until its surroundings give it one, exactly as `zero` does (`convert_zero`), which also works for both branches of `? :`. Each value is a constant, kept as its number with the enum as its type. `Color(n)` calls a method written for that enum, `__to_Color`, which checks that one of the values has the number; printing uses .NET's own names. A .NET enum can't have methods, so an enum's are static methods of its package's class, such as `'Level.IsUrgent'`, that take the address of `self`. `for level in Level` is a loop over a slice of the values.
-- **`switch`** works out its value once, into a hidden local, and compares it with each constant in turn, jumping to the case that matches; strings and runes compare with .NET's own `==`. On an enum with no `else` the checker has made sure every value is covered, so the last case is written without a comparison: it is where everything left goes. That also lets a proc end in such a `switch`, since .NET would otherwise see a way past it.
+- **`switch`** works out its value once, into a hidden local, and compares it with each constant in turn, jumping to the case that matches; strings and runes compare with .NET's own `==`, and a range is two comparisons, with runes compared as numbers. The checker keeps every value and range it has seen, to find one covered twice. With no value, each condition is worked out in turn and jumps to its case. On an enum with no `case else` the checker has made sure every value is covered, so the last case is written without a comparison: it is where everything left goes. That also lets a proc end in such a `switch`, since .NET would otherwise see a way past it.
 - **`min` and `max`** work out each value once, in order, and compare each new one with the result so far. Numbers go to .NET's `Math.Min` and `Math.Max`; strings and runes go to small helper methods that order them as `<` does. When every value is a constant, the checker works out the result, so `[max(2, 3)]int` is a valid type.
 - **String literals** are written plainly when they are printable ASCII without `"` or `\`, and otherwise as their UTF-16 bytes (`ldstr bytearray (E9 00)`), so no character can be misread as an escape.
 - The IL references `System.Runtime` and `System.Console` version 10.0.0.0, with .NET's public key token `B0 3F 5F 7F 11 D5 0A 3A`.

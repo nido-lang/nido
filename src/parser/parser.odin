@@ -894,7 +894,7 @@ close_block :: proc(p: ^Parser, b: ^ast.Block, what: string, from: lexer.Pos) ->
 }
 
 // parse_block_body parses a block's statements, from the new line that opens
-// it up to (not including) the `;` or `else` that ends it. Returns nil if
+// it up to (not including) the `;`, `else` or `case` that ends it. Returns nil if
 // the block doesn't start on a new line.
 parse_block_body :: proc(p: ^Parser) -> ^ast.Block {
 	if p.tok.kind != .Newline {
@@ -1149,8 +1149,9 @@ parse_if :: proc(p: ^Parser, in_chain := false, chain := lexer.Pos{}) -> ^ast.If
 	return s
 }
 
-// SwitchStmt = "switch" Expr NL Case { Case } [ "else" CaseBody ] ";" .
-// Case       = "case" ExprList CaseBody .
+// SwitchStmt = "switch" [ [ Setup ] Expr ] NL Case { Case } ";" .
+// Case       = "case" ( CaseValue { "," CaseValue } | "else" ) CaseBody .
+// CaseValue  = Expr [ ( "..<" | "..=" ) Expr ] .
 // CaseBody   = NL { Statement NL } | "do" Statement NL .
 // After an error in the value or in a case's first line, the rest still parses.
 parse_switch :: proc(p: ^Parser) -> ^ast.Switch_Stmt {
@@ -1161,12 +1162,51 @@ parse_switch :: proc(p: ^Parser) -> ^ast.Switch_Stmt {
 		}
 	}
 
+	parse_case_values :: proc(p: ^Parser, values: ^[dynamic]ast.Case_Value) -> bool {
+		for {
+			if p.tok.kind == .Else {
+				error_here(p, "`else` can't share its `case` with other values")
+				return false
+			}
+			value: ast.Case_Value
+			value.low = parse_expr(p)
+			if value.low == nil {
+				return false
+			}
+			if p.tok.kind == .Range_Half || p.tok.kind == .Range_Full {
+				value.inclusive = p.tok.kind == .Range_Full
+				next(p)
+				value.high = parse_expr(p)
+				if value.high == nil {
+					return false
+				}
+			}
+			append(values, value)
+			if p.tok.kind != .Comma {
+				return true
+			}
+			next(p) // ,
+		}
+	}
+
 	s := new_node(p, ast.Switch_Stmt)
 	s.pos = p.tok.pos
 	s.cases = make([dynamic]^ast.Case, p.allocator)
 	next(p) // switch
-	s.value = parse_expr(p)
-	if s.value == nil {
+	broken := false
+	if at_setup(p) {
+		s.setup, s.value = parse_setup(p, "switch")
+		broken = s.setup == nil
+		if !broken && s.value == nil && p.tok.kind == .Newline {
+			error_here(p, fmt.aprintf("expected a value after the setup of `switch`, got %s", describe(p, p.tok), allocator = p.allocator))
+			broken = true
+		}
+	}
+	if !broken && s.value == nil && p.tok.kind != .Newline {
+		s.value = parse_expr(p)
+		broken = s.value == nil
+	}
+	if broken {
 		skip_to_body(p)
 	} else if p.tok.kind != .Newline {
 		error_here(p, fmt.aprintf("expected a new line after the value of `switch`, got %s", describe(p, p.tok), allocator = p.allocator))
@@ -1179,17 +1219,23 @@ parse_switch :: proc(p: ^Parser) -> ^ast.Switch_Stmt {
 	}
 
 	has_else := false
-	for p.tok.kind == .Case || p.tok.kind == .Else {
+	for p.tok.kind == .Case {
 		one := new_node(p, ast.Case)
 		one.pos = p.tok.pos
-		one.is_else = p.tok.kind == .Else
-		one.values = make([dynamic]ast.Expr, p.allocator)
+		one.values = make([dynamic]ast.Case_Value, p.allocator)
 		if has_else {
-			error_here(p, "`else` must be the last case of a `switch`")
+			error_here(p, "`case else` must be the last case of a `switch`")
 		}
-		has_else = has_else || one.is_else
-		next(p) // case or else
-		if !one.is_else && !parse_expr_list(p, &one.values) {
+		next(p) // case
+		if p.tok.kind == .Else {
+			else_pos := p.tok.pos
+			next(p) // else
+			one.is_else, has_else = true, true
+			if p.tok.kind == .Comma {
+				error_at(p, else_pos, "`else` can't share its `case` with other values")
+				skip_to_body(p)
+			}
+		} else if !parse_case_values(p, &one.values) {
 			skip_to_body(p)
 		}
 		append(&s.cases, one)
@@ -1206,14 +1252,14 @@ parse_switch :: proc(p: ^Parser) -> ^ast.Switch_Stmt {
 			} else {
 				skip_statement(p)
 			}
-			if p.tok.kind != .Case && p.tok.kind != .Else && p.tok.kind != .Semicolon {
-				error_here(p, fmt.aprintf("expected `case`, `else` or `;` after a case with `do`, got %s", describe(p, p.tok), allocator = p.allocator))
+			if p.tok.kind != .Case && p.tok.kind != .Semicolon {
+				error_here(p, fmt.aprintf("expected `case` or `;` after a case with `do`, got %s", describe(p, p.tok), allocator = p.allocator))
 				return nil
 			}
 		case .Newline:
 			one.body = parse_block_body(p)
 		case:
-			after := "`else`" if one.is_else else "the values of `case`"
+			after := "`case else`" if one.is_else else "the values of `case`"
 			error_here(p, fmt.aprintf("expected a new line or `do` after %s, got %s", after, describe(p, p.tok), allocator = p.allocator))
 			skip_to_body(p)
 			one.body = parse_block_body(p) if p.tok.kind == .Newline else nil
@@ -1375,20 +1421,21 @@ at_setup :: proc(p: ^Parser) -> bool {
 // the condition is still to be parsed. Returns a nil decl after reporting an
 // error.
 parse_setup :: proc(p: ^Parser, keyword: string) -> (d: ^ast.Var_Decl, next_expr: ast.Expr) {
+	wanted := "value" if keyword == "switch" else "condition"
 	d = parse_var_decl(p)
 	if d == nil {
 		return nil, nil
 	}
 	if len(d.values) == 0 {
 		if p.tok.kind != .Comma {
-			error_here(p, fmt.aprintf("expected `,` and a condition after the setup of `%s`, got %s", keyword, describe(p, p.tok), allocator = p.allocator))
+			error_here(p, fmt.aprintf("expected `,` and a %s after the setup of `%s`, got %s", wanted, keyword, describe(p, p.tok), allocator = p.allocator))
 			return nil, nil
 		}
 		next(p) // ,
 		return d, nil
 	}
 	if len(d.values) == 1 {
-		error_here(p, fmt.aprintf("expected `,` and a condition after the setup of `%s`, got %s", keyword, describe(p, p.tok), allocator = p.allocator))
+		error_here(p, fmt.aprintf("expected `,` and a %s after the setup of `%s`, got %s", wanted, keyword, describe(p, p.tok), allocator = p.allocator))
 		return nil, nil
 	}
 	return d, pop(&d.values)

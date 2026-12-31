@@ -2021,12 +2021,17 @@ is_terminating :: proc(c: ^Checker, stmt: ast.Stmt) -> bool {
 			}
 		}
 	case ^ast.Switch_Stmt:
-		// One on an enum without an `else` covers every value, or it was an error.
+		// One on an enum without a `case else` covers every value, or it was an error.
 		if len(s.cases) == 0 {
 			return false
 		}
-		if t := type_of(c.info, s.value); !s.cases[len(s.cases) - 1].is_else && (t == nil || t.kind != .Enum) {
-			return false
+		if !s.cases[len(s.cases) - 1].is_else {
+			if s.value == nil {
+				return false
+			}
+			if t := type_of(c.info, s.value); t == nil || t.kind != .Enum {
+				return false
+			}
 		}
 		for one in s.cases {
 			if !is_terminating_block(c, one.body) {
@@ -2380,49 +2385,86 @@ check_if :: proc(c: ^Checker, s: ^ast.If_Stmt) {
 	}
 }
 
-// check_switch checks `switch value`. Each case holds constants of the value's
-// type, and no value is in two of them. On an enum, without an `else`, every
-// value must be covered.
+// check_switch checks a `switch`. Each case holds constants of the value's type,
+// or ranges of them, and no value is in two of them. On an enum, without a
+// `case else`, every value must be covered. With no value to switch on, each case
+// holds conditions instead.
 check_switch :: proc(c: ^Checker, s: ^ast.Switch_Stmt) {
+	// (At the procedure's level, as in check_if.)
+	saved := c.scope
+	defer c.scope = saved
+	if s.setup != nil {
+		c.scope = new_scope(c, saved)
+		check_local_decl(c, s.setup)
+	}
+	if s.value == nil {
+		check_conditions(c, s)
+		return
+	}
+
 	t := use_value(c, s.value, check_value(c, s.value))
 	if t != t_invalid && !is_number(t) && t.kind != .String && t.kind != .Rune && t.kind != .Bool && t.kind != .Enum {
 		errorf(c, ast.expr_pos(s.value), "expected a number, a string, a rune, a `bool` or an enum after `switch`, got %s", a_type(c, t))
 		t = t_invalid
 	}
 
+	// A single value has the same `low` and `high`.
 	Covered :: struct {
-		value: Constant,
-		line:  int,
+		low, high: Constant,
+		line:      int,
 	}
 	covered := make([dynamic]Covered, c.allocator)
 	ok, has_else := t != t_invalid, false
 	for one in s.cases {
 		has_else = has_else || one.is_else
 		values: for value in one.values {
-			vt := check_value(c, value)
-			if assign_to(c, value, vt, t) == t_invalid {
+			low, low_ok := check_case_constant(c, value.low, t)
+			high, high_ok := low, low_ok
+			pos := ast.expr_pos(value.low)
+			if value.high != nil {
+				high, high_ok = check_case_constant(c, value.high, t)
+			}
+			if !low_ok || !high_ok {
 				ok = false
 				continue
 			}
-			v, is_constant := value_of(c.info, value)
-			if !is_constant {
-				got := ", got a variable" if entity_of(c.info, value) != nil else ""
-				errorf(c, ast.expr_pos(value), "expected a value known at compile time after `case`%s", got)
-				ok = false
-				continue
-			}
-			for other in covered {
-				if other.value == v {
-					text := describe_constant(c, value, v)
-					if t.kind == .Enum {
-						text = strings.concatenate({".", enum_value_name(t, v.(i128))}, c.allocator)
-					}
-					errorf(c, ast.expr_pos(value), "`%s` is already covered on line %d", text, other.line)
+			if value.high != nil {
+				if !is_integer(t) && t.kind != .Rune {
+					errorf(c, pos, "a range in a `case` can only hold integers or runes, got %s", a_type(c, t))
 					ok = false
-					continue values
+					continue
+				}
+				if constant_less(high, low) || !value.inclusive && high == low {
+					errorf(c, pos, "the range `%s%s%s` is empty", describe_constant(c, value.low, low), "..=" if value.inclusive else "..<", describe_constant(c, value.high, high))
+					ok = false
+					continue
+				}
+				if !value.inclusive {
+					#partial switch v in high {
+					case i128: high = v - 1
+					case rune: high = v - 1
+					}
 				}
 			}
-			append(&covered, Covered{v, ast.expr_pos(value).line})
+			for other in covered {
+				if other.low != low && (constant_less(other.high, low) || constant_less(high, other.low) || t.kind == .Bool) {
+					continue
+				}
+				// The first value they share.
+				shared, text := low, ""
+				if constant_less(low, other.low) {
+					shared = other.low
+				}
+				if t.kind == .Enum {
+					text = strings.concatenate({".", enum_value_name(t, shared.(i128))}, c.allocator)
+				} else {
+					text = describe_constant(c, value.low if shared == low else nil, shared)
+				}
+				errorf(c, pos, "`%s` is already covered on line %d", text, other.line)
+				ok = false
+				continue values
+			}
+			append(&covered, Covered{low, high, pos.line})
 		}
 		check_block(c, one.body)
 	}
@@ -2434,7 +2476,7 @@ check_switch :: proc(c: ^Checker, s: ^ast.Switch_Stmt) {
 	misses_private := false
 	names: for v in t.values {
 		for other in covered {
-			if other.value == v.number {
+			if other.low == v.number {
 				continue names
 			}
 		}
@@ -2463,6 +2505,35 @@ check_switch :: proc(c: ^Checker, s: ^ast.Switch_Stmt) {
 		fmt.sbprintf(&b, " and %d more", len(missing) - SHOWN)
 	}
 	errorf(c, s.pos, "the `switch` doesn't cover %s", strings.to_string(b))
+}
+
+// check_case_constant checks a value in a `case`, or one end of a range there.
+check_case_constant :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> (value: Constant, ok: bool) {
+	if assign_to(c, e, check_value(c, e), t) == t_invalid {
+		return nil, false
+	}
+	value, ok = value_of(c.info, e)
+	if !ok {
+		got := ", got a variable" if entity_of(c.info, e) != nil else ""
+		errorf(c, ast.expr_pos(e), "expected a value known at compile time after `case`%s", got)
+	}
+	return value, ok
+}
+
+// check_conditions checks the cases of a `switch` with no value.
+check_conditions :: proc(c: ^Checker, s: ^ast.Switch_Stmt) {
+	for one in s.cases {
+		for value in one.values {
+			t := check_value(c, value.low)
+			if value.high != nil {
+				check_value(c, value.high)
+				error_at(c, ast.expr_pos(value.low), "expected a `bool` after `case` in a `switch` with no value, got a range")
+			} else if t != t_invalid && t != t_bool {
+				errorf(c, ast.expr_pos(value.low), "expected a `bool` after `case` in a `switch` with no value, got %s", a_type(c, t))
+			}
+		}
+		check_block(c, one.body)
+	}
 }
 
 // check_local_decl checks a declaration inside a proc. The values are

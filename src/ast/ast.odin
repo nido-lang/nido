@@ -194,20 +194,28 @@ Assign_Stmt :: struct {
 	values:  [dynamic]Expr,
 }
 
-// switch value, then its cases, then `;`
+// switch value, or switch alone, then its cases, then `;`
 Switch_Stmt :: struct {
+	setup: ^Var_Decl, // `switch x := f(), x`: scoped to the statement; nil if none
 	pos:   Pos, // `switch`
-	value: Expr,
-	cases: [dynamic]^Case, // `else`, if there is one, comes last
+	value: Expr, // nil if none: then each case holds conditions
+	cases: [dynamic]^Case, // `case else`, if there is one, comes last
 	end:   Pos, // the closing `;`
 }
 
-// case a, b <block>, or `case a, b do` and one statement; or `else`
+// case a, b <block>, or `case a, b do` and one statement; or `case else`
 Case :: struct {
-	pos:     Pos, // `case` or `else`
-	values:  [dynamic]Expr,
-	is_else: bool,
+	pos:     Pos, // `case`
+	values:  [dynamic]Case_Value, // empty for `case else`
+	is_else: bool, // `case else`: anything the other cases don't cover
 	body:    ^Block,
+}
+
+// One value, or a range of them: low ..< high, or low ..= high.
+Case_Value :: struct {
+	low:       Expr, // the value itself, when it isn't a range
+	high:      Expr, // nil when it isn't a range
+	inclusive: bool, // `..=`
 }
 
 // An expression used as a statement. The checker requires it to be a call.
