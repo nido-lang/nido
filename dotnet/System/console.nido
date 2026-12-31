@@ -24,4 +24,23 @@ foreign "System.Console"
 	Console.writeLineI32    :: static proc(value: i32) = "WriteLine"
 	Console.writeLineI64    :: static proc(value: i64) = "WriteLine"
 	Console.writeLineF64    :: static proc(value: f64) = "WriteLine"
+
+	ConsoleColor :: enum
+		Black
+		DarkBlue
+		DarkGreen
+		DarkCyan
+		DarkRed
+		DarkMagenta
+		DarkYellow
+		Gray
+		DarkGray
+		Blue
+		Green
+		Cyan
+		Red
+		Magenta
+		Yellow
+		White
+	;
 ;

@@ -288,7 +288,7 @@ ProcDecl     = [ identifier "." ] identifier "::" ( "proc" | "func" ) [ Signatur
 Results      = Type | "(" Type { "," Type } [ "," ] ")"
              | "(" ParamGroup { "," ParamGroup } [ "," ] ")" .
 Signature    = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
-ForeignDecl  = "foreign" string_lit NL { ( ClassDecl | StaticDecl | GroupDecl | ConstantDecl ) NL } ";" .
+ForeignDecl  = "foreign" string_lit NL { ( ClassDecl | EnumDecl | StaticDecl | GroupDecl | ConstantDecl ) NL } ";" .
 ClassDecl    = identifier "::" "class" [ NL ] ";" .
 GroupDecl    = identifier "." identifier "::" "static" ( "proc" | "func" ) "{" identifier { "," identifier } [ "," ] "}" .
 ConstantDecl = identifier "." identifier "::" Expr .
@@ -403,14 +403,13 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 - The root package must declare `Main`; without it, building is an error.
 - The project's own folders and the .NET bindings (`dotnet:System`) can be imported; `github:` and `core:` paths are errors at the `import`.
-- `ForeignDecl` (milestone 8a) is allowed only in a binding, a folder in Nido's own `dotnet/`, which can hold nothing else but imports. A class with nothing in it can close on its own line: `Math :: class ;`. In a project, `foreign`, `class` and `static` are errors.
+- `ForeignDecl` (milestone 8a) is allowed only in a binding, a folder in Nido's own `dotnet/`, which can hold nothing else but imports. A class with nothing in it can close on its own line: `Math :: class ;`. In a project, `foreign`, `class` and `static` are errors, and so are procedure groups until milestone 10.
 - Because a line starting with `.` continues the line before (see "Newlines"), a block's first line can't start with `.`: it would join the proc's header line. No statement can start with `.`, so this only affects invalid code, but the error then points at the header.
 
 ## Planned sections
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 8a, calling .NET** (`foreign` blocks with classes, static members, procedure groups and constants are done; only bindings can declare groups until milestone 10): `enum` declarations in `foreign` blocks.
 - **Milestone 8b, .NET's own objects:** `struct` declarations and properties in `foreign` blocks, and the `readonly` and `new` modifiers. The forms are in NIDO_DESIGN.md, ".NET bindings".
 - **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup), `x.(T)`, variadic parameters (`..args`), default values (`limit: int = 0`) and named arguments (`limit = 2`).
 - **Milestone 9b, errors:** `or_return`, `or_else` after a call, `try` and `defer`, and `u8"…"` strings.

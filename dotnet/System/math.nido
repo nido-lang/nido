@@ -24,9 +24,19 @@ foreign "System.Runtime"
 	Math.maxI64 :: static func(a, b: i64) -> i64 = "Max"
 	Math.maxF64 :: static func(a, b: f64) -> f64 = "Max"
 
-	// To a whole number, or to some digits after the point. A half goes to the even
-	// neighbor: 2.5 to 2, and 3.5 to 4.
-	Math.Round       :: static func{roundWhole, roundDigits}
-	Math.roundWhole  :: static func(value: f64) -> f64 = "Round"
-	Math.roundDigits :: static func(value: f64, digits: i32) -> f64 = "Round"
+	// To a whole number, or to some digits after the point. Unless the mode says
+	// otherwise, a half goes to the even neighbor: 2.5 to 2, and 3.5 to 4.
+	Math.Round           :: static func{roundWhole, roundWholeMode, roundDigits, roundDigitsMode}
+	Math.roundWhole      :: static func(value: f64) -> f64 = "Round"
+	Math.roundWholeMode  :: static func(value: f64, mode: MidpointRounding) -> f64 = "Round"
+	Math.roundDigits     :: static func(value: f64, digits: i32) -> f64 = "Round"
+	Math.roundDigitsMode :: static func(value: f64, digits: i32, mode: MidpointRounding) -> f64 = "Round"
+
+	MidpointRounding :: enum
+		ToEven
+		AwayFromZero
+		ToZero
+		ToNegativeInfinity
+		ToPositiveInfinity
+	;
 ;

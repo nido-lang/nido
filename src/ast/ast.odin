@@ -111,6 +111,7 @@ Enum_Decl :: struct {
 	type:   Expr, // the number type, or nil if it isn't given
 	values: [dynamic]^Enum_Value,
 	end:    Pos, // the closing `;`
+	foreign_block: ^Foreign_Decl, // the block a .NET enum is in; nil for one of Nido's
 }
 
 // One value of an enum: `Red`, or `Red = 1`.

@@ -5978,7 +5978,7 @@ Main :: proc()
 		"/main.nido:11:23: error: expected an `int`, an `i64` or an `f64` in a call to `System.Math.Abs`, got a `string`",
 		"/main.nido:12:23: error: `zero` matches more than one procedure in `System.Math.Abs`: `absI32`, `absI64` and `absF64`",
 		"/main.nido:13:23: error: expected 1 argument to `System.Math.Abs`, got none",
-		"/main.nido:14:25: error: expected 1 or 2 arguments to `System.Math.Round`, got 3",
+		"/main.nido:14:33: error: expected a `System.MidpointRounding` in a call to `System.Math.Round`, got `3`",
 		"/main.nido:15:26: error: expected an `int` in a call to `System.Math.Max`, got `2.5`",
 		"/main.nido:16:23: error: expected an `int`, an `i64` or an `f64` in a call to `System.Math.Max`, got a `u64`",
 		"/main.nido:17:2: error: `System.Math.Abs` is a `func`, so its result must be used",
@@ -5997,7 +5997,7 @@ Main :: proc()
 		"/main.nido:31:26: error: expected an `int`, an `i64` or an `f64` in a call to `System.Math.Max`, got a `string`",
 		"/main.nido:32:2: error: expected a value, got the procedure group `System.Math.Abs`",
 		"/main.nido:33:25: error: expected an `f64` in a call to `System.Math.Round`, got a `string`",
-		"/main.nido:34:30: error: expected an `int` in a call to `System.Math.Round`, got a `string`",
+		"/main.nido:34:30: error: expected a `System.MidpointRounding` or an `int` in a call to `System.Math.Round`, got a `string`",
 	})
 	expect_problems(t, {{"main.nido", "A :: proc()\n;\nB :: proc{A}\nMain :: proc()\n;\n"}}, {
 		"/main.nido:3:10: error: procedure groups outside Nido's .NET bindings are not supported in this version of Nido",
@@ -6033,4 +6033,108 @@ Main :: proc()
 		"/dotnet/System/m.nido:2:38: error: `System.Int32` has no member `nope`",
 		"/dotnet/System/m.nido:7:8: error: `System.Int32.Go` is already declared",
 	}, own_bindings = true)
+}
+
+@(test)
+build_and_run_dotnet_enums :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "dotnet:System"
+
+Color as System.ConsoleColor
+Theme :: struct
+	text, back: System.ConsoleColor
+	names: map[System.ConsoleColor]string
+;
+name :: func(c: System.ConsoleColor) -> string
+	switch c
+	case .Red, .DarkRed do return "reddish"
+	case .Black do return "black"
+	case else do return "other"
+	;
+;
+Main :: proc()
+	c := System.ConsoleColor.Green
+	println(c, int(c), c == .Green, c < .Red, name(c), name(.DarkRed))
+	odd := System.ConsoleColor(99)
+	n := 77
+	println(odd, System.ConsoleColor(n), int(odd), name(odd), System.ConsoleColor(12))
+	t := Theme{text = .White, back = odd, names = {.Red = "r", odd = "o"}}
+	println(t, [*]Color{.Blue, zero, Color(n)})
+	count := 0
+	for color in System.ConsoleColor do count += int(color)
+	println(count, max(c, .Yellow), min(.Blue, c))
+	println(System.Math.Round(2.5, .AwayFromZero), System.Math.Round(2.5, .ToEven), System.Math.Round(0.125, 2, .AwayFromZero), System.Math.Round(-2.5, 0, .ToZero))
+	mode: System.MidpointRounding
+	println(System.Math.Round(3.5, mode), mode, $"{c} {odd} {System.ConsoleColor(99)}")
+;
+`}}, `Green 10 true true other reddish
+99 77 99 other Red
+Theme{text = .White, back = 99, names = {.Red = "r", 99 = "o"}} [.Blue, .Black, 77]
+120 Yellow Blue
+3 2 0.13 -2
+4 ToEven Green 99 99
+`)
+
+	expect_problems(t, {{"main.nido", `import "dotnet:System"
+Main :: proc()
+	c: System.ConsoleColor = .Purple
+	d := System.ConsoleColor.Red
+	switch d
+	case .Red do println(1)
+	;
+	switch d
+	case .Red do println(1)
+	case System.ConsoleColor.Red do println(1)
+	case System.ConsoleColor(99) do println(1)
+	case System.ConsoleColor(99) do println(1)
+	case else do println(2)
+	;
+	e := System.Math.Round(2.5, .Up)
+	f := System.Math.Round(2.5, .Red)
+	g := System.Math.Round(2.5, zero)
+	h: int = d
+	i := System.ConsoleColor(3000000000)
+	j := System.ConsoleColor("x")
+	k := System.ConsoleColor
+	l := d + 1
+	d.Foo()
+	System.ConsoleColor.Red = .Blue
+	m := System.Math.Round(2.5, 1, System.ConsoleColor.Red)
+;
+`}}, {
+		"/main.nido:3:28: error: `System.ConsoleColor` has no value `Purple`",
+		"/main.nido:5:2: error: a `switch` on the .NET enum `System.ConsoleColor` must have a `case else`",
+		"/main.nido:10:7: error: `.Red` is already covered on line 9",
+		"/main.nido:12:7: error: `System.ConsoleColor(99)` is already covered on line 11",
+		"/main.nido:15:30: error: expected a `System.MidpointRounding` or an `int` in a call to `System.Math.Round`, got `.Up`",
+		"/main.nido:16:30: error: expected a `System.MidpointRounding` or an `int` in a call to `System.Math.Round`, got `.Red`",
+		"/main.nido:17:25: error: the arguments match more than one procedure in `System.Math.Round`: `roundWholeMode` and `roundDigits`",
+		"/main.nido:18:11: error: expected an `int`, got a `System.ConsoleColor`",
+		"/main.nido:19:27: error: `3000000000` doesn't fit in `System.ConsoleColor`",
+		"/main.nido:20:27: error: expected an integer to convert to `System.ConsoleColor`, got a `string`",
+		"/main.nido:21:7: error: expected a value, got the type `System.ConsoleColor`",
+		"/main.nido:22:7: error: expected a number on the left of `+`, got a `System.ConsoleColor`",
+		"/main.nido:23:4: error: `System.ConsoleColor` has no method `Foo`",
+		"/main.nido:24:2: error: expected a variable on the left of `=`",
+		"/main.nido:25:33: error: expected a `System.MidpointRounding` in a call to `System.Math.Round`, got a `System.ConsoleColor`",
+	})
+	// One with no 0, a number two names share, and another number type.
+	expect_output(t, {{"main.nido", "import \"dotnet:System.IO\"\nimport \"dotnet:System\"\nMain :: proc()\n\tm: IO.FileMode\n\tprintln(m, IO.FileMode.Open, int(IO.FileMode.Append), m == zero)\n\tprintln(System.TypeCode.Int32, u8(IO.Odd.Two), IO.Odd.Two == .Pair)\n;\n"}, {"dotnet/System.IO/io.nido", `foreign "System.Runtime"
+	FileMode :: enum
+		CreateNew = 1
+		Create
+		Open
+		Append = 6
+	;
+	Odd :: enum u8
+		Two = 2
+		Pair = 2
+	;
+;
+`}, {"dotnet/System/t.nido", `foreign "System.Runtime"
+	TypeCode :: enum
+		Int32 = 9
+	;
+;
+`}}, "0 Open 6 true\nInt32 2 true\n", own_bindings = true)
 }

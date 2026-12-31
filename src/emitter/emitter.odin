@@ -109,7 +109,7 @@ Helper :: enum u8 {
 	Runes, Runes_Text,                  // a string's characters as a `[]rune`, and the string they make
 	Min_String, Max_String,             // the smaller and the larger of two strings, as `<` orders them
 	Min_Rune, Max_Rune,                 // and of two runes
-	Dot,                                // a `.` before a name
+	Dot,                                // a `.` before a name, but not before the number of a .NET enum's value without one
 	Rune_Value, Rune_Text, Rune_Quote,  // a rune as a number, as text, and in quotes inside a printed struct
 }
 
@@ -392,8 +392,11 @@ class_at :: proc(e: ^Emitter, pos: lexer.Pos) -> string {
 }
 
 // type_name is a struct's, enum's or distinct type's full name in IL:
-// `'Game'.'Combat'.'Player'`.
+// `'Game'.'Combat'.'Player'`, or `[System.Console]System.'ConsoleColor'`.
 type_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	if checker.is_dotnet_enum(t) {
+		return fmt.aprintf("[%s]%s.'%s'", foreign_text(t.enum_decl.foreign_block.assembly, e.allocator), checker.package_of(e.info, t.pos).namespace, t.declared, allocator = e.allocator)
+	}
 	return fmt.aprintf("%s.'%s'", class_at(e, t.pos), t.declared, allocator = e.allocator)
 }
 
@@ -3159,6 +3162,10 @@ write_conversion :: proc(e: ^Emitter, from, to: ^checker.Type) {
 		write_conversion(e, from.elem, to)
 		return
 	}
+	if checker.is_dotnet_enum(to) {
+		write_conversion(e, from, to.elem) // it takes any number
+		return
+	}
 	if to.kind == .Enum {
 		unsigned := checker.is_unsigned(from)
 		op(e, "conv.u8" if unsigned else "conv.i8", 0)
@@ -5661,7 +5668,7 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		fmt.sbprintf(b, "    ldc.i4 0\n    %s L0\n    ldarg.0\n    ret\n  L0:\n    ldarg.1\n    ret\n  }}\n", "bgt" if is_min else "blt")
 
 	case .Dot:
-		strings.write_string(b, "  .method assembly static string '__dot'(string name) cil managed\n  {\n    .maxstack 8\n    ldstr \".\"\n    ldarg.0\n    call string [System.Runtime]System.String::Concat(string, string)\n    ret\n  }\n")
+		strings.write_string(b, "  .method assembly static string '__dot'(string name) cil managed\n  {\n    .maxstack 8\n    ldarg.0\n    ldc.i4 0\n    callvirt instance char [System.Runtime]System.String::get_Chars(int32)\n    ldc.i4 65\n    bge L0\n    ldarg.0\n    ret\n  L0:\n    ldstr \".\"\n    ldarg.0\n    call string [System.Runtime]System.String::Concat(string, string)\n    ret\n  }\n")
 
 	case .Char_At:
 		// The index was 64 bits without a sign if `is_u64`, which matters only

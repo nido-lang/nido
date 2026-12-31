@@ -533,7 +533,7 @@ parse_type_name :: proc(p: ^Parser) -> ast.Expr {
 	return sel
 }
 
-// ForeignDecl = "foreign" string_lit NL { ( ClassDecl | StaticDecl | GroupDecl | ConstantDecl ) NL } ";" .
+// ForeignDecl = "foreign" string_lit NL { ( ClassDecl | EnumDecl | StaticDecl | GroupDecl | ConstantDecl ) NL } ";" .
 // ClassDecl   = identifier "::" "class" [ NL ] ";" .
 // Returns nil after reporting an error in the header. A broken declaration is
 // reported and skipped, and the rest of the block still parses.
@@ -573,11 +573,19 @@ parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 		error_here(p, fmt.aprintf("expected a declaration, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
+	if peek_kind(p, 1) == .Double_Colon && peek_kind(p, 2) == .Enum {
+		d := parse_enum_decl(p)
+		if d == nil {
+			return nil
+		}
+		d.foreign_block = block
+		return d
+	}
 	pos := p.tok.pos
 	name := parse_ident(p)
 	if p.tok.kind == .Double_Colon {
 		next(p) // ::
-		if !expect(p, .Class, "`class`") {
+		if !expect(p, .Class, "`class` or `enum`") {
 			return nil
 		}
 		d := new_node(p, ast.Class_Decl)

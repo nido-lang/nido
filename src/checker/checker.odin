@@ -94,6 +94,12 @@ Group :: struct {
 	members: [dynamic]^ast.Proc_Decl,
 }
 
+// is_dotnet_enum reports whether a type is an enum of .NET's. Unlike one of Nido's, it
+// can hold a number that none of its values has.
+is_dotnet_enum :: proc(t: ^Type) -> bool {
+	return t.kind == .Enum && t.enum_decl.foreign_block != nil
+}
+
 // find_enum_value returns an enum's value by name, or nil.
 find_enum_value :: proc(t: ^Type, name: string) -> ^Enum_Value {
 	for &v in t.values {
@@ -1468,7 +1474,8 @@ know_values :: proc(c: ^Checker, t: ^Type) -> bool {
 
 // resolve_values works out an enum's number type and the number of each value: the
 // one given, or one more than the value before. Every number is different, and the
-// first is 0, so that an unset variable holds the first value.
+// first is 0, so that an unset variable holds the first value. An enum of .NET's can
+// do without either.
 resolve_values :: proc(c: ^Checker, t: ^Type) {
 	ok := true
 	if t.enum_decl.type != nil {
@@ -1514,7 +1521,7 @@ resolve_values :: proc(c: ^Checker, t: ^Type) {
 			ok = false
 			continue
 		}
-		if other := enum_value_name(t, next); other != "" {
+		if other := enum_value_name(t, next); other != "" && !is_dotnet_enum(t) {
 			errorf(c, name.pos, "`%s` and `%s` are both %d", other, name.name, next)
 			ok = false
 		}
@@ -1525,7 +1532,7 @@ resolve_values :: proc(c: ^Checker, t: ^Type) {
 	case !ok:
 	case len(t.values) == 0:
 		errorf(c, t.pos, "`%s` has no values", t.name)
-	case t.values[0].number != 0:
+	case t.values[0].number != 0 && !is_dotnet_enum(t):
 		errorf(c, t.values[0].pos, "expected the first value of `%s` to be 0, got %d", t.name, t.values[0].number)
 	}
 }
@@ -2697,6 +2704,10 @@ check_switch :: proc(c: ^Checker, s: ^ast.Switch_Stmt) {
 		check_block(c, one.body)
 	}
 	if !ok || has_else || t.kind != .Enum {
+		return
+	}
+	if is_dotnet_enum(t) {
+		errorf(c, s.pos, "a `switch` on the .NET enum `%s` must have a `case else`", t.name)
 		return
 	}
 
@@ -5273,7 +5284,10 @@ check_text :: proc(c: ^Checker, n: ^ast.Text_Expr) -> ^Type {
 // decimal.
 constant_text :: proc(value: Constant, t: ^Type, allocator := context.allocator) -> string {
 	if t.kind == .Enum {
-		return enum_value_name(t, value.(i128))
+		if name := enum_value_name(t, value.(i128)); name != "" {
+			return name
+		}
+		return fmt.aprintf("%d", value.(i128), allocator = allocator)
 	}
 	switch v in value {
 	case i128:   return fmt.aprintf("%d", v, allocator = allocator)
@@ -5477,7 +5491,10 @@ check_map_elems :: proc(c: ^Checker, lit: ^ast.Composite_Lit, t: ^Type) -> ^Type
 // `.Red` for an enum's value, and a string in quotes.
 describe_key :: proc(c: ^Checker, e: ast.Expr, value: Constant, t: ^Type) -> string {
 	if t.kind == .Enum {
-		return strings.concatenate({".", enum_value_name(t, value.(i128))}, c.allocator)
+		if name := enum_value_name(t, value.(i128)); name != "" {
+			return strings.concatenate({".", name}, c.allocator)
+		}
+		return fmt.aprintf("%s(%d)", t.name, value.(i128), allocator = c.allocator)
 	}
 	if _, is_lit := e.(^ast.Basic_Lit); !is_lit && t.kind == .String {
 		return fmt.aprintf("%q", value.(string), allocator = c.allocator)
@@ -5662,7 +5679,13 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 			return t_invalid
 		}
 		if v, is_constant := value_of(c.info, arg); is_constant {
-			if enum_value_name(to, v.(i128)) == "" {
+			if is_dotnet_enum(to) {
+				// Any number that fits.
+				if from != to && !fits(to.elem, v.(i128)) {
+					errorf(c, ast.expr_pos(arg), "`%d` doesn't fit in `%s`", v.(i128), name)
+					return t_invalid
+				}
+			} else if enum_value_name(to, v.(i128)) == "" {
 				if len(to.values) < len(to.enum_decl.values) {
 					return t_invalid // one of its values was reported
 				}
