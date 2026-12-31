@@ -136,3 +136,31 @@ loads_packages_in_import_order :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+loads_dotnet_bindings :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	parent := make_folder(t, {})
+	defer os.remove_all(parent)
+	dir, root := join(parent, "game"), join(parent, "nido")
+	for f in ([][2]string{
+		{"game/main.nido", "import \"dotnet:System.Text\"\nimport \"dotnet:System.Text\"\n"},
+		{"nido/dotnet/System.Text/text.nido", ""},
+	}) {
+		path := join(parent, f[0])
+		os.make_directory_all(path[:strings.last_index_byte(path, '/')])
+		testing.expect(t, os.write_entire_file(path, f[1]) == nil, "write file")
+	}
+	program, diags := load(dir, nido_root = root)
+	testing.expectf(t, len(diags) == 0, "unexpected: %v", diags[:])
+	if testing.expectf(t, len(program.packages) == 2, "got %d packages", len(program.packages)) {
+		p := program.packages[0]
+		testing.expectf(t, p.path == "dotnet:System.Text" && p.name == "Text" && p.namespace == "System.Text", "got %q, %q, %q", p.path, p.name, p.namespace)
+	}
+
+	_, diags = load(dir, nido_root = dir)
+	want := strings.concatenate({"can't find Nido's .NET bindings: there is no folder `", dir, "/dotnet`"})
+	testing.expectf(t, len(diags) == 2 && diags[0].message == want, "got %v", diags[:])
+}

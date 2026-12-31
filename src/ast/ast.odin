@@ -23,6 +23,7 @@ Package :: struct {
 	name:     string, // the folder's name, which code uses: "effects"
 	compiled: string, // its class and namespace in .NET: "Game.Combat.Effects"; the root's is the program's name
 	files:    []^File,
+	namespace: string, // the .NET namespace a binding is for, such as "System"; "" for a package of the project
 }
 
 // import [alias] "path"
@@ -40,6 +41,38 @@ Decl :: union {
 	^Struct_Decl,
 	^Enum_Decl,
 	^Alias_Decl,
+	^Foreign_Decl,
+	^Class_Decl,
+}
+
+// decl_pos is where a declaration starts.
+decl_pos :: proc(decl: Decl) -> Pos {
+	switch d in decl {
+	case ^Proc_Decl:    return d.pos
+	case ^Var_Decl:     return d.pos
+	case ^Struct_Decl:  return d.pos
+	case ^Enum_Decl:    return d.pos
+	case ^Alias_Decl:   return d.pos
+	case ^Foreign_Decl: return d.pos
+	case ^Class_Decl:   return d.pos
+	}
+	return {}
+}
+
+// foreign "Assembly", then declarations of what that .NET assembly has, then `;`.
+// Only bindings have them.
+Foreign_Decl :: struct {
+	pos:      Pos, // `foreign`
+	assembly: ^Basic_Lit,
+	decls:    [dynamic]Decl,
+	end:      Pos, // the closing `;`
+}
+
+// Name :: class, then `;`: a .NET class, in a `foreign` block.
+Class_Decl :: struct {
+	pos:  Pos, // the name
+	name: ^Ident,
+	end:  Pos, // the closing `;`
 }
 
 // Name as Type: a second name for an existing type, or with `distinct`,
@@ -93,6 +126,10 @@ Proc_Decl :: struct {
 	results: [dynamic]^Param, // the result types as written (`name` is nil); empty if none are written
 	body:   ^Block, // nil for an `=>` body
 	arrow:  Expr,   // the expression after `=>`; nil for a block body
+
+	// A member of a .NET type, which has no body: `static proc() = "WriteLine"`.
+	foreign_block: ^Foreign_Decl, // the block it is in; nil for a proc of Nido's
+	foreign_name:  ^Basic_Lit,    // its .NET name; nil if that is `name`
 }
 
 // One parameter, or one result. Grouped names (`a, b: int`) become one Param

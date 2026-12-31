@@ -211,10 +211,15 @@ parse_source_file :: proc(p: ^Parser) -> ^ast.File {
 
 // --- Declarations -----------------------------------------------------------
 
-// TopLevelDecl = ProcDecl | StructDecl | EnumDecl | AliasDecl | VarDecl .
+// TopLevelDecl = ProcDecl | StructDecl | EnumDecl | AliasDecl | VarDecl | ForeignDecl .
 // Returns nil after reporting an error.
 parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 	#partial switch p.tok.kind {
+	case .Foreign:
+		if d := parse_foreign_decl(p); d != nil {
+			return d
+		}
+		return nil
 	case .Const:
 		if d := parse_var_decl(p); d != nil {
 			return d
@@ -247,6 +252,12 @@ parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 				if d := parse_proc_decl(p); d != nil {
 					return d
 				}
+				return nil
+			}
+			if peek_kind(p, 2) == .Class {
+				next(p) // the name
+				next(p) // ::
+				error_here(p, "`class` is allowed only in Nido's .NET bindings")
 				return nil
 			}
 			if peek_kind(p, 2) == .Struct {
@@ -522,6 +533,95 @@ parse_type_name :: proc(p: ^Parser) -> ast.Expr {
 	return sel
 }
 
+// ForeignDecl = "foreign" string_lit NL { ( ClassDecl | StaticDecl ) NL } ";" .
+// ClassDecl   = identifier "::" "class" [ NL ] ";" .
+// Returns nil after reporting an error in the header. A broken declaration is
+// reported and skipped, and the rest of the block still parses.
+parse_foreign_decl :: proc(p: ^Parser) -> ^ast.Foreign_Decl {
+	d := new_node(p, ast.Foreign_Decl)
+	d.pos = p.tok.pos
+	d.decls = make([dynamic]ast.Decl, p.allocator)
+	next(p) // foreign
+	if p.tok.kind != .String {
+		error_here(p, fmt.aprintf("expected the name of an assembly in quotes after `foreign`, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	d.assembly = parse_basic_lit(p)
+	expect_line_end(p, "the name of the assembly")
+	for p.tok.kind != .Semicolon && p.tok.kind != .EOF {
+		if inner := parse_foreign_member(p, d); inner != nil {
+			append(&d.decls, inner)
+			expect_line_end(p, "the declaration", in_block = true)
+		} else {
+			skip_statement(p)
+		}
+	}
+	if p.tok.kind != .Semicolon {
+		error_here(p, fmt.aprintf("expected `;` to close the `foreign` block from line %d, got %s", d.pos.line, describe(p, p.tok), allocator = p.allocator))
+		return d
+	}
+	d.end = p.tok.pos
+	next(p) // ;
+	return d
+}
+
+// StaticDecl = identifier "." identifier "::" "static" ( "proc" | "func" ) [ Signature ] [ "->" Results ] [ "=" string_lit ] .
+parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
+	if p.tok.kind != .Ident {
+		error_here(p, fmt.aprintf("expected a declaration, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	pos := p.tok.pos
+	name := parse_ident(p)
+	if p.tok.kind == .Double_Colon {
+		next(p) // ::
+		if !expect(p, .Class, "`class`") {
+			return nil
+		}
+		d := new_node(p, ast.Class_Decl)
+		d.pos, d.name = pos, name
+		if p.tok.kind != .Semicolon { // `Math :: class ;` has nothing in it
+			expect_line_end(p, "`class`")
+		}
+		if p.tok.kind != .Semicolon {
+			error_here(p, fmt.aprintf("expected `;` to close the class `%s` from line %d, got %s", name.name, pos.line, describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+		d.end = p.tok.pos
+		next(p) // ;
+		return d
+	}
+	if !expect(p, .Period, "`.` or `::`") {
+		return nil
+	}
+	if p.tok.kind != .Ident {
+		error_here(p, fmt.aprintf("expected a member's name after `%s.`, got %s", name.name, describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	d := new_node(p, ast.Proc_Decl)
+	d.pos, d.receiver, d.foreign_block = pos, name, block
+	d.name = parse_ident(p)
+	if !expect(p, .Double_Colon, "`::`") || !expect(p, .Static, "`static`") {
+		return nil
+	}
+	if p.tok.kind != .Proc && p.tok.kind != .Func {
+		error_here(p, fmt.aprintf("expected `proc` or `func` after `static`, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	if parse_signature(p, d) == .Failed {
+		return nil
+	}
+	if p.tok.kind == .Eq {
+		next(p) // =
+		if p.tok.kind != .String {
+			error_here(p, fmt.aprintf("expected a .NET name in quotes after `=`, got %s", describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+		d.foreign_name = parse_basic_lit(p)
+	}
+	return d
+}
+
 // MethodDecl = identifier "." identifier "::" ( "proc" | "func" ) … , as ProcDecl.
 // Returns nil after reporting an error in the header.
 parse_method_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
@@ -541,6 +641,10 @@ parse_method_decl :: proc(p: ^Parser) -> ^ast.Proc_Decl {
 	if kind := peek_kind(p, 2); kind != .Proc && kind != .Func {
 		next(p)
 		next(p)
+		if kind == .Static {
+			error_here(p, "`static` is allowed only in Nido's .NET bindings")
+			return nil
+		}
 		error_here(p, fmt.aprintf("expected `proc` or `func` after `%s.%s ::`, got %s", receiver.name, name, describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
@@ -566,38 +670,9 @@ parse_proc_decl :: proc(p: ^Parser, receiver: ^ast.Ident = nil, receiver_pos := 
 	if !expect(p, .Double_Colon, "`::`") {
 		return nil
 	}
-	d.is_func = p.tok.kind == .Func
-	next(p) // proc or func
-	// With no parameters and an `=>` body, the `()` may be left out:
-	// `Owner :: func -> string => self.owner`. A block body always has it.
-	no_parens := false
-	#partial switch p.tok.kind {
-	case .Open_Paren:
-		if !parse_params(p, d) {
-			return nil
-		}
-	case .Arrow, .Fat_Arrow:
-		d.params = make([dynamic]^ast.Param, p.allocator)
-		no_parens = true
-	case:
-		error_here(p, fmt.aprintf("expected `(`, `->` or `=>` after `%s`, got %s", "func" if d.is_func else "proc", describe(p, p.tok), allocator = p.allocator))
+	parens := parse_signature(p, d)
+	if parens == .Failed {
 		return nil
-	}
-	d.results = make([dynamic]^ast.Param, p.allocator)
-	if p.tok.kind == .Arrow {
-		next(p) // ->
-		if p.tok.kind == .Open_Paren {
-			if !parse_results(p, d) {
-				return nil
-			}
-		} else {
-			r := new_node(p, ast.Param)
-			r.type = parse_type(p)
-			if r.type == nil {
-				return nil
-			}
-			append(&d.results, r)
-		}
 	}
 	if p.tok.kind == .Fat_Arrow {
 		next(p) // =>
@@ -612,7 +687,7 @@ parse_proc_decl :: proc(p: ^Parser, receiver: ^ast.Ident = nil, receiver_pos := 
 	if receiver != nil {
 		full_name = fmt.aprintf("%s.%s", receiver.name, d.name.name, allocator = p.allocator)
 	}
-	if no_parens {
+	if parens == .Left_Out {
 		error_here(p, fmt.aprintf("`%s` has no `()`, so its body must start with `=>`", full_name, allocator = p.allocator))
 		return nil
 	}
@@ -621,6 +696,45 @@ parse_proc_decl :: proc(p: ^Parser, receiver: ^ast.Ident = nil, receiver_pos := 
 		return nil
 	}
 	return d
+}
+
+// parse_signature parses `proc` or `func`, the parameters and the results. The
+// `()` can be left out if there are no parameters.
+parse_signature :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> (parens: enum u8 {Failed, Given, Left_Out}) {
+	d.is_func = p.tok.kind == .Func
+	next(p) // proc or func
+	// With no parameters and an `=>` body, the `()` may be left out:
+	// `Owner :: func -> string => self.owner`. A block body always has it.
+	parens = .Given
+	#partial switch p.tok.kind {
+	case .Open_Paren:
+		if !parse_params(p, d) {
+			return .Failed
+		}
+	case .Arrow, .Fat_Arrow:
+		d.params = make([dynamic]^ast.Param, p.allocator)
+		parens = .Left_Out
+	case:
+		error_here(p, fmt.aprintf("expected `(`, `->` or `=>` after `%s`, got %s", "func" if d.is_func else "proc", describe(p, p.tok), allocator = p.allocator))
+		return .Failed
+	}
+	d.results = make([dynamic]^ast.Param, p.allocator)
+	if p.tok.kind == .Arrow {
+		next(p) // ->
+		if p.tok.kind == .Open_Paren {
+			if !parse_results(p, d) {
+				return .Failed
+			}
+		} else {
+			r := new_node(p, ast.Param)
+			r.type = parse_type(p)
+			if r.type == nil {
+				return .Failed
+			}
+			append(&d.results, r)
+		}
+	}
+	return parens
 }
 
 // StructDecl = identifier "::" "struct" NL { FieldGroup NL } ";" .

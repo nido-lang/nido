@@ -40,6 +40,7 @@ Type_Kind :: enum u8 {
 	Zero, // `zero` before its surroundings give it a type; it has none of its own
 	Tuple, // the results of a proc with several, such as `(int, string)`
 	Struct,
+	Class,   // a .NET class, used so far only for its static members
 	Pointer, // `^T`, a reference to a `T` in a box on the heap
 	Slice,   // `[]T`, a view of some elements
 	List,    // `[*]T`, any number of elements, a value that owns them
@@ -825,7 +826,19 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 
 	decls := make([dynamic]ast.Decl, c.allocator)
 	for file in pkg.files {
-		append(&decls, ..file.decls[:])
+		for decl in file.decls {
+			block, is_foreign := decl.(^ast.Foreign_Decl)
+			switch {
+			case !is_foreign && pkg.namespace == "":
+				append(&decls, decl)
+			case is_foreign && pkg.namespace != "":
+				append(&decls, ..block.decls[:])
+			case is_foreign:
+				error_at(c, block.pos, "`foreign` blocks are allowed only in Nido's .NET bindings")
+			case:
+				error_at(c, ast.decl_pos(decl), "a .NET binding can only hold `foreign` blocks and imports of other bindings")
+			}
+		}
 	}
 	collect_top_level(c, decls[:])
 	for file in pkg.files {
@@ -1020,7 +1033,7 @@ check_imports :: proc(c: ^Checker, file: ^ast.File) {
 			}
 		}
 		if imported == nil {
-			error_at(c, imp.pos, "only the project's own folders can be imported in this version of Nido")
+			error_at(c, imp.pos, "only the project's own folders and .NET bindings can be imported in this version of Nido")
 			continue
 		}
 
@@ -1061,6 +1074,18 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 			}
 			e := new_entity(c, .Proc, d.name.name, d.pos, nil)
 			e.proc_decl = d
+			e.pkg = c.pkg
+			declare(c, c.package_scope, e)
+		case ^ast.Foreign_Decl:
+			// What is in it was added to `decls`.
+		case ^ast.Class_Decl:
+			t := new(Type, c.allocator)
+			t.kind = .Class
+			t.declared = d.name.name
+			t.name = strings.concatenate({c.pkg.name, ".", t.declared}, c.allocator) // only other packages show it
+			t.pos = d.pos
+			t.methods = make([dynamic]^ast.Proc_Decl, c.allocator)
+			e := new_entity(c, .Type, d.name.name, d.pos, t)
 			e.pkg = c.pkg
 			declare(c, c.package_scope, e)
 		case ^ast.Struct_Decl:
@@ -1176,7 +1201,12 @@ collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		}
 		return
 	}
-	if entity.type.kind != .Struct && entity.type.kind != .Enum && entity.type.original == nil {
+	if d.foreign_block != nil {
+		if entity.type.kind != .Class {
+			errorf(c, d.receiver.pos, "expected a class before `.%s`, got %s", d.name.name, describe_entity(c, entity))
+			return
+		}
+	} else if entity.type.kind != .Struct && entity.type.kind != .Enum && entity.type.original == nil {
 		errorf(c, d.receiver.pos, "expected a struct type before `.%s`, got %s", d.name.name, describe_entity(c, entity))
 		return
 	}
@@ -1866,6 +1896,9 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 			ok = ok && elems[i] != t_invalid
 		}
 		c.info.results[d] = new_tuple(c, elems) if ok else t_invalid
+		if d.foreign_block != nil && ok && !(len(elems) == 2 && elems[0] == t_string && elems[1] == t_bool) {
+			error_at(c, ast.expr_pos(d.results[0].type), "a member of a .NET type has one result, or a `string` and a `bool`")
+		}
 	}
 }
 
@@ -2808,7 +2841,16 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	if entity.alias != nil {
 		resolve_alias(c, entity)
 	}
+	if entity.type.kind == .Class {
+		report_class(c, e, entity.type)
+		return t_invalid
+	}
 	return entity.type
+}
+
+// report_class reports the use of a .NET class for anything but its static members.
+report_class :: proc(c: ^Checker, e: ast.Expr, t: ^Type) {
+	errorf(c, ast.expr_pos(e), "`%s` is a .NET class, and values of .NET classes are not supported in this version of Nido", t.name)
 }
 
 // report_no_package reports something other than a name where a type's name
@@ -4111,6 +4153,9 @@ slice_inside :: proc(c: ^Checker, t: ^Type) -> ^Type {
 // the value, so the value must be a variable that can change, or a field of
 // one.
 check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr) -> bool {
+	if class := named_class(c, callee.expr); class != nil {
+		return check_static_call(c, call, callee, class)
+	}
 	t := check_value(c, callee.expr)
 	if t == t_invalid {
 		return false
@@ -4171,6 +4216,37 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 	}
 	c.info.calls[call] = m
 	add_use(c, {node = m})
+	return check_arguments(c, call, m)
+}
+
+// named_class returns the .NET class an expression names, such as `System.Console`,
+// or nil if it is anything else.
+named_class :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
+	entity, _ := find_name(c, e)
+	if entity == nil || entity.kind != .Type || entity.type == nil || entity.type.kind != .Class {
+		return nil
+	}
+	resolve_name(c, e)
+	return entity.type
+}
+
+// check_static_call checks a call to a static member of a .NET class:
+// `System.Console.ReadLine()`.
+check_static_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr, class: ^Type) -> bool {
+	name := callee.field
+	m := find_method(class, name.name)
+	switch {
+	case m == nil:
+		errorf(c, name.pos, "`%s` has no member `%s`", class.name, name.name)
+		return false
+	case is_private_here(c, name.name, m.pos):
+		report_private(c, name.pos, name.name, package_of(c.info, m.pos))
+		return false
+	case in_func(c) && !m.is_func:
+		errorf(c, callee.pos, "`%s` is a `proc`, and a `func` can only call `func`s", proc_name(c, m))
+		return false
+	}
+	c.info.calls[call] = m
 	return check_arguments(c, call, m)
 }
 
@@ -4640,9 +4716,7 @@ call_name :: proc(c: ^Checker, e: ast.Expr) -> string {
 	case ^ast.Ident:
 		return callee.name
 	case ^ast.Selector_Expr:
-		if pkg, is_ident := callee.expr.(^ast.Ident); is_ident {
-			return strings.concatenate({pkg.name, ".", callee.field.name}, c.allocator)
-		}
+		return selector_text(c, callee)
 	}
 	return ""
 }
@@ -4689,6 +4763,10 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 			entity, _ := resolve_name(c, n.callee)
 			if entity == nil {
 				return t_invalid // private to its package
+			}
+			if entity.type.kind == .Class {
+				report_class(c, n.callee, entity.type)
+				return t_invalid
 			}
 			return check_conversion(c, n, selector_text(c, n.callee), entity.type)
 		}
@@ -5039,6 +5117,14 @@ describe_key :: proc(c: ^Checker, e: ast.Expr, value: Constant, t: ^Type) -> str
 // check_field checks `x.Name`, a field of a struct value, and returns its
 // type.
 check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
+	if class := named_class(c, n.expr); class != nil {
+		if m := find_method(class, n.field.name); m != nil && !is_private_here(c, m.name.name, m.pos) {
+			errorf(c, n.pos, "expected a value, got the proc `%s`", proc_name(c, m))
+		} else {
+			errorf(c, n.field.pos, "`%s` has no member `%s`", class.name, n.field.name)
+		}
+		return t_invalid
+	}
 	t := check_value(c, n.expr)
 	if t == t_invalid {
 		return t_invalid

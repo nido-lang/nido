@@ -813,7 +813,7 @@ Main :: proc()
 
 **Types**
 
-- `Name :: class`, `Name :: struct` and `Name :: enum` name an existing .NET class, struct or enum of the binding's namespace, by its .NET name. They make no new type; their block lists the type's properties (or an enum's values). An enum works like a Nido enum, values and printing included.
+- `Name :: class`, `Name :: struct` and `Name :: enum` name an existing .NET class, struct or enum of the binding's namespace, by its .NET name. They make no new type; their block lists the type's properties (or an enum's values). A class with no properties closes on the same line, `Math :: class ;` (Tausy's idea, 2026-12-31). An enum works like a Nido enum, values and printing included.
 - **A class is always used as `^T`,** since a .NET class value is a reference. A struct is a plain value, copied like a Nido struct.
 - **Built-in types aren't declared:** `System.Int32` is already `i32`, and a binding only adds members to it (`Int32.TryParse`).
 - **A built-in type's instance members are called through the .NET type,** with the value as the first argument: `System.String.ToUpper(s)`, `System.Int32.ToString(n)` (agreed 2026-12-27). `s.ToUpper()` is an error: built-in types have no methods, whatever a file imports. Nido's own way to do such things is `len(s)` and the standard library, and text of a program's own can have methods as a distinct type (`Name as distinct string`).

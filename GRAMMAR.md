@@ -283,11 +283,14 @@ The optional identifier is an alias (`import netutils "net/utils"`). The string 
 ### Declarations
 
 ```
-TopLevelDecl = ProcDecl | StructDecl | EnumDecl | AliasDecl | VarDecl .
+TopLevelDecl = ProcDecl | StructDecl | EnumDecl | AliasDecl | VarDecl | ForeignDecl .
 ProcDecl     = [ identifier "." ] identifier "::" ( "proc" | "func" ) [ Signature ] [ "->" Results ] ( Block | "=>" Expr ) .
 Results      = Type | "(" Type { "," Type } [ "," ] ")"
              | "(" ParamGroup { "," ParamGroup } [ "," ] ")" .
 Signature    = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
+ForeignDecl  = "foreign" string_lit NL { ( ClassDecl | StaticDecl ) NL } ";" .
+ClassDecl    = identifier "::" "class" [ NL ] ";" .
+StaticDecl   = identifier "." identifier "::" "static" ( "proc" | "func" ) [ Signature ] [ "->" Results ] [ "=" string_lit ] .
 ParamGroup   = identifier { "," identifier } ":" [ "&" ] Type .
 VarDecl      = "const" identifier ( ":=" Expr | ":" [ Type ] "=" Expr )
              | NameList ( ":=" ExprList | "::" ExprList
@@ -397,14 +400,15 @@ Binary operators bind according to the precedence table in Part 1, and operators
 ### Notes
 
 - The root package must declare `Main`; without it, building is an error.
-- Only the project's own folders can be imported; `github:`, `dotnet:` and `core:` paths are errors at the `import`.
+- The project's own folders and the .NET bindings (`dotnet:System`) can be imported; `github:` and `core:` paths are errors at the `import`.
+- `ForeignDecl` (milestone 8a) is allowed only in a binding, a folder in Nido's own `dotnet/`, which can hold nothing else but imports. A class with nothing in it can close on its own line: `Math :: class ;`. In a project, `foreign`, `class` and `static` are errors.
 - Because a line starting with `.` continues the line before (see "Newlines"), a block's first line can't start with `.`: it would join the proc's header line. No statement can start with `.`, so this only affects invalid code, but the error then points at the header.
 
 ## Planned sections
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 8a, calling .NET:** `foreign "Assembly"` blocks; `class` and `enum` declarations inside them; the `static` modifier before a member's type; `= "Name"` after a member; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10.
+- **Milestone 8a, calling .NET** (its first step, `foreign` blocks with classes and static members, is done): `enum` declarations in `foreign` blocks; constants as members (`Int32.MaxValue :: 2147483647`); and procedure groups (`proc{A, B}`), which only bindings can declare until milestone 10.
 - **Milestone 8b, .NET's own objects:** `struct` declarations and properties in `foreign` blocks, and the `readonly` and `new` modifiers. The forms are in NIDO_DESIGN.md, ".NET bindings".
 - **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup), `x.(T)`, variadic parameters (`..args`), default values (`limit: int = 0`) and named arguments (`limit = 2`).
 - **Milestone 9b, errors:** `or_return`, `or_else` after a call, `try` and `defer`, and `u8"…"` strings.

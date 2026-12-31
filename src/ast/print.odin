@@ -45,7 +45,8 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 		write_expr(b, d.type)
 		strings.write_byte(b, ')')
 	case ^Proc_Decl:
-		strings.write_string(b, "(func " if d.is_func else "(proc ")
+		strings.write_string(b, "(static " if d.foreign_block != nil else "(")
+		strings.write_string(b, "func " if d.is_func else "proc ")
 		if d.receiver != nil {
 			strings.write_string(b, d.receiver.name)
 			strings.write_byte(b, '.')
@@ -93,12 +94,29 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 			write_expr(b, d.arrow)
 			strings.write_byte(b, ')')
 		}
+		if d.foreign_name != nil {
+			strings.write_string(b, " = ")
+			write_expr(b, d.foreign_name)
+		}
 		if d.body != nil {
 			for stmt in d.body.stmts {
 				strings.write_byte(b, ' ')
 				write_stmt(b, stmt)
 			}
 		}
+		strings.write_byte(b, ')')
+	case ^Foreign_Decl:
+		// (foreign "System.Console" (class Console) (static proc Console.Clear))
+		strings.write_string(b, "(foreign ")
+		write_expr(b, d.assembly)
+		for inner in d.decls {
+			strings.write_byte(b, ' ')
+			write_decl(b, inner)
+		}
+		strings.write_byte(b, ')')
+	case ^Class_Decl:
+		strings.write_string(b, "(class ")
+		strings.write_string(b, d.name.name)
 		strings.write_byte(b, ')')
 	case ^Struct_Decl:
 		// (struct Date (Year int) (Month int))

@@ -73,8 +73,8 @@ format_diagnostic :: proc(d: Diagnostic, allocator := context.allocator) -> stri
 }
 
 // check runs every stage except assembling, and writes no files.
-check :: proc(dir: string, allocator := context.allocator) -> (diagnostics: [dynamic]Diagnostic) {
-	_, _, diagnostics = compile(dir, allocator)
+check :: proc(dir: string, allocator := context.allocator, nido_root := "") -> (diagnostics: [dynamic]Diagnostic) {
+	_, _, diagnostics = compile(dir, allocator, nido_root)
 	return
 }
 
@@ -82,9 +82,9 @@ check :: proc(dir: string, allocator := context.allocator) -> (diagnostics: [dyn
 // Name.il and Name.runtimeconfig.json, without running ilasm. With
 // `write = false` it writes nothing and only returns the IL (for
 // `nido emit --print`). Nothing is written if there are errors; warnings don't stop it.
-emit :: proc(folder: string, write := true, allocator := context.allocator) -> (result: Emit_Result) {
+emit :: proc(folder: string, write := true, allocator := context.allocator, nido_root := "") -> (result: Emit_Result) {
 	dir := display_dir(folder, allocator)
-	result.name, result.il, result.diagnostics = compile(dir, allocator)
+	result.name, result.il, result.diagnostics = compile(dir, allocator, nido_root)
 	if loader.has_errors(result.diagnostics[:]) || !write {
 		return
 	}
@@ -112,8 +112,8 @@ emit :: proc(folder: string, write := true, allocator := context.allocator) -> (
 
 // build compiles the program in `dir` into `dir/build/`: Name.il,
 // Name.runtimeconfig.json and, if there were no errors, Name.dll.
-build :: proc(dir: string, allocator := context.allocator) -> (result: Build_Result) {
-	emitted := emit(dir, allocator = allocator)
+build :: proc(dir: string, allocator := context.allocator, nido_root := "") -> (result: Build_Result) {
+	emitted := emit(dir, allocator = allocator, nido_root = nido_root)
 	result.name = emitted.name
 	result.diagnostics = emitted.diagnostics
 	if loader.has_errors(result.diagnostics[:]) {
@@ -145,10 +145,10 @@ report_at :: proc(diagnostics: ^[dynamic]Diagnostic, path, message: string) {
 // writes IL. Each stage runs only if the one before it found no errors, so
 // one mistake doesn't cause a cascade.
 @(private)
-compile :: proc(program_folder: string, allocator := context.allocator) -> (name: string, il: string, diagnostics: [dynamic]Diagnostic) {
+compile :: proc(program_folder: string, allocator := context.allocator, nido_root := "") -> (name: string, il: string, diagnostics: [dynamic]Diagnostic) {
 	dir := display_dir(program_folder, allocator)
 	program: loader.Program
-	program, diagnostics = loader.load(dir, allocator)
+	program, diagnostics = loader.load(dir, allocator, nido_root)
 	name = program.name
 	if len(diagnostics) > 0 {
 		return

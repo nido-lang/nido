@@ -43,6 +43,7 @@ Program :: struct {
 @(private)
 Loader :: struct {
 	dir:         string, // the project's root
+	nido_root:   string, // the folder with the bindings, in `dotnet/`
 	program:     ^Program,
 	diagnostics: ^[dynamic]Diagnostic,
 	allocator:   mem.Allocator,
@@ -52,8 +53,9 @@ Loader :: struct {
 
 // load finds, reads and parses the program in `dir`. It carries on after an
 // error, so one run reports the syntax errors of every file; if there are
-// any, the program must not be used further.
-load :: proc(dir: string, allocator := context.allocator) -> (program: Program, diagnostics: [dynamic]Diagnostic) {
+// any, the program must not be used further. The .NET bindings are in `dotnet/` in
+// `nido_root`, or if that is "", where find_nido_root says.
+load :: proc(dir: string, allocator := context.allocator, nido_root := "") -> (program: Program, diagnostics: [dynamic]Diagnostic) {
 	program.packages = make([dynamic]^ast.Package, allocator)
 	program.paths = make([dynamic]string, allocator)
 	diagnostics = make([dynamic]Diagnostic, allocator)
@@ -75,6 +77,7 @@ load :: proc(dir: string, allocator := context.allocator) -> (program: Program, 
 
 	l := Loader {
 		dir         = dir,
+		nido_root   = nido_root if nido_root != "" else find_nido_root(allocator),
 		program     = &program,
 		diagnostics = &diagnostics,
 		allocator   = allocator,
@@ -98,7 +101,12 @@ load_package :: proc(l: ^Loader, path: string, file_paths: []string) {
 	pkg := new(ast.Package, l.allocator)
 	pkg.path = path
 	pkg.name = path[strings.last_index_byte(path, '/') + 1:]
-	pkg.compiled = compiled_name(l, path)
+	if strings.has_prefix(path, DOTNET) {
+		pkg.namespace = path[len(DOTNET):]
+		pkg.name = pkg.namespace[strings.last_index_byte(pkg.namespace, '.') + 1:]
+	} else {
+		pkg.compiled = compiled_name(l, path)
+	}
 
 	files := make([dynamic]^ast.File, l.allocator)
 	for file_path in file_paths {
@@ -143,6 +151,10 @@ load_import :: proc(l: ^Loader, imp: ^ast.Import) {
 	if !ok {
 		return // the lexer reported it
 	}
+	if strings.has_prefix(path, DOTNET) {
+		load_binding(l, imp, path)
+		return
+	}
 	if strings.contains_rune(path, ':') {
 		return
 	}
@@ -185,12 +197,56 @@ load_import :: proc(l: ^Loader, imp: ^ast.Import) {
 	// the same name.
 	compiled := compiled_name(l, path)
 	for other in l.loaded {
-		if compiled_name(l, other) == compiled {
+		if !strings.has_prefix(other, DOTNET) && compiled_name(l, other) == compiled {
 			report(l, imp, "the packages `%s` and `%s` have the same compiled name, `%s`", other, path, compiled)
 			return
 		}
 	}
 	load_package(l, path, file_paths)
+}
+
+DOTNET :: "dotnet:" // how the path of a .NET binding starts
+
+// load_binding loads the binding for a .NET namespace, which is a package in a
+// folder of Nido's own (NIDO_DESIGN.md, ".NET bindings").
+@(private)
+load_binding :: proc(l: ^Loader, imp: ^ast.Import, path: string) {
+	if _, seen := l.loaded[path]; seen {
+		return
+	}
+	namespace := path[len(DOTNET):]
+	pos := imp.path.pos
+	valid := true
+	for name in strings.split(namespace, ".", l.allocator) {
+		valid = valid && is_identifier(name)
+	}
+	all := strings.concatenate({l.nido_root, "/dotnet"}, l.allocator)
+	if !os.is_directory(all) {
+		append(l.diagnostics, Diagnostic{path = l.program.paths[pos.file], pos = pos, message = fmt.aprintf("can't find Nido's .NET bindings: there is no folder `%s`", all, allocator = l.allocator)})
+		return
+	}
+	folder := strings.concatenate({all, "/", namespace}, l.allocator)
+	if !valid || !os.is_directory(folder) {
+		append(l.diagnostics, Diagnostic{path = l.program.paths[pos.file], pos = pos, message = fmt.aprintf("there is no .NET binding for `%s`", namespace, allocator = l.allocator)})
+		return
+	}
+	file_paths, problem := find_source_files(folder, l.allocator)
+	if problem != "" {
+		append(l.diagnostics, Diagnostic{path = l.program.paths[pos.file], pos = pos, message = fmt.aprintf("can't import `%s`: %s", path, problem, allocator = l.allocator)})
+		return
+	}
+	load_package(l, path, file_paths)
+}
+
+// find_nido_root is the folder Nido's own files are in: NIDO_ROOT if it is set, or
+// the one that holds the compiler.
+@(private)
+find_nido_root :: proc(allocator := context.allocator) -> string {
+	if root, found := os.lookup_env("NIDO_ROOT", allocator); found && root != "" {
+		return root
+	}
+	folder, err := os.get_executable_directory(allocator)
+	return folder if err == nil else "."
 }
 
 // report_cycle reports an import of a package that is still being loaded, at

@@ -243,11 +243,16 @@ build_and_run_hello_world :: proc(t: ^testing.T) {
 // dotnet. `ok` is false (and the test skipped, with a log message) when
 // ilasm or dotnet can't be found.
 run_program :: proc(t: ^testing.T, src: string, loc := #caller_location) -> (stdout, stderr: string, exit_code: int, ok: bool) {
-	return run_files(t, {{"prog.nido", src}}, loc)
+	return run_files(t, {{"prog.nido", src}}, loc = loc)
 }
 
-// run_files does the same for a program of several files.
-run_files :: proc(t: ^testing.T, files: []File, loc := #caller_location) -> (stdout, stderr: string, exit_code: int, ok: bool) {
+// NIDO_ROOT is the folder with the bindings that ship with Nido, in `dotnet/`.
+NIDO_ROOT :: #directory + "/../.."
+
+// run_files does the same for a program of several files. `input` is what is
+// typed in. With `own_bindings`, the program's `dotnet/` folder is used in place of
+// the one that ships with Nido.
+run_files :: proc(t: ^testing.T, files: []File, input := "", own_bindings := false, loc := #caller_location) -> (stdout, stderr: string, exit_code: int, ok: bool) {
 	if _, found, _ := assembler.find_ilasm(context.temp_allocator); !found {
 		log.warn("skipped: Microsoft's ilasm was not found")
 		return
@@ -255,7 +260,7 @@ run_files :: proc(t: ^testing.T, files: []File, loc := #caller_location) -> (std
 	dir, parent := make_project(t, "prog", files)
 	defer os.remove_all(parent)
 
-	result := build(dir, context.temp_allocator)
+	result := build(dir, context.temp_allocator, dir if own_bindings else NIDO_ROOT)
 	for d in result.diagnostics {
 		if d.warning {
 			continue // tested on their own
@@ -265,7 +270,14 @@ run_files :: proc(t: ^testing.T, files: []File, loc := #caller_location) -> (std
 	if has_errors(result.diagnostics[:]) {
 		return
 	}
-	state, out, err_out, err := os.process_exec({command = {"dotnet", result.dll_path}}, context.temp_allocator)
+	stdin: ^os.File
+	if input != "" {
+		path := strings.concatenate({parent, "/input.txt"}, context.temp_allocator)
+		testing.expect(t, os.write_entire_file(path, input) == nil, "write the input")
+		stdin, _ = os.open(path)
+	}
+	defer if stdin != nil do os.close(stdin)
+	state, out, err_out, err := os.process_exec({command = {"dotnet", result.dll_path}, stdin = stdin}, context.temp_allocator)
 	if err != nil {
 		log.warnf("skipped running: dotnet could not be started: %v", err)
 		return
@@ -1798,11 +1810,11 @@ a_bad_rune_panics :: proc(t: ^testing.T) {
 
 // expect_problems checks a program of several files and compares every
 // message, with paths relative to the program's folder.
-expect_problems :: proc(t: ^testing.T, files: []File, want: []string, loc := #caller_location) {
+expect_problems :: proc(t: ^testing.T, files: []File, want: []string, own_bindings := false, loc := #caller_location) {
 	dir, parent := make_project(t, "prog", files)
 	defer os.remove_all(parent)
 
-	diags := check(dir, context.temp_allocator)
+	diags := check(dir, context.temp_allocator, dir if own_bindings else NIDO_ROOT)
 	testing.expectf(t, len(diags) == len(want), "got %d messages, want %d: %v", len(diags), len(want), diags[:], loc = loc)
 	for d, i in diags {
 		got := strings.trim_prefix(format_diagnostic(d, context.temp_allocator), dir)
@@ -2029,7 +2041,7 @@ check_example :: proc(t: ^testing.T, name, path: string) {
 	dir := strings.concatenate({parent, "/", name}, context.temp_allocator)
 	copy_sources(t, path, dir)
 
-	result := build(dir, context.temp_allocator)
+	result := build(dir, context.temp_allocator, NIDO_ROOT)
 	for d in result.diagnostics {
 		testing.expectf(t, false, "example %s: %s", name, format_diagnostic(d, context.temp_allocator))
 	}
@@ -2309,8 +2321,8 @@ Main :: proc()
 
 // expect_output builds and runs a program of several files, and compares
 // what it prints.
-expect_output :: proc(t: ^testing.T, files: []File, want: string, loc := #caller_location) {
-	stdout, stderr, code, ok := run_files(t, files, loc)
+expect_output :: proc(t: ^testing.T, files: []File, want: string, input := "", own_bindings := false, loc := #caller_location) {
+	stdout, stderr, code, ok := run_files(t, files, input, own_bindings, loc)
 	if !ok {
 		return
 	}
@@ -2649,7 +2661,7 @@ problems_with_imports :: proc(t: ^testing.T) {
 	})
 	// Collections come later.
 	expect_problems(t, {{"main.nido", "import \"github:tausy/mylib\"\nMain :: proc()\n;\n"}}, {
-		"/main.nido:1:1: error: only the project's own folders can be imported in this version of Nido",
+		"/main.nido:1:1: error: only the project's own folders and .NET bindings can be imported in this version of Nido",
 	})
 	// Cycles, at the import that closes them, along with syntax errors.
 	expect_problems(t, {{"main.nido", "import \"ui\"\nMain :: proc()\n;\n"}, {"ui/u.nido", "import \"net\"\nBad :=\n"}, {"net/n.nido", "import \"ui\"\nimport \"net\"\n"}}, {
@@ -5597,4 +5609,157 @@ Main :: proc()
 {"bob" = 7, "bob!" = 3} [9, 3, 4, 4, 9]
 [11, 5, 6, 6, 11, 1, 0]
 `)
+}
+
+// --- .NET bindings ----------------------------------------------------------
+
+@(test)
+build_and_run_dotnet_calls :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "dotnet:System"
+import "shapes"
+
+Main :: proc()
+	println(shapes.Side(3, 4), System.Math.Floor(-2.5))
+	for
+		line, ok := System.Console.ReadLine()
+		if !ok do break
+		println(len(line), line)
+	;
+	last, more := System.Console.ReadLine()
+	println(last == "", more)
+	System.Console.ResetColor()
+	System.Console.Clear()
+;
+`}, {"shapes/s.nido", `import S "dotnet:System"
+
+Side :: func(a, b: f64) -> f64 => S.Math.Sqrt(a * a + b * b)
+`}}, "5 -3\n3 one\n0 \n8 three 😀\ntrue false\n", input = "one\n\nthree 😀")
+
+	// A binding of the test's own: another assembly, .NET names that differ, and
+	// strings that .NET must not get as a null.
+	expect_output(t, {{"main.nido", `import "dotnet:System"
+import IO "dotnet:System.IO"
+import "dotnet:System.Diagnostics"
+
+Player :: struct
+	name: string
+;
+Name as distinct string
+Main :: proc()
+	p: Player
+	names: [2]string
+	println(IO.Path.Combine("a", p.name), IO.Path.Combine(names[0], "b"), IO.Path.Join("x", "y"))
+	value, found := System.Environment.GetVariable("NIDO_NO_SUCH_THING")
+	println(value == "", found, len(value))
+	_, found = System.Environment.GetVariable("PATH")
+	println(found)
+	name, ok := IO.Path.GetFileName("dir/file.txt")
+	println(name, ok, System.Math.BigMul(100000, 100000), System.Math.Clamp(300, 0, 255))
+	println(Diagnostics.Stopwatch.GetTimestamp() > 0)
+;
+`}, {"dotnet/System.IO/path.nido", `foreign "System.Runtime"
+	Path :: class
+	;
+	Path.Combine :: static func(a, b: string) -> string
+	Path.Join :: static func(a: string, b: string) -> string = "Combine"
+	Path.GetFileName :: static func(path: string) -> (string, bool)
+;
+`}, {"dotnet/System/a.nido", `foreign "System.Runtime"
+	Environment :: class
+	;
+	Environment.GetVariable :: static proc(name: string) -> (string, bool) = "GetEnvironmentVariable"
+;
+`}, {"dotnet/System/b.nido", `foreign "System.Runtime"
+	Math :: class
+	;
+	Math.BigMul :: static func(a, b: i32) -> i64
+	Math.Clamp :: static func(value, min, max: i32) -> i32
+;
+`}, {"dotnet/System.Diagnostics/s.nido", `import "dotnet:System"
+foreign "System.Runtime.Extensions"
+	Stopwatch :: class
+	;
+	Stopwatch.GetTimestamp :: static proc -> i64
+;
+`}}, "a b x/y\ntrue false 0\ntrue\nfile.txt true 10000000000 255\ntrue\n", own_bindings = true)
+}
+
+@(test)
+problems_with_dotnet :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	expect_problems(t, {{"main.nido", "import \"dotnet:Nope.Thing\"\nimport \"dotnet:\"\nimport \"dotnet:../src\"\nMain :: proc()\n;\n"}}, {
+		"/main.nido:1:8: error: there is no .NET binding for `Nope.Thing`",
+		"/main.nido:2:8: error: there is no .NET binding for ``",
+		"/main.nido:3:8: error: there is no .NET binding for `../src`",
+	})
+	// What only bindings can have.
+	expect_problems(t, {{"main.nido", "foreign \"System.Console\"\n\tFoo :: class\n\t;\n;\nMain :: proc()\n;\n"}}, {
+		"/main.nido:1:1: error: `foreign` blocks are allowed only in Nido's .NET bindings",
+	})
+	expect_problems(t, {{"main.nido", "Foo :: class\n;\nFoo.X :: static proc()\nMain :: proc()\n;\n"}}, {
+		"/main.nido:1:8: error: `class` is allowed only in Nido's .NET bindings",
+		"/main.nido:3:10: error: `static` is allowed only in Nido's .NET bindings",
+	})
+	expect_problems(t, {{"main.nido", `import "dotnet:System"
+C as System.Console
+x: System.Console
+y: ^System.Math
+f :: func() -> int
+	System.Console.Clear()
+	return 1
+;
+Main :: proc()
+	line := System.Console.ReadLine()
+	System.Console.Nope()
+	System.Consol.Clear()
+	z := System.Math.Sqrt("x")
+	z = System.Math.Sqrt(1, 2)
+	System.Math.Sqrt(2)
+	g := System.Math.Sqrt
+	h := System.Console
+	i := new System.Console{}
+	k := System.Console(5)
+	l := System.Math.Nope
+	n: i32 = 2
+	z = System.Math.Sqrt(n)
+	a, b, c := System.Console.ReadLine()
+;
+`}}, {
+		"/main.nido:2:6: error: `System.Console` is a .NET class, and values of .NET classes are not supported in this version of Nido",
+		"/main.nido:3:4: error: `System.Console` is a .NET class, and values of .NET classes are not supported in this version of Nido",
+		"/main.nido:4:5: error: `System.Math` is a .NET class, and values of .NET classes are not supported in this version of Nido",
+		"/main.nido:6:2: error: `System.Console.Clear` is a `proc`, and a `func` can only call `func`s",
+		"/main.nido:10:10: error: expected one value, got the 2 values of `System.Console.ReadLine`",
+		"/main.nido:11:17: error: `System.Console` has no member `Nope`",
+		"/main.nido:12:2: error: `System.Consol` is not declared",
+		"/main.nido:13:24: error: expected an `f64`, got a `string`",
+		"/main.nido:14:26: error: expected 1 argument to `System.Math.Sqrt`, got 2",
+		"/main.nido:15:2: error: `System.Math.Sqrt` is a `func`, so its result must be used",
+		"/main.nido:16:7: error: expected a value, got the proc `System.Math.Sqrt`",
+		"/main.nido:17:7: error: expected a value, got the type `System.Console`",
+		"/main.nido:18:11: error: `System.Console` is a .NET class, and values of .NET classes are not supported in this version of Nido",
+		"/main.nido:19:7: error: `System.Console` is a .NET class, and values of .NET classes are not supported in this version of Nido",
+		"/main.nido:20:19: error: `System.Math` has no member `Nope`",
+		"/main.nido:22:23: error: expected an `f64`, got an `int`",
+		"/main.nido:23:13: error: expected 3 values, got the 2 values of `System.Console.ReadLine`",
+	})
+	// Mistakes in a binding.
+	expect_problems(t, {{"main.nido", "import \"dotnet:X\"\nMain :: proc()\n\tX.A.low()\n;\n"}, {"dotnet/X/x.nido", `x := 5
+foreign "Y"
+	A :: class
+	;
+	A.low :: static proc()
+	A.low :: static proc()
+	B.Go :: static proc()
+	A.Two :: static proc() -> (int, int)
+;
+`}}, {
+		"/dotnet/X/x.nido:1:1: error: a .NET binding can only hold `foreign` blocks and imports of other bindings",
+		"/dotnet/X/x.nido:6:4: error: `X.A.low` is already declared",
+		"/dotnet/X/x.nido:7:2: error: `B` is not declared",
+		"/dotnet/X/x.nido:8:29: error: a member of a .NET type has one result, or a `string` and a `bool`",
+		"/main.nido:3:6: error: `low` is private to the package `X`",
+	}, own_bindings = true)
 }

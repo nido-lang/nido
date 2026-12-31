@@ -56,6 +56,8 @@ Nido looks for `ilasm` in this order:
 odin build src/nido -out:nido
 ```
 
+The compiler looks for the .NET bindings that ship with it in `dotnet/`, next to itself. If you move it, set `NIDO_ROOT` to the folder that holds `dotnet/`.
+
 ## Using it
 
 A program is a folder of `.nido` files, one of which has a `Main` proc. The files share everything declared at their top level, and each one imports what it uses. A folder inside it is a package of its own, which files import by its path from the program's folder: `import "combat/effects"`. Names that start with an uppercase letter can be used from other packages. The program takes its name from the folder: `hello-world/` becomes `HelloWorld`.

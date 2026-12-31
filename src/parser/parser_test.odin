@@ -938,7 +938,7 @@ method_declaration_errors :: proc(t: ^testing.T) {
 	expect_recovery(t, "A.B proc()\n\tf()\n;\nC.D :: proc()\n;", "(file (proc C.D))", {{1, 5}})
 	expect_message(t, "Date.Next :: proc()\n\tf()", 2, 5, "expected `;` to close the body of `Date.Next` from line 1, got the end of the file")
 	// `static` is reserved: there are no static methods.
-	expect_message(t, "Account.Open :: static func()\n;", 1, 17, "expected `proc` or `func` after `Account.Open ::`, got `static`")
+	expect_message(t, "Account.Open :: static func()\n;", 1, 17, "`static` is allowed only in Nido's .NET bindings")
 	expect_message(t, "Open :: static func()\n;", 1, 9, "expected an expression, got `static`")
 }
 
@@ -1138,4 +1138,18 @@ map_loops :: proc(t: ^testing.T) {
 	expect_ast(t, in_main("for k, &v in m do f()"), main_tree("(for k, &v in m ((call f)))"))
 	expect_ast(t, in_main("for n := 3, k, &v in m do f()"), main_tree("(for (var n = 3) k, &v in m ((call f)))"))
 	expect_ast(t, in_main("for n: int, k, &v in m do f()"), main_tree("(for (var n : int) k, &v in m ((call f)))"))
+}
+
+@(test)
+foreign_blocks :: proc(t: ^testing.T) {
+	expect_ast(t, "foreign \"System.Console\"\n\tConsole :: class\n\t;\n\n\tConsole.ReadLine :: static proc() -> (string, bool)\n\tConsole.write :: static proc(value: string) = \"Write\"\n\tConsole.Now :: static func -> int\n;", "(file (foreign \"System.Console\" (class Console) (static proc Console.ReadLine (results string bool)) (static proc Console.write (params (value string)) = \"Write\") (static func Console.Now (result int))))")
+	expect_ast(t, "foreign \"A\"\n\tB :: class ;\n\tC :: class;\n\tB.D   :: static proc()\n;", "(file (foreign \"A\" (class B) (class C) (static proc B.D)))")
+	expect_message(t, "foreign \"A\"\n\tB :: class ; C :: class ;\n;", 2, 15, "expected a new line after the declaration, got `C`")
+	expect_message(t, "foreign \"A\"\n\tB :: class X\n\t;\n;", 2, 13, "expected a new line after `class`, got `X`")
+	expect_message(t, "foreign System", 1, 9, "expected the name of an assembly in quotes after `foreign`, got `System`")
+	expect_message(t, "foreign \"A\"\n\tB :: struct\n;", 2, 7, "expected `class`, got `struct`")
+	expect_message(t, "foreign \"A\"\n\tB.C :: proc()\n;", 2, 9, "expected `static`, got `proc`")
+	expect_message(t, "foreign \"A\"\n\tB.C :: static int\n;", 2, 16, "expected `proc` or `func` after `static`, got `int`")
+	expect_message(t, "foreign \"A\"\n\tB.C :: static proc() = D\n;", 2, 25, "expected a .NET name in quotes after `=`, got `D`")
+	expect_message(t, "foreign \"A\"\n\tB.C :: static proc()\n", 3, 1, "expected `;` to close the `foreign` block from line 1, got the end of the file")
 }
