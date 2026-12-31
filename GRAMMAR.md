@@ -363,7 +363,8 @@ ExprStmt     = Expr .
 ```
 Expr         = BinaryExpr [ "?" Expr ":" Expr ] .
 BinaryExpr   = UnaryExpr | BinaryExpr binary_op BinaryExpr .
-UnaryExpr    = PrimaryExpr | unary_op UnaryExpr .
+UnaryExpr    = OrElseExpr | unary_op UnaryExpr .
+OrElseExpr   = PrimaryExpr [ "or_else" UnaryExpr ] .
 binary_op    = "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">="
              | "+" | "-" | "|" | "~" | "*" | "/" | "%" | "<<" | ">>" | "&" | "&~" .
 unary_op     = "-" | "+" | "!" | "~" | "&" .

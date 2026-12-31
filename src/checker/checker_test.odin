@@ -2166,3 +2166,35 @@ maps :: proc(t: ^testing.T) {
 		expect_message(t, src, 3, 2, fmt.tprintf("a `func` can only change the elements of a slice it made, got `%s`", name))
 	}
 }
+
+@(test)
+or_else_and_delete :: proc(t: ^testing.T) {
+	DECLS :: "Coin :: enum\n\tPenny\n;\nages := map[string]int{\"a\" = 1}\ncoins: map[Coin]u8\n"
+	ok :: proc(t: ^testing.T, body: string, loc := #caller_location) {
+		expect_ok(t, with_procs(body, DECLS), loc)
+	}
+	ok(t, "x: u8 = coins[.Penny] or_else 200\n\tprintln(x, ages[\"b\"] or_else zero, ages[\"b\"] or_else ages[\"a\"] or_else 5)")
+	ok(t, "delete(&ages, \"a\")\n\tdelete(&coins, .Penny)\n\tdelete(&coins, zero)\n\tclear(&ages)")
+	expect_ok(t, "f :: func(m: map[string]int) -> map[string]int\n\tn := m\n\tdelete(&n, \"a\")\n\tclear(&n)\n\treturn n\n;\nMain :: proc() => println(f({}))")
+
+	bad :: proc(t: ^testing.T, body: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(body, DECLS), line, column, message, loc)
+	}
+	bad(t, "x := ages[\"a\"] or_else \"x\"", 2, 25, "expected an `int`, got a `string`")
+	bad(t, "x := coins[.Penny] or_else 256", 2, 29, "`256` doesn't fit in `u8`")
+	bad(t, "x := ages or_else {}", 2, 7, "expected the value of a map's key before `or_else`, got a `map[string]int`")
+	bad(t, "l := []int{1}\n\tx := l[0] or_else 2", 3, 7, "expected the value of a map's key before `or_else`, got an `int`")
+	bad(t, "x := zero or_else 2", 2, 7, "expected the value of a map's key before `or_else`, got `zero`")
+	bad(t, "x, y := ages[\"a\"] or_else 2", 2, 2, "expected 2 values, got 1")
+	bad(t, "ages[\"a\"] or_else 2", 2, 2, "only calls can be used as statements")
+	bad(t, "ages[\"a\"] or_else 2 = 3", 2, 2, "expected a variable on the left of `=`")
+	bad(t, "const K := ages[\"a\"] or_else 2", 2, 13, "the value of a `const` must be known at compile time")
+	bad(t, "delete(ages, \"a\")", 2, 9, "expected a `&map[string]int`, got a `map[string]int`")
+	bad(t, "delete(&ages, 5)", 2, 16, "expected a `string`, got an `int`")
+	bad(t, "delete(&ages)", 2, 14, "expected 2 arguments to `delete`, got 1")
+	bad(t, "delete(&ages[\"a\"], 1)", 2, 10, "expected a list or a map in `delete`, got an `int`")
+	bad(t, "pop(&ages)", 2, 7, "expected a list in `pop`, got a `map[string]int`")
+	bad(t, "m :: map[int]int{1 = 1}\n\tclear(&m)", 3, 9, "`m` can't be passed by reference: it is declared with `::`")
+	expect_message(t, "f :: func(m: &map[int]int) -> int\n\tclear(&m)\n\treturn 1\n;\nMain :: proc()\n\tm: map[int]int\n\tprintln(f(&m))\n;", 2, 9, "`m` can't be changed in a `func`")
+	expect_message(t, "f :: func(m: map[int][]int, s: []int) -> int\n\ta := m[1] or_else s\n\ta[0] = 1\n\treturn 1\n;\nMain :: proc() => println(f({}, {}))", 3, 2, "a `func` can only change the elements of a slice it made, got `a`")
+}

@@ -576,6 +576,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Unary_Expr:    return n
 	case ^ast.Binary_Expr:   return n
 	case ^ast.Ternary_Expr:  return n
+	case ^ast.Or_Else_Expr:  return n
 	case ^ast.Composite_Lit: return n
 	case ^ast.New_Expr:      return n
 	case ^ast.Pointer_Type:  return n
@@ -3605,8 +3606,8 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 		return t, check_position(c, size, st, "an integer size in `make`", MAX_SIZE, BAD_SIZE)
 	}
 
-	// The rest change a list, which they take by reference.
-	list := check_changed_list(c, arg, name)
+	// The rest change a list, or some a map, which they take by reference.
+	list := check_changed_list(c, arg, name, maps = builtin == .Delete || builtin == .Clear)
 	#partial switch builtin {
 	case .Append:
 		ok = list != nil
@@ -3641,6 +3642,9 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 		it := check_value(c, index)
 		if list == nil || it == t_invalid {
 			return nil, false
+		}
+		if list.kind == .Map {
+			return nil, assign_to(c, index, it, list.key) != t_invalid
 		}
 		return nil, check_position(c, index, it, "an integer index", i128(max(u64)), NEGATIVE_INDEX)
 
@@ -3726,9 +3730,10 @@ constant_less :: proc(a, b: Constant) -> bool {
 	return false
 }
 
-// check_changed_list checks the list a built-in proc changes, written `&list` or
-// as a `^[*]T`, and returns its type, or nil if it can't be changed.
-check_changed_list :: proc(c: ^Checker, arg: ast.Expr, name: string) -> ^Type {
+// check_changed_list checks the list, or if `maps` the list or map, that a
+// built-in proc changes, written `&list` or as a `^[*]T`, and returns its type,
+// or nil if it can't be changed.
+check_changed_list :: proc(c: ^Checker, arg: ast.Expr, name: string, maps: bool) -> ^Type {
 	ref, is_ref := arg.(^ast.Unary_Expr)
 	is_ref = is_ref && ref.op.kind == .And
 	value := ref.operand if is_ref else arg
@@ -3749,8 +3754,8 @@ check_changed_list :: proc(c: ^Checker, arg: ast.Expr, name: string) -> ^Type {
 			return nil
 		}
 		return t.elem
-	case t.kind != .List:
-		errorf(c, ast.expr_pos(value), "expected a list in `%s`, got %s", name, a_type(c, t))
+	case t.kind != .List && !(maps && t.kind == .Map):
+		errorf(c, ast.expr_pos(value), "expected a list%s in `%s`, got %s", " or a map" if maps else "", name, a_type(c, t))
 		return nil
 	case !is_ref:
 		errorf(c, ast.expr_pos(arg), "expected %s, got %s", a_type(c, ref_to(c, t)), a_type(c, t))
@@ -3833,6 +3838,7 @@ has_call :: proc(c: ^Checker, e: ast.Expr) -> bool {
 	case ^ast.Deref_Expr:    return has_call(c, n.expr)
 	case ^ast.Unary_Expr:    return has_call(c, n.operand)
 	case ^ast.Binary_Expr:   return has_call(c, n.left) || has_call(c, n.right)
+	case ^ast.Or_Else_Expr:  return has_call(c, n.expr) || has_call(c, n.fallback)
 	case ^ast.Composite_Lit:
 		for elem in n.elems {
 			if has_call(c, elem.value) {
@@ -4569,6 +4575,9 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 
 	case ^ast.Ternary_Expr:
 		return check_ternary(c, n)
+
+	case ^ast.Or_Else_Expr:
+		return check_or_else(c, n)
 
 	case ^ast.Ident:
 		if n.name == "_" {
@@ -5698,6 +5707,21 @@ compare_utf16 :: proc(a, b: string) -> int {
 }
 
 // --- Conditional expressions ------------------------------------------------
+
+// check_or_else checks `m[k] or_else v`: `v` takes the type of the map's values.
+check_or_else :: proc(c: ^Checker, n: ^ast.Or_Else_Expr) -> ^Type {
+	t := check_value(c, n.expr)
+	ft := check_value(c, n.fallback)
+	if t == t_invalid {
+		return t_invalid
+	}
+	index, is_index := n.expr.(^ast.Index_Expr)
+	if !is_index || type_of(c.info, index.expr).kind != .Map {
+		errorf(c, ast.expr_pos(n.expr), "expected the value of a map's key before `or_else`, got %s", describe_value(c, n.expr, t))
+		return t_invalid
+	}
+	return assign_to(c, n.fallback, ft, t)
+}
 
 // check_ternary checks `cond ? a : b`. Both branches must have the same type;
 // an untyped constant or `zero` in one branch takes the other's type. If the

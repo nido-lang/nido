@@ -1517,8 +1517,8 @@ parse_expr :: proc(p: ^Parser) -> ast.Expr {
 
 // binary_precedence returns a binary operator's precedence, from 1 (`||`,
 // binding loosest) to 5 (`*` and friends), or 0 if the token isn't a binary
-// operator. These are rows 3 to 7 of GRAMMAR.md's table; `? :` and
-// `or_else` (rows 1 and 2) come later.
+// operator. These are rows 2 to 6 of GRAMMAR.md's table; `? :` (row 1)
+// and `or_else` have procs of their own.
 binary_precedence :: proc(kind: lexer.Token_Kind) -> int {
 	#partial switch kind {
 	case .Cmp_Or:                                      return 1
@@ -1564,7 +1564,7 @@ parse_binary_expr :: proc(p: ^Parser, min_precedence: int) -> ast.Expr {
 	}
 }
 
-// UnaryExpr = PrimaryExpr | unary_op UnaryExpr .
+// UnaryExpr = OrElseExpr | unary_op UnaryExpr .
 // unary_op  = "-" | "+" | "!" | "~" .
 parse_unary_expr :: proc(p: ^Parser) -> ast.Expr {
 	#partial switch p.tok.kind {
@@ -1579,7 +1579,33 @@ parse_unary_expr :: proc(p: ^Parser) -> ast.Expr {
 		}
 		return u
 	}
-	return parse_primary_expr(p)
+	return parse_or_else_expr(p)
+}
+
+// OrElseExpr = PrimaryExpr [ "or_else" UnaryExpr ] .
+parse_or_else_expr :: proc(p: ^Parser) -> ast.Expr {
+	expr := parse_primary_expr(p)
+	if expr == nil {
+		return nil
+	}
+	if p.bracket_depth > 0 {
+		skip_newlines(p)
+	}
+	if p.tok.kind != .Or_Else {
+		return expr
+	}
+	next(p) // or_else
+	if p.bracket_depth > 0 {
+		skip_newlines(p)
+	}
+	n := new_node(p, ast.Or_Else_Expr)
+	n.pos = ast.expr_pos(expr)
+	n.expr = expr
+	n.fallback = parse_unary_expr(p)
+	if n.fallback == nil {
+		return nil
+	}
+	return n
 }
 
 // PrimaryExpr = Operand { Selector | Index | Slice | Arguments | LiteralValue } .

@@ -1122,3 +1122,12 @@ map_types :: proc(t: ^testing.T) {
 	expect_message(t, in_main("m: map[]int"), 2, 9, "expected a type, got `]`")
 	expect_message(t, in_main("m: map[string]"), 2, 16, "expected a type, got a new line")
 }
+
+@(test)
+or_else_values :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("x := m[k] or_else 0 + 1"), main_tree("(var x = (+ (or_else (index m k) 0) 1))"))
+	expect_ast(t, in_main("x := -m[k] or_else -1"), main_tree("(var x = (- (or_else (index m k) (- 1))))"))
+	expect_ast(t, in_main("x := a[k] or_else b[k] or_else 0"), main_tree("(var x = (or_else (index a k) (or_else (index b k) 0)))"))
+	expect_ast(t, in_main("x := (a[k]\n\tor_else\n\t0)"), main_tree("(var x = (or_else (index a k) 0))"))
+	expect_message(t, in_main("x := m[k] or_else"), 2, 19, "expected an expression, got a new line")
+}

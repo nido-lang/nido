@@ -4992,3 +4992,160 @@ a b c d e {"a" = 1, "b" = 2, "c" = 1, "d" = 5}
 {200 = 1.5} {200 = 1.5}
 `)
 }
+
+@(test)
+build_and_run_or_else_and_delete :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `Pos :: struct
+	x, y: int
+;
+Bag :: struct
+	items: map[string]int
+	tags: map[string][*]string
+;
+start := map[string]int{"g" = 1}
+first := start["h"] or_else start["g"] or_else 9
+note :: proc(text: string, n: int) -> int
+	println("worked out", text)
+	return n
+;
+count :: func(text: string) -> map[rune]int
+	counts: map[rune]int
+	for r in text do counts[r] = counts[r] or_else 0 + 1
+	return counts
+;
+Bag.Drop :: proc(name: string)
+	delete(&self.items, name)
+;
+wipe :: proc(m: &map[string]int)
+	delete(&m, "a")
+	m["w"] = 1
+;
+without :: func(m: map[string]int, key: string) -> map[string]int
+	left := m
+	delete(&left, key)
+	return left
+;
+// Compares a map with two lists that do the same, one change at a time.
+model :: proc() -> bool
+	m: map[int]int
+	keys: [*]int
+	values: [*]int
+	seed: u32 = 7
+	for round in 0..<6000
+		seed = seed * 1103515245 + 12345
+		key := int((seed >> 16) % 60)
+		at := -1
+		for k, i in keys do if k == key do at = i
+		if (seed >> 8) % 100 < (round / 1000 % 2 == 0 ? 70 : 35)
+			m[key] = round
+			if at >= 0 do values[at] = round
+			if at < 0
+				append(&keys, key)
+				append(&values, round)
+			;
+		else
+			delete(&m, key)
+			if at >= 0
+				delete(&keys, at)
+				delete(&values, at)
+			;
+		;
+		if round % 2500 == 2499
+			clear(&m)
+			clear(&keys)
+			clear(&values)
+		;
+		if len(m) != len(keys) do return false
+		for k, i in keys do if (m[k] or_else -1) != values[i] do return false
+		if round % 50 == 0
+			text := "{"
+			for k, i in keys do text += $"{i > 0 ? ", " : ""}{k} = {values[i]}"
+			if $"{m}" != text + "}" do return false
+		;
+	;
+	return true
+;
+Main :: proc()
+	println(first)
+	ages := map[string]int{"ann" = 30, "bob" = 25}
+	println(ages["ann"] or_else note("a", 1), ages["zed"] or_else note("z", 2))
+	println(ages["zed"] or_else ages["bob"] or_else note("b", 3), len(ages))
+	println(ages["zed"] or_else -1, -ages["zed"] or_else 5, ages["x"] or_else 1 + 1, ages["x"] or_else (1 + 1) * 2)
+	println(count("hello"))
+	small: map[string]u8
+	big := small["a"] or_else 200
+	println(big, ages["x"] or_else zero, (ages["zed"] or_else 7) == 7)
+	names := map[int]string{1 = "one"}
+	println(names[1] or_else "?", names[2] or_else "?" + "!", len(names[3] or_else ""))
+
+	spots := map[string]Pos{"home" = {1, 2}}
+	println((spots["away"] or_else {8, 9}).x, spots["home"] or_else {}, spots["away"] or_else {})
+	deep := map[string]map[string]int{"a" = {"b" = 1}}
+	println((deep["a"] or_else {})["b"] or_else 0, (deep["q"] or_else {})["b"] or_else 0)
+	got := deep["a"] or_else {}
+	got["b"] = 99
+	other: map[string]int = {"o" = 1}
+	mine := deep["none"] or_else other
+	mine["o"] = 2
+	println(deep, got, other, mine)
+
+	delete(&ages, "ann")
+	delete(&ages, "nobody")
+	ages["cat"] = 1
+	ages["ann"] = 2
+	println(ages, len(ages), ages["bob"], ages == map[string]int{"ann" = 2, "cat" = 1, "bob" = 25})
+	copy := ages
+	delete(&copy, "bob")
+	wipe(&copy)
+	println(ages, copy, without(ages, "cat"))
+	clear(&ages)
+	println(ages, len(ages), ages == zero, ages["ann"] or_else 0)
+	ages["new"] = 5
+	println(ages)
+	none: map[int]int
+	delete(&none, 5)
+	clear(&none)
+	println(none)
+	bag := Bag{items = {"a" = 1, "b" = 2}, tags = {"t" = {"x", "y"}}}
+	bag.Drop("a")
+	delete(&bag.tags["t"], 0)
+	append(&bag.tags["t"], "z")
+	println(bag)
+	bags := map[string]Bag{"k" = bag}
+	clear(&bags["k"].items)
+	bags["k"].items["n"] = 1
+	delete(&bags["k"].tags, "t")
+	println(bags, bag)
+	m := map[int]int{1 = 1, 2 = 2, 3 = 3}
+	delete(&m, 1)
+	delete(&m, 2)
+	m[4] = 4
+	c := m
+	c[5] = 5
+	m[1] = 1
+	println(m, c)
+	println(model())
+;
+`}}, `1
+worked out z
+30 2
+25 2
+-1 -5 2 4
+{'h' = 1, 'e' = 1, 'l' = 2, 'o' = 1}
+200 0 true
+one ?! 0
+8 Pos{x = 1, y = 2} Pos{x = 0, y = 0}
+1 0
+{"a" = {"b" = 1}} {"b" = 99} {"o" = 1} {"o" = 2}
+{"bob" = 25, "cat" = 1, "ann" = 2} 3 25 true
+{"bob" = 25, "cat" = 1, "ann" = 2} {"cat" = 1, "ann" = 2, "w" = 1} {"bob" = 25, "ann" = 2}
+{} 0 true 0
+{"new" = 5}
+{}
+Bag{items = {"b" = 2}, tags = {"t" = ["y", "z"]}}
+{"k" = Bag{items = {"n" = 1}, tags = {}}} Bag{items = {"b" = 2}, tags = {"t" = ["y", "z"]}}
+{3 = 3, 4 = 4, 1 = 1} {3 = 3, 4 = 4, 5 = 5}
+true
+`)
+}

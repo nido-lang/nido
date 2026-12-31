@@ -233,6 +233,7 @@ Expr :: union {
 	^Unary_Expr,
 	^Binary_Expr,
 	^Ternary_Expr,
+	^Or_Else_Expr,
 	^Composite_Lit,
 	^New_Expr,
 	^Pointer_Type,
@@ -398,6 +399,13 @@ Binary_Expr :: struct {
 }
 
 // cond ? then_value : else_value
+// `ages["sam"] or_else 0`
+Or_Else_Expr :: struct {
+	pos:      lexer.Pos,
+	expr:     Expr,
+	fallback: Expr,
+}
+
 Ternary_Expr :: struct {
 	pos:        Pos, // start of `cond`
 	cond:       Expr,
@@ -415,6 +423,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Unary_Expr:    return n.pos
 	case ^Binary_Expr:   return n.pos
 	case ^Ternary_Expr:  return n.pos
+	case ^Or_Else_Expr:  return n.pos
 	case ^Composite_Lit: return n.pos
 	case ^New_Expr:      return n.pos
 	case ^Pointer_Type:  return n.pos

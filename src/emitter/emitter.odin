@@ -1056,8 +1056,7 @@ hoist_if_list_moves :: proc(e: ^Emitter, place: ast.Expr, values: []ast.Expr) {
 }
 
 // in_list reports whether a place is in the elements of a list or the values of
-// a map, directly or
-// inside structs and fixed arrays that are.
+// a map, directly or inside structs and fixed arrays that are.
 in_list :: proc(e: ^Emitter, place: ast.Expr) -> bool {
 	if checker.entity_of(e.info, place) != nil {
 		return false
@@ -1089,6 +1088,7 @@ has_call :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 	case ^ast.Basic_Lit:     return false
 	case ^ast.Unary_Expr:    return has_call(e, n.operand)
 	case ^ast.Binary_Expr:   return has_call(e, n.left) || has_call(e, n.right)
+	case ^ast.Or_Else_Expr:  return has_call(e, n.expr) || has_call(e, n.fallback)
 	case ^ast.Selector_Expr: return has_call(e, n.expr)
 	case ^ast.Index_Expr:    return has_call(e, n.expr) || has_call(e, n.index)
 	case ^ast.Slice_Expr:    return has_call(e, n.expr) || has_call(e, n.low) || has_call(e, n.high)
@@ -1737,7 +1737,7 @@ write_min_max :: proc(e: ^Emitter, call: ^ast.Call_Expr, target: checker.Builtin
 }
 
 // write_list_change writes a call to `append`, `pop`, `delete` or `clear`,
-// which take the list's address.
+// which take the address of the list, or of the map for the last two.
 write_list_change :: proc(e: ^Emitter, call: ^ast.Call_Expr, target: checker.Builtin) {
 	values := call.args[1:]
 	t: ^checker.Type
@@ -1749,6 +1749,15 @@ write_list_change :: proc(e: ^Emitter, call: ^ast.Call_Expr, target: checker.Bui
 	}
 	write_reference(e, call.args[0])
 	ty := il_type(e, t)
+	if t.kind == .Map {
+		if target == .Clear {
+			opf(e, -1, "call void %s::'clear'(class '__Map'<!0, !1>&)", ty)
+		} else {
+			write_key(e, values[0])
+			opf(e, -2, "call void %s::'delete'(class '__Map'<!0, !1>&, !0)", ty)
+		}
+		return
+	}
 	#partial switch target {
 	case .Pop:
 		opf(e, 0, "call !0 %s::'pop'(valuetype '__List'<!0>&)", ty)
@@ -2449,6 +2458,31 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		write_label(e, otherwise)
 		e.stack -= 1 // this path arrives without the first branch's value
 		write_expr(e, n.else_value)
+		write_label(e, done)
+
+	case ^ast.Or_Else_Expr:
+		// The key is looked up once, and the fallback only worked out if it
+		// isn't there.
+		index := n.expr.(^ast.Index_Expr)
+		m := checker.type_of(e.info, index.expr)
+		it, place := new_temp(e, e.proc_decl, "__map", m), new_temp(e, e.proc_decl, "__place", checker.t_int)
+		write_expr(e, index.expr)
+		opf(e, -1, "stloc %d", it)
+		opf(e, +1, "ldloc %d", it)
+		write_key(e, index.index)
+		write_find(e, m, place)
+		missing, done := new_label(e), new_label(e)
+		opf(e, +1, "ldloc %d", place)
+		op(e, "ldc.i4 0", +1)
+		opf(e, -2, "blt L%d", missing)
+		opf(e, +1, "ldloc %d", it)
+		opf(e, 0, "ldfld !1[] %s::'values'", il_type(e, m))
+		opf(e, +1, "ldloc %d", place)
+		opf(e, -1, "ldelem %s", il_type(e, m.elem))
+		opf(e, 0, "br L%d", done)
+		write_label(e, missing)
+		e.stack -= 1 // this path arrives without the value
+		write_expr(e, n.fallback)
 		write_label(e, done)
 
 	case ^ast.Call_Expr:
@@ -3958,6 +3992,9 @@ DICTIONARY :: "class [System.Collections]System.Collections.Generic.Dictionary`2
 // keys added. An empty map is null until it gets a key. Assigning one in .NET
 // copies only the reference, so the emitter calls `copy` wherever Nido copies
 // one (write_owned).
+//
+// `delete` leaves a gap, so it moves nothing. Once more than half of the places
+// are gaps, the next key to be added packs them first.
 MAP :: `.class private auto ansi sealed beforefieldinit '__Map'<K, V>
   extends [System.Runtime]System.Object
 {
@@ -4048,6 +4085,92 @@ MAP :: `.class private auto ansi sealed beforefieldinit '__Map'<K, V>
     ret
   }
 
+  // pack closes the gaps that deleted keys left.
+  .method assembly static void 'pack'(class '__Map'<!0, !1> m) cil managed
+  {
+    .maxstack 8
+    .locals init (int32 i, int32 n)
+    br L3
+  L0:
+    ldarg.0
+    ldfld bool[] class '__Map'<!0, !1>::'live'
+    ldloc i
+    ldelem.u1
+    brfalse L2
+    ldloc i
+    ldloc n
+    beq L1
+    ldarg.0
+    ldfld !0[] class '__Map'<!0, !1>::'keys'
+    ldloc n
+    ldarg.0
+    ldfld !0[] class '__Map'<!0, !1>::'keys'
+    ldloc i
+    ldelem !0
+    stelem !0
+    ldarg.0
+    ldfld !1[] class '__Map'<!0, !1>::'values'
+    ldloc n
+    ldarg.0
+    ldfld !1[] class '__Map'<!0, !1>::'values'
+    ldloc i
+    ldelem !1
+    stelem !1
+    ldarg.0
+    ldfld bool[] class '__Map'<!0, !1>::'live'
+    ldloc n
+    ldc.i4 1
+    stelem.i1
+    ldarg.0
+    ldfld bool[] class '__Map'<!0, !1>::'live'
+    ldloc i
+    ldc.i4 0
+    stelem.i1
+    ldarg.0
+    ldfld ` + DICTIONARY + ` class '__Map'<!0, !1>::'places'
+    ldarg.0
+    ldfld !0[] class '__Map'<!0, !1>::'keys'
+    ldloc n
+    ldelem !0
+    ldloc n
+    callvirt instance void ` + DICTIONARY + `::set_Item(!0, !1)
+  L1:
+    ldloc n
+    ldc.i4 1
+    add
+    stloc n
+  L2:
+    ldloc i
+    ldc.i4 1
+    add
+    stloc i
+  L3:
+    ldloc i
+    ldarg.0
+    ldfld int32 class '__Map'<!0, !1>::'used'
+    blt L0
+    ldarg.0
+    ldfld !0[] class '__Map'<!0, !1>::'keys'
+    ldloc n
+    ldarg.0
+    ldfld int32 class '__Map'<!0, !1>::'used'
+    ldloc n
+    sub
+    call void [System.Runtime]System.Array::Clear(class [System.Runtime]System.Array, int32, int32)
+    ldarg.0
+    ldfld !1[] class '__Map'<!0, !1>::'values'
+    ldloc n
+    ldarg.0
+    ldfld int32 class '__Map'<!0, !1>::'used'
+    ldloc n
+    sub
+    call void [System.Runtime]System.Array::Clear(class [System.Runtime]System.Array, int32, int32)
+    ldarg.0
+    ldloc n
+    stfld int32 class '__Map'<!0, !1>::'used'
+    ret
+  }
+
   .method assembly static void 'set'(class '__Map'<!0, !1>& m, !0 k, !1 v) cil managed
   {
     .maxstack 8
@@ -4070,6 +4193,17 @@ MAP :: `.class private auto ansi sealed beforefieldinit '__Map'<K, V>
     ldloc 1
     ldc.i4 0
     bge L2
+    ldloc 0
+    ldfld int32 class '__Map'<!0, !1>::'used'
+    ldloc 0
+    ldfld ` + DICTIONARY + ` class '__Map'<!0, !1>::'places'
+    callvirt instance int32 ` + DICTIONARY + `::get_Count()
+    ldc.i4 2
+    mul
+    ble L3
+    ldloc 0
+    call void class '__Map'<!0, !1>::'pack'(class '__Map'<!0, !1>)
+  L3:
     ldloc 0
     ldfld int32 class '__Map'<!0, !1>::'used'
     stloc 1
@@ -4114,6 +4248,83 @@ MAP :: `.class private auto ansi sealed beforefieldinit '__Map'<K, V>
     ldloc 1
     ldarg.2
     stelem !1
+    ret
+  }
+
+  .method assembly static void 'delete'(class '__Map'<!0, !1>& m, !0 k) cil managed
+  {
+    .maxstack 8
+    .locals init (class '__Map'<!0, !1> it, int32 place, !0 no_key, !1 no_value)
+    ldarg.0
+    ldind.ref
+    stloc it
+    ldloc it
+    brfalse L0
+    ldloc it
+    ldfld ` + DICTIONARY + ` class '__Map'<!0, !1>::'places'
+    ldarg.1
+    ldloca place
+    callvirt instance bool ` + DICTIONARY + `::Remove(!0, !1&)
+    brfalse L0
+    ldloc it
+    ldfld bool[] class '__Map'<!0, !1>::'live'
+    ldloc place
+    ldc.i4 0
+    stelem.i1
+    ldloc it
+    ldfld !0[] class '__Map'<!0, !1>::'keys'
+    ldloc place
+    ldloc no_key
+    stelem !0
+    ldloc it
+    ldfld !1[] class '__Map'<!0, !1>::'values'
+    ldloc place
+    ldloc no_value
+    stelem !1
+  L0:
+    ret
+  }
+
+  .method assembly static void 'clear'(class '__Map'<!0, !1>& m) cil managed
+  {
+    .maxstack 8
+    ldarg.0
+    ldind.ref
+    brfalse L0
+    ldarg.0
+    ldind.ref
+    call void class '__Map'<!0, !1>::'empty'(class '__Map'<!0, !1>)
+  L0:
+    ret
+  }
+
+  .method assembly static void 'empty'(class '__Map'<!0, !1> m) cil managed
+  {
+    .maxstack 8
+    ldarg.0
+    ldfld ` + DICTIONARY + ` class '__Map'<!0, !1>::'places'
+    callvirt instance void ` + DICTIONARY + `::Clear()
+    ldarg.0
+    ldfld !0[] class '__Map'<!0, !1>::'keys'
+    ldc.i4 0
+    ldarg.0
+    ldfld int32 class '__Map'<!0, !1>::'used'
+    call void [System.Runtime]System.Array::Clear(class [System.Runtime]System.Array, int32, int32)
+    ldarg.0
+    ldfld !1[] class '__Map'<!0, !1>::'values'
+    ldc.i4 0
+    ldarg.0
+    ldfld int32 class '__Map'<!0, !1>::'used'
+    call void [System.Runtime]System.Array::Clear(class [System.Runtime]System.Array, int32, int32)
+    ldarg.0
+    ldfld bool[] class '__Map'<!0, !1>::'live'
+    ldc.i4 0
+    ldarg.0
+    ldfld int32 class '__Map'<!0, !1>::'used'
+    call void [System.Runtime]System.Array::Clear(class [System.Runtime]System.Array, int32, int32)
+    ldarg.0
+    ldc.i4 0
+    stfld int32 class '__Map'<!0, !1>::'used'
     ret
   }
 
