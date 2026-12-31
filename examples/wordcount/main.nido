@@ -1,0 +1,40 @@
+Main :: proc()
+	counts := count(words("The cat sat on the mat. The dog saw the cat, and the cat ran!"))
+	println(counts)
+
+	best := ""
+	for word, n in counts
+		if n > (counts[best] or_else 0) do best = word
+	;
+	println($"The most common word is \"{best}\", {counts[best]} times")
+
+	_, has_dog := counts["dog"]
+	println("dog:", has_dog)
+
+	for word, n in counts
+		if n == 1 do delete(&counts, word)
+	;
+	println("more than once:", counts)
+;
+
+count :: func(words: [*]string) -> map[string]int
+	counts: map[string]int
+	for word in words do counts[word] = (counts[word] or_else 0) + 1
+	return counts
+;
+
+// words splits a text into its words, in small letters.
+words :: func(text: string) -> [*]string
+	found: [*]string
+	word := ""
+	for r in text + " "
+		switch r
+		case 'a'..='z' do word += string(r)
+		case 'A'..='Z' do word += string('a' + (r - 'A'))
+		case else
+			if word != "" do append(&found, word)
+			word = ""
+		;
+	;
+	return found
+;

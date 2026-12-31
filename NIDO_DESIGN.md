@@ -9,7 +9,7 @@ Design as of Dec 15, 2026. Author: Tausy.
 - **The compiler is written in Odin.** It reads no .NET metadata: .NET is reached only through bindings that ship with Nido (see ".NET bindings"). There is no runtime library.
 - **Everything below is decided** unless it appears under "Possible future features" or "Open questions." Don't reintroduce rejected options: braces for blocks, `Result` types or exceptions for Nido errors, `using`, tagged unions (deferred), C#-facing exports (deferred), a retargetable backend, or calling .NET members that no binding declares (reading .NET metadata was replaced by bindings on 2026-12-27).
 - **Companion docs:** [GRAMMAR.md](GRAMMAR.md) is the formal grammar (full lexical grammar, syntax growing per milestone); [COMPILER_DESIGN.md](COMPILER_DESIGN.md) is how the compiler is split and built.
-- **Status:** milestones 1 to 6 and 7a to 7c are done: the pipeline runs end to end (loader, lexer, parser, checker, emitter, `ilasm`, `dotnet`) for values of every built-in type, operators, conversions, variables, constants, `zero`, `if` and every `for` form with `break`, `again` and labels, setup declarations, procs and `func`s with parameters and results (several, named or not), `=>` bodies, declarations with several names, `_`, structs as plain values (fields, literals, `==`, methods with `self`, and literals that take their type from their surroundings), references (`^T`, `new`, `nil`, `p^`), `&` parameters, aliases and distinct types (`as`), global variables, programs of several files and packages, warnings, runes, slices (`[]T`) and lists (`[*]T`), fixed arrays (`[N]T`), loops over all of them and over strings, enums, `switch`, reading strings by position, strings with values in them, `min` and `max`, and `println`. What it can do, its temporary shortcuts and the next stages are in [COMPILER_DESIGN.md](COMPILER_DESIGN.md); [README.md](README.md) covers building and using it, and [examples/](examples/) holds tested example programs. Next comes milestone 7d, maps; .NET bindings follow in milestone 8.
+- **Status:** milestones 1 to 7 are done: the pipeline runs end to end (loader, lexer, parser, checker, emitter, `ilasm`, `dotnet`) for values of every built-in type, operators, conversions, variables, constants, `zero`, `if` and every `for` form with `break`, `again` and labels, setup declarations, procs and `func`s with parameters and results (several, named or not), `=>` bodies, declarations with several names, `_`, structs as plain values (fields, literals, `==`, methods with `self`, and literals that take their type from their surroundings), references (`^T`, `new`, `nil`, `p^`), `&` parameters, aliases and distinct types (`as`), global variables, programs of several files and packages, warnings, runes, slices (`[]T`) and lists (`[*]T`), fixed arrays (`[N]T`), maps (`map[K]V`) with `or_else`, loops over all of them and over strings, enums, `switch`, reading strings by position, strings with values in them, `min` and `max`, and `println`. What it can do, its temporary shortcuts and the next stages are in [COMPILER_DESIGN.md](COMPILER_DESIGN.md); [README.md](README.md) covers building and using it, and [examples/](examples/) holds tested example programs. Next comes milestone 8, .NET bindings.
 
 ## Overview
 
@@ -911,6 +911,33 @@ Main :: proc()
 - **Guaranteed tail calls:** an explicit form such as `return tail Count(n - 1)` that emits the CIL `tail.` prefix, and is a compile error where the CLR forbids it (inside a pending `defer`, or when passing `&` to a local). Today calls are emitted normally, and the .NET JIT makes tail calls on its own when it's safe, without guaranteeing them, as in Go and Odin.
 - **An unordered map** (Tausy's idea, 2026-12-31): a directive, perhaps with a `#`, such as `#unordered map[string]int`, for a map on .NET's plain `Dictionary`, which makes no promise about order. It was meant for big maps with many deletes, before the ordinary map got fast ones, so it would now only make adding faster (79 ns against 137) and save some memory (see COMPILER_DESIGN.md, "Milestone 7d: maps"). To settle: the spelling, since Nido has no directives yet; whether it is a type of its own or converts to an ordinary map; and what a loop over one does, since an order that only looks right is what the ordinary map avoids.
 - **A program without `Main`** (Tausy's idea, 2026-12-28; not soon): statements at the top level of `main.nido` would run as the program, so hello world is one line, `println("Hello!")`. A program without a `main.nido` would need a `Main` proc, as now. C# has this too, in any one file rather than one with a fixed name. To settle: whether `x := 5` there is a global, as it is in every file now, or a variable of the program's own; whether a `main.nido` can still have a `Main` proc instead, as every example does; and how statements mix with procs and types in one file. Statements at the top level are errors today, so if `Main` stays allowed, adding it later breaks no existing code.
+
+## Known weak spots
+
+Things that work, but not as well as they could. None is urgent; each is worth a look in a plan review, or when a real program runs into it. (Tausy asked for this list on 2026-12-31.)
+
+**Maps**
+
+- **A change to a value can be lost in a loop that adds a key.** In `for name, &hp in health`, adding a key can move the values to bigger memory, and a change to `hp` later in the same pass then goes to the old one. The panic at the next pass normally shows the mistake, but leaving with `break` or `return` first skips it. `for &v` over a list has the same gap after an `append`. Closing it means a check at every use of `hp`, in every such loop.
+- **Struct, list, array, map and reference keys are slower than plain ones.** A lookup with a small struct took about 47 ns on .NET 10, against about 8 ns with an `int`, since .NET has to call Nido's own `==` and hash.
+- **NaN as a key follows two rules.** In a `map[f64]V`, NaN is found again, though `nan == nan` is false; that is how .NET compares keys. Inside a struct key, `==` decides, so a key with a NaN in it can't be found or deleted, and only `clear` removes it.
+- **`or_else` covers only the last key.** In `grid["a"]["b"] or_else 0`, a missing `"a"` is still a panic; `(grid["a"] or_else {})["b"] or_else 0` covers both. This is on purpose, since one `or_else` for every key could hide a mistake in the first.
+
+**`func`**
+
+- **A `func` can't change a slice it made once the slice is in a list or a map.** `c["a"] = {1}` and then `c["a"][0] = 2` is an error, though nothing outside the `func` could see it. The check follows slices held in variables, not inside other values.
+
+**Types**
+
+- **`max(.Low, .High)` is an error,** even in `l: Level = max(.Low, .High)`: at least one of the values must name the enum, as in `max(Level.Low, .High)`.
+- **`x: f64 = (a ? 1 : 2) + 1` is an error,** though `x: f64 = a ? 1 : 2` works: a calculation makes the untyped result an `int` at once.
+- **A `switch` on a `bool` with both `case true` and `case false` doesn't count as covering everything,** so a proc can't end in one without a `case else`. Only enums are checked that way; `if` and `else` fit a `bool` better.
+
+**Strings and messages**
+
+- **A loop over string positions sees some characters twice.** `for i in 0..<len(s)` with `s[i]` gives an emoji and then `�`; `for r, i in s` is the right loop, and nothing warns about the other (see "Strings", "Half a character reads as `�`").
+- **A missing `}` in a string gives two errors at one place:** `$"{name"` reports an unclosed string as well as the missing `}`.
+- **A stack overflow isn't a Nido panic.** .NET ends the program itself, with its own message and exit code (see COMPILER_DESIGN.md, "How it works today").
 
 ## Open questions
 
