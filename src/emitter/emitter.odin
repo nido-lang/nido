@@ -878,7 +878,9 @@ write_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 		write_statement(e, s.setup, d)
 	}
 	if s.over != nil {
-		if checker.sequence_in(checker.type_of(e.info, s.over)) != nil {
+		if checker.type_of(e.info, s.over).kind == .Map {
+			write_map_for(e, s, d)
+		} else if checker.sequence_in(checker.type_of(e.info, s.over)) != nil {
 			write_each_for(e, s, d)
 		} else {
 			write_string_for(e, s, d)
@@ -1639,6 +1641,71 @@ write_array_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 		opf(e, 0, "ldobj %s", il_type(e, t.elem))
 	}
 	opf(e, -1, "stloc %d", var.local)
+	write_block(e, s.body, d)
+	opf(e, 0, "br L%d", labels.again)
+	write_label(e, labels.done)
+}
+
+// write_map_for writes a loop over a map. Hidden locals hold the map, where it
+// came from and how many keys it had been given, to check before each pass that
+// it is still the same one with none added, and the place of the key. A deleted
+// key leaves a gap, which `next` skips.
+write_map_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
+	var := e.info.loop_vars[s]
+	value, has_value := e.info.loop_indexes[s]
+	t := checker.type_of(e.info, s.over)
+	ty := il_type(e, t)
+	it := new_temp(e, d, "__map", t)
+	from := new_temp(e, d, "__from", t, true)
+	added := new_temp(e, d, "__added", checker.t_int)
+	place := new_temp(e, d, "__place", checker.t_int)
+	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
+	e.loop_labels[s] = labels
+
+	if addressable(e, s.over) {
+		write_address(e, s.over)
+		op(e, "dup", +1)
+		opf(e, -1, "stloc %d", from)
+		op(e, "ldind.ref", 0)
+		opf(e, -1, "stloc %d", it)
+	} else {
+		write_expr(e, s.over)
+		opf(e, -1, "stloc %d", it)
+		opf(e, +1, "ldloca %d", it)
+		opf(e, -1, "stloc %d", from)
+	}
+	opf(e, +1, "ldloc %d", it)
+	opf(e, 0, "call int32 %s::'added_to'(class '__Map'<!0, !1>)", ty)
+	opf(e, -1, "stloc %d", added)
+	op(e, "ldc.i4 -1", +1)
+	opf(e, -1, "stloc %d", place)
+
+	write_label(e, labels.again)
+	opf(e, +1, "ldloc %d", from)
+	opf(e, +1, "ldloc %d", it)
+	opf(e, +1, "ldloc %d", added)
+	opf(e, -3, "call void %s::'check_loop'(class '__Map'<!0, !1>&, class '__Map'<!0, !1>, int32)", ty)
+	opf(e, +1, "ldloc %d", it)
+	opf(e, +1, "ldloc %d", place)
+	opf(e, -1, "call int32 %s::'next'(class '__Map'<!0, !1>, int32)", ty)
+	op(e, "dup", +1)
+	opf(e, -1, "stloc %d", place)
+	op(e, "ldc.i4 0", +1)
+	opf(e, -2, "blt L%d", labels.done)
+
+	opf(e, +1, "ldloc %d", it)
+	opf(e, 0, "ldfld !0[] %s::'keys'", ty)
+	opf(e, +1, "ldloc %d", place)
+	opf(e, -1, "ldelem %s", il_type(e, key_type(t)))
+	wrap(e, t.key)
+	opf(e, -1, "stloc %d", var.local)
+	if has_value {
+		opf(e, +1, "ldloc %d", it)
+		opf(e, 0, "ldfld !1[] %s::'values'", ty)
+		opf(e, +1, "ldloc %d", place)
+		opf(e, -1, "%s %s", "ldelema" if value.by_ref else "ldelem", il_type(e, t.elem))
+		opf(e, -1, "stloc %d", value.local)
+	}
 	write_block(e, s.body, d)
 	opf(e, 0, "br L%d", labels.again)
 	write_label(e, labels.done)
@@ -3989,7 +4056,7 @@ DICTIONARY :: "class [System.Collections]System.Collections.Generic.Dictionary`2
 // MAP is the .NET type of every map (COMPILER_DESIGN.md, "Milestone 7d: maps"):
 // the keys and values in the order they were added, `used` places of them, and
 // each key's place. A place is `live` while it holds a key. `added` counts the
-// keys added. An empty map is null until it gets a key. Assigning one in .NET
+// keys added, for `check_loop`: a loop over the map calls it before each pass. An empty map is null until it gets a key. Assigning one in .NET
 // copies only the reference, so the emitter calls `copy` wherever Nido copies
 // one (write_owned).
 //
@@ -4326,6 +4393,64 @@ MAP :: `.class private auto ansi sealed beforefieldinit '__Map'<K, V>
     ldc.i4 0
     stfld int32 class '__Map'<!0, !1>::'used'
     ret
+  }
+
+  // next gives the first place after a place that holds a key, or -1.
+  .method assembly static int32 'next'(class '__Map'<!0, !1> m, int32 place) cil managed
+  {
+    .maxstack 8
+    ldarg.0
+    brfalse L2
+  L0:
+    ldarg.1
+    ldc.i4 1
+    add
+    starg 1
+    ldarg.1
+    ldarg.0
+    ldfld int32 class '__Map'<!0, !1>::'used'
+    bge L2
+    ldarg.0
+    ldfld bool[] class '__Map'<!0, !1>::'live'
+    ldarg.1
+    ldelem.u1
+    brfalse L0
+    ldarg.1
+    ret
+  L2:
+    ldc.i4 -1
+    ret
+  }
+
+  .method assembly static int32 'added_to'(class '__Map'<!0, !1> m) cil managed
+  {
+    .maxstack 8
+    ldarg.0
+    brtrue L0
+    ldc.i4 0
+    ret
+  L0:
+    ldarg.0
+    ldfld int32 class '__Map'<!0, !1>::'added'
+    ret
+  }
+
+  .method assembly static void 'check_loop'(class '__Map'<!0, !1>& from, class '__Map'<!0, !1> m, int32 added) cil managed
+  {
+    .maxstack 8
+    ldarg.0
+    ldind.ref
+    ldarg.1
+    bne.un L0
+    ldarg.1
+    call int32 class '__Map'<!0, !1>::'added_to'(class '__Map'<!0, !1>)
+    ldarg.2
+    bne.un L0
+    ret
+  L0:
+    ldstr "a key was added to the map, or the map was replaced, inside a loop over it"
+    newobj instance void [System.Runtime]System.InvalidOperationException::.ctor(string)
+    throw
   }
 
   .method assembly static class '__Map'<!0, !1> 'copy'(class '__Map'<!0, !1> m) cil managed

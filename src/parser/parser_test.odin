@@ -515,11 +515,12 @@ reference_loops :: proc(t: ^testing.T) {
 	expect_ast(t, in_main("for s := g(), &v, i in s do f(v)"), main_tree("(for (var s = (call g)) &v, i in s ((call f v)))"))
 	expect_ast(t, in_main("for n: int, &v, i in s do f(v)"), main_tree("(for (var n : int) &v, i in s ((call f v)))"))
 	expect_ast(t, in_main("for n: int, &v in s do f(v)"), main_tree("(for (var n : int) &v in s ((call f v)))"))
-	expect_message(t, in_main("for v, &i in s do f()"), 2, 9, "expected a name after `,`, got `&`")
+	expect_message(t, in_main("for v, &5 in s do f()"), 2, 10, "expected a name after `&`, got `5`")
+	expect_message(t, in_main("for i, &j in 0..<5 do f()"), 2, 15, "expected a map after `in`, got a range")
 	expect_message(t, in_main("for &v, &i in s do f()"), 2, 10, "expected a name after `,`, got `&`")
 	expect_message(t, in_main("for v, 5 in s do f()"), 2, 9, "expected a name after `,`, got `5`")
-	expect_message(t, in_main("for n := 3, v, &i in s do f()"), 2, 17, "expected a name after `,`, got `&`")
-	expect_message(t, in_main("for n: int, v, &i in s do f()"), 2, 17, "expected a name after `,`, got `&`")
+	expect_message(t, in_main("for n := 3, &v, &i in s do f()"), 2, 18, "expected a name after `,`, got `&`")
+	expect_message(t, in_main("for n: int, &v, &i in s do f()"), 2, 18, "expected a name after `,`, got `&`")
 	expect_message(t, in_main("for &5 in s do f()"), 2, 7, "expected a name after `&`, got `5`")
 	expect_message(t, in_main("for &v do f()"), 2, 9, "expected `in` after `v`, got `do`")
 	expect_message(t, in_main("for v, i do f()"), 2, 11, "expected `in` after `i`, got `do`")
@@ -1130,4 +1131,11 @@ or_else_values :: proc(t: ^testing.T) {
 	expect_ast(t, in_main("x := a[k] or_else b[k] or_else 0"), main_tree("(var x = (or_else (index a k) (or_else (index b k) 0)))"))
 	expect_ast(t, in_main("x := (a[k]\n\tor_else\n\t0)"), main_tree("(var x = (or_else (index a k) 0))"))
 	expect_message(t, in_main("x := m[k] or_else"), 2, 19, "expected an expression, got a new line")
+}
+
+@(test)
+map_loops :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("for k, &v in m do f()"), main_tree("(for k, &v in m ((call f)))"))
+	expect_ast(t, in_main("for n := 3, k, &v in m do f()"), main_tree("(for (var n = 3) k, &v in m ((call f)))"))
+	expect_ast(t, in_main("for n: int, k, &v in m do f()"), main_tree("(for (var n : int) k, &v in m ((call f)))"))
 }

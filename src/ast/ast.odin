@@ -155,11 +155,12 @@ For_Stmt :: struct {
 	cond:  Expr,   // nil for a loop that runs forever, or a range loop
 	body:  ^Block,
 
-	// A range loop, or a loop over a string, a slice or a list: `var` is
+	// A range loop, or a loop over a string, a slice, a list or a map: `var` is
 	// non-nil, and `over` is what it goes over.
 	var:       ^Ident,
 	by_ref:    bool,   // `for &v in s`: `v` is the element itself
-	index:     ^Ident, // `i` in `for r, i in s`; nil if not asked for
+	index:     ^Ident, // `i` in `for r, i in s`, or a map's value; nil if not asked for
+	index_by_ref: bool, // `for k, &v in m`: `v` is the value itself
 	over:      Expr,   // nil for a range
 	low, high: Expr,
 	inclusive: bool, // `..=` rather than `..<`

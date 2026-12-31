@@ -1551,8 +1551,8 @@ runes :: proc(t: ^testing.T) {
 @(test)
 loops_over_strings :: proc(t: ^testing.T) {
 	expect_ok(t, with_procs("s := \"abc\"\n\tfor r, i in s\n\t\tx: rune = r\n\t\tn: int = i\n\t\tprintln(x, n)\n\t;\n\tfor _ in s do println()\n\tfor _, _ in \"x\" + s do println()\n\tfor r in Name(s) do println(r, count(s))", "Name as distinct string\ncount :: func(s: string) -> int\n\tn := 0\n\tfor _ in s do n += 1\n\treturn n\n;\n"))
-	expect_message(t, with_procs("for x in 5 do println(x)", ""), 2, 11, "expected a range, a string, a slice, a list, a fixed array or the name of an enum after `in`, got an `int`")
-	expect_message(t, with_procs("for x in 'a' do println(x)", ""), 2, 11, "expected a range, a string, a slice, a list, a fixed array or the name of an enum after `in`, got a `rune`")
+	expect_message(t, with_procs("for x in 5 do println(x)", ""), 2, 11, "expected a range, a string, a slice, a list, a fixed array, a map or the name of an enum after `in`, got an `int`")
+	expect_message(t, with_procs("for x in 'a' do println(x)", ""), 2, 11, "expected a range, a string, a slice, a list, a fixed array, a map or the name of an enum after `in`, got a `rune`")
 	expect_message(t, with_procs("for x in zero do println(x)", ""), 2, 11, ZERO_HAS_NO_TYPE)
 	expect_message(t, with_procs("for r in \"a\"\n\t\tr = 'b'\n\t;", ""), 3, 3, "`r` can't be changed: it is a loop variable")
 	expect_message(t, with_procs("for r, i in \"a\"\n\t\ti += 1\n\t\tprintln(r)\n\t;", ""), 3, 3, "`i` can't be changed: it is a loop variable")
@@ -1586,7 +1586,7 @@ loops_over_sequences_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("for &x in [*]int{1} do x = 1", LOOP_DECLS), 2, 12, "only the elements of a list in a variable can be changed")
 	expect_message(t, with_procs("for &r in \"abc\" do println(r)", LOOP_DECLS), 2, 12, "expected a slice, a list or a fixed array after `in`, got a `string`")
 	expect_message(t, with_procs("for &r in 5 do println(r)", LOOP_DECLS), 2, 12, "expected a slice, a list or a fixed array after `in`, got an `int`")
-	expect_message(t, with_procs("for x in Bag{} do println(x)", LOOP_DECLS), 2, 11, "expected a range, a string, a slice, a list, a fixed array or the name of an enum after `in`, got a `Bag`")
+	expect_message(t, with_procs("for x in Bag{} do println(x)", LOOP_DECLS), 2, 11, "expected a range, a string, a slice, a list, a fixed array, a map or the name of an enum after `in`, got a `Bag`")
 	expect_message(t, with_procs("", LOOP_DECLS + "f :: proc(s: [*]int)\n\tfor &x in s do x = 1\n;\n"), 13, 12, "the elements of `s` can't be changed: `s` is a parameter")
 }
 
@@ -2044,7 +2044,7 @@ enum_uses :: proc(t: ^testing.T) {
 	bad(t, "Level.Low.Raise()", 2, "the `proc` method `Raise` can only be called on a variable")
 	bad(t, "for l in Level do l.Raise()", 20, "the `proc` method `Raise` can't be called on `l`: `l` is a loop variable")
 	bad(t, "for &l in Level do println(l)", 12, "expected a slice, a list or a fixed array after `in`, got the type `Level`")
-	bad(t, "for l in Level.Low do println(l)", 11, "expected a range, a string, a slice, a list, a fixed array or the name of an enum after `in`, got a `Level`")
+	bad(t, "for l in Level.Low do println(l)", 11, "expected a range, a string, a slice, a list, a fixed array, a map or the name of an enum after `in`, got a `Level`")
 	bad(t, "for l in int do println(l)", 11, "expected a value, got the type `int`")
 	bad(t, "for l in Level do l = .Low", 20, "`l` can't be changed: it is a loop variable")
 	expect_message(t, "C :: enum\n\tRed\n;\nC.Red :: proc()\n;\nMain :: proc()\n;", 4, 3, "`C` already has a value `Red`")
@@ -2197,4 +2197,29 @@ or_else_and_delete :: proc(t: ^testing.T) {
 	bad(t, "m :: map[int]int{1 = 1}\n\tclear(&m)", 3, 9, "`m` can't be passed by reference: it is declared with `::`")
 	expect_message(t, "f :: func(m: &map[int]int) -> int\n\tclear(&m)\n\treturn 1\n;\nMain :: proc()\n\tm: map[int]int\n\tprintln(f(&m))\n;", 2, 9, "`m` can't be changed in a `func`")
 	expect_message(t, "f :: func(m: map[int][]int, s: []int) -> int\n\ta := m[1] or_else s\n\ta[0] = 1\n\treturn 1\n;\nMain :: proc() => println(f({}, {}))", 3, 2, "a `func` can only change the elements of a slice it made, got `a`")
+}
+
+@(test)
+map_loops :: proc(t: ^testing.T) {
+	DECLS :: "Coin :: enum\n\tPenny\n;\nages := map[string]int{\"a\" = 1}\nget :: proc() -> map[string]int => {}\n"
+	expect_ok(t, with_procs("for name in ages do println(name)\n\tfor name, age in ages do println(name + \"!\", age + 1)\n\tfor _, &age in ages do age += 1\n\tfor k, v in get() do println(k, v)", DECLS))
+	expect_ok(t, "f :: func(m: map[string]int) -> int\n\tn := m\n\tfor k, &v in n\n\t\tv = len(k)\n\t\tdelete(&n, k)\n\t;\n\tfor _, &v in n do v += 1\n\treturn len(n)\n;\nMain :: proc() => println(f({}))")
+
+	bad :: proc(t: ^testing.T, body: string, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(body, DECLS), 2, column, message, loc)
+	}
+	bad(t, "for &k in ages do println(k)", 12, "expected a slice, a list or a fixed array after `in`, got a `map[string]int`")
+	bad(t, "for &k, v in ages do println(k, v)", 15, "expected a slice, a list or a fixed array after `in`, got a `map[string]int`")
+	bad(t, "for k, v in ages do v = len(k)", 22, "`v` can't be changed: it is a loop variable")
+	bad(t, "for k in ages do k = \"\"", 19, "`k` can't be changed: it is a loop variable")
+	bad(t, "for x, &i in []int{1} do println(x, i)", 15, "expected a map after `in`, got a `[]int`")
+	bad(t, "for x, &i in \"abc\" do println(x, i)", 15, "expected a map after `in`, got a `string`")
+	bad(t, "for x, &i in Coin do println(x, i)", 15, "expected a map after `in`, got the type `Coin`")
+	bad(t, "for x, &i in zero do println(x, i)", 15, "expected a map after `in`, got `zero`")
+	bad(t, "for _, &v in get() do v = 1", 15, "a value of a call's result can't be changed")
+	bad(t, "for _, &v in map[int]int{1 = 1} do v = 1", 15, "only the values of a map in a variable can be changed")
+	expect_message(t, "f :: proc(m: map[string]int)\n\tfor _, &v in m do v = 1\n;\nMain :: proc() => f({})", 2, 15, "the values of `m` can't be changed: `m` is a parameter")
+	expect_message(t, "f :: func(m: &map[int]int) -> int\n\tfor _, &v in m do v = 1\n\treturn 1\n;\nMain :: proc()\n\tm: map[int]int\n\tprintln(f(&m))\n;", 2, 20, "`v` can't be changed in a `func`")
+	expect_message(t, "f :: func(m: map[int][]int) -> int\n\tfor _, v in m do v[0] = 1\n\treturn 1\n;\nMain :: proc() => println(f({}))", 2, 19, "a `func` can only change the elements of a slice it made, got `v`")
+	expect_warnings(t, with_procs("for k, v in ages do println(k)", DECLS), {"2:9 `v` is declared but never read"})
 }

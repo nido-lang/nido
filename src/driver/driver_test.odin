@@ -3150,6 +3150,7 @@ slices_across_packages :: proc(t: ^testing.T) {
 @(test)
 slice_panics :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
+	MAP_CHANGED :: "a key was added to the map, or the map was replaced, inside a loop over it"
 	Case :: struct {
 		body, message: string,
 	}
@@ -3167,6 +3168,13 @@ slice_panics :: proc(t: ^testing.T) {
 		{"m := map[string]int{\"a\" = 1}\n\tm[\"b\"] += 1", "the key \"b\" isn't in the map"},
 		{"m: map[int]int\n\t_ = m[5]", "the key 5 isn't in the map"},
 		{"m: map[rune][*]int\n\tm['x'][0] = 5", "the key 'x' isn't in the map"},
+		{"m := map[int]int{1 = 1}\n\tfor k in m do m[k + 1] = 1", MAP_CHANGED},
+		{"m := map[int]int{1 = 1, 2 = 2}\n\tfor k in m\n\t\tdelete(&m, k)\n\t\tm[k] = 1\n\t;", MAP_CHANGED},
+		{"m := map[int]int{1 = 1}\n\tfor k in m do m = {k = 1}", MAP_CHANGED},
+		{"m := map[int]int{1 = 1}\n\tfor _ in m do m = zero", MAP_CHANGED},
+		{"m := map[int]int{1 = 1}\n\tfor k in m\n\t\tclear(&m)\n\t\tm[k] = 1\n\t;", MAP_CHANGED},
+		{"m := map[int]int{1 = 1}\n\tfor _, &v in m\n\t\tv = 2\n\t\tm[v] = 1\n\t;", MAP_CHANGED},
+		{"m := map[int]map[int]int{1 = {1 = 1}}\n\tfor k in m[1] or_else {} do m[1][k + 1] = 1", MAP_CHANGED},
 		{"a: [*]int\n\tpop(&a)", "expected an element to `pop`, but the list is empty"},
 		{"a := [*]int{1, 2}\n\tfor x in a do append(&a, x)", "the list was resized or replaced inside a loop over it"},
 		{"a := [*]int{1, 2}\n\tfor _ in a do pop(&a)", "the list was resized or replaced inside a loop over it"},
@@ -5147,5 +5155,162 @@ Bag{items = {"b" = 2}, tags = {"t" = ["y", "z"]}}
 {"k" = Bag{items = {"n" = 1}, tags = {}}} Bag{items = {"b" = 2}, tags = {"t" = ["y", "z"]}}
 {3 = 3, 4 = 4, 1 = 1} {3 = 3, 4 = 4, 5 = 5}
 true
+`)
+}
+
+@(test)
+build_and_run_map_loops :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `Name as distinct string
+Coin :: enum
+	Penny
+	Dime
+;
+Player :: struct
+	hp: int
+	items: map[string]int
+;
+Player.Heal :: proc(n: int)
+	self.hp += n
+;
+zoo := map[string]int{"cat" = 1, "dog" = 2, "cow" = 3}
+bump :: proc(n: &int)
+	n += 1
+;
+make_map :: proc() -> map[string]int
+	println("made")
+	return {"x" = 1, "y" = 2}
+;
+double :: func(m: map[string]int) -> map[string]int
+	out := m
+	for _, &n in out do n *= 2
+	return out
+;
+total :: func(m: map[string]int) -> int
+	sum := 0
+	for _, n in m do sum += n
+	return sum
+;
+largest :: func(m: &map[string]int) -> int
+	best := 0
+	for _, &n in m do best = max(best, n)
+	return best
+;
+Main :: proc()
+	ages := map[string]int{"ann" = 30, "bob" = 25, "cat" = 41}
+	for name in ages do print(name, "")
+	println()
+	for name, age in ages do print(name, age, "")
+	println()
+	for _, age in ages do print(age, "")
+	println()
+	for name, &age in ages
+		if name == "bob" do again
+		age += 1
+		bump(&age)
+	;
+	println(ages, double(ages), total(ages), largest(&ages))
+	for name, age in ages do ages[name] = age * 2
+	println(ages)
+	for name, age in ages
+		if age == 50 do delete(&ages, name)
+	;
+	println(ages)
+	// A key not reached yet is skipped once it is deleted.
+	for name in zoo
+		println(name)
+		delete(&zoo, "dog")
+	;
+	for name in zoo do delete(&zoo, name)
+	println(zoo, len(zoo))
+	for name in ages
+		println(name)
+		clear(&ages)
+	;
+	println(ages)
+	for name in ages do println("never", name)
+	none: map[int]int
+	for k, v in none do println(k, v)
+	for k, v in make_map() do println(k, v)
+	for k in map[int]bool{3 = true, 1 = false} do println(k)
+
+	players := map[string]Player{"sam" = {hp = 1, items = {"rope" = 1}}, "kim" = {hp = 2}}
+	for name, &p in players
+		p.hp = 100
+		p.Heal(len(name))
+		p.items["map"] = 1
+		for item, &n in p.items do n += len(item)
+	;
+	println(players)
+	for _, p in players
+		for item in p.items do print(item, "")
+	;
+	println()
+	named := map[Name]Coin{"a" = .Dime, "b" = .Penny}
+	for n, c in named do println(n, string(n) + "!", c)
+	for c, n in map[Coin]int{.Dime = 1, .Penny = 2} do println(c, n)
+	deep := map[int]map[rune]int{1 = {'a' = 1, 'b' = 2}, 2 = {'c' = 3}}
+	outer: for k, inner in deep
+		for r, n in inner
+			if r == 'b' do again outer
+			println(k, r, n)
+			if r == 'c' do break outer
+		;
+	;
+	// Adding is fine for a loop that then ends.
+	for k in deep
+		deep[k + 10] = {}
+		break
+	;
+	println(deep)
+	for extra := 5, k, &inner in deep do inner['z'] = extra + k
+	println(deep)
+	for k in deep[1] do delete(&deep[1], k)
+	println(deep[1])
+	many: map[int]int
+	for i in 0..<1000 do many[i] = i
+	for i in many do if i % 3 != 0 do delete(&many, i)
+	sum, seen := 0, 0
+	for i, n in many
+		sum += i + n
+		seen += 1
+	;
+	println(len(many), seen, sum)
+	list := [*]map[string]int{{"a" = 1}, {"b" = 2}}
+	for &m in list
+		for k, &v in m do v += len(k)
+	;
+	for m, i in list do for k, v in m do println(i, k, v)
+;
+`}}, `ann bob cat 
+ann 30 bob 25 cat 41 
+30 25 41 
+{"ann" = 32, "bob" = 25, "cat" = 43} {"ann" = 64, "bob" = 50, "cat" = 86} 100 43
+{"ann" = 64, "bob" = 50, "cat" = 86}
+{"ann" = 64, "cat" = 86}
+cat
+cow
+{} 0
+ann
+{}
+made
+x 1
+y 2
+3
+1
+{"sam" = Player{hp = 103, items = {"rope" = 5, "map" = 4}}, "kim" = Player{hp = 103, items = {"map" = 4}}}
+rope map map 
+a a! Dime
+b b! Penny
+Dime 1
+Penny 2
+1 a 1
+2 c 3
+{1 = {'a' = 1, 'b' = 2}, 2 = {'c' = 3}, 11 = {}}
+{1 = {'a' = 1, 'b' = 2, 'z' = 6}, 2 = {'c' = 3, 'z' = 7}, 11 = {'z' = 16}}
+{}
+334 334 333666
+0 a 2
+1 b 3
 `)
 }

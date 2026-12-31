@@ -343,7 +343,7 @@ Entity :: struct {
 	param:     bool,           // a proc's parameter, which can't be assigned unless it is `by_ref`
 	global:    bool,           // a variable declared at the top level, stored in a static field
 	by_ref:    bool,           // a `&` parameter, or the variable of a `for &v` loop: the address of the caller's variable or of the element
-	owned:     bool,           // a `for &v` variable over elements a `func` may change, those of a list it made
+	owned:     bool,           // a `for &v` or `for k, &v` variable over elements a `func` may change, those of a list it made
 	slice:     ast.Expr,       // a `for &v` variable: the slice whose elements it goes over in a `func`
 	not_made:  bool,           // a local variable that got a slice its proc may not have made
 	is_self:   bool,           // a method's `self`: the address of its value, in argument 0
@@ -529,7 +529,7 @@ Info :: struct {
 	named_results: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's named results, which are also among its locals
 	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
 	loop_vars: map[^ast.For_Stmt]^Entity,         // each `for … in` loop's variable
-	loop_indexes: map[^ast.For_Stmt]^Entity,      // the position `i` of each `for x, i in …` loop
+	loop_indexes: map[^ast.For_Stmt]^Entity,      // the position `i` of each `for x, i in …` loop, or the value for a map
 	packages: map[int]^ast.Package,              // each file's package, by the file's number
 	structs: [dynamic]^Type,                     // every struct type, by package, in the order declared, distinct structs last
 	distincts: [dynamic]^Type,                   // every distinct number and string type
@@ -2237,15 +2237,18 @@ declare_loop_var :: proc(c: ^Checker, name: ^ast.Ident, t: ^Type) -> ^Entity {
 // check_each checks a loop over the characters of a string or the elements of
 // a slice or list, `for v in s` or `for v, i in s`, and declares its
 // variables: a `rune` or an element, and its position. In `for &v in s`, `v`
-// is the element itself, and works like a `&` parameter.
+// is the element itself, and works like a `&` parameter. Over a map they are a key
+// and its value, and only the value can have the `&`.
 check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
-	elem := t_invalid
+	elem, second := t_invalid, t_int
 	owned := false
 	slice: ast.Expr
 	enumeration := named_enum(c, s.over)
 	t := check_value(c, s.over) if enumeration == nil else enumeration
 	switch {
 	case t == t_invalid:
+	case s.index_by_ref && t.kind != .Map:
+		errorf(c, ast.expr_pos(s.over), "expected a map after `in`, got %s%s", "the type " if enumeration != nil else "", describe_value(c, s.over, t) if enumeration == nil else strings.concatenate({"`", t.name, "`"}, c.allocator))
 	case enumeration != nil && s.by_ref:
 		errorf(c, ast.expr_pos(s.over), "expected a slice, a list or a fixed array after `in`, got the type `%s`", t.name)
 	case enumeration != nil:
@@ -2267,23 +2270,35 @@ check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 		errorf(c, ast.expr_pos(s.over), "expected a slice, a list or a fixed array after `in`, got %s", a_type(c, t))
 	case t.kind == .String:
 		elem = t_rune
+	case t.kind == .Map:
+		elem, second = t.key, t.elem
+		if s.index_by_ref {
+			owned, slice = check_elements_changeable(c, s.over)
+		}
 	case:
-		errorf(c, ast.expr_pos(s.over), "expected a range, a string, a slice, a list, a fixed array or the name of an enum after `in`, got %s", a_type(c, t))
+		errorf(c, ast.expr_pos(s.over), "expected a range, a string, a slice, a list, a fixed array, a map or the name of an enum after `in`, got %s", a_type(c, t))
 	}
 	var := declare_loop_var(c, s.var, elem)
-	var.by_ref, var.owned, var.slice = s.by_ref, owned, slice
 	c.info.loop_vars[s] = var
 	if s.index != nil {
-		c.info.loop_indexes[s] = declare_loop_var(c, s.index, t_int)
+		index := declare_loop_var(c, s.index, second if elem != t_invalid else t_invalid)
+		c.info.loop_indexes[s] = index
+		if s.index_by_ref {
+			var = index
+		}
 	}
+	// `var` is now the one that could have the `&`.
+	var.by_ref, var.owned, var.slice = s.by_ref || s.index_by_ref, owned, slice
 }
 
-// check_elements_changeable checks that `for &v` can go over a list: only one
-// that can change, since its elements are part of it. In a `func`, a list it
-// didn't make is fine too, but its elements can only be read, and false is
-// returned, with the slice the list is reached through, if any.
+// check_elements_changeable checks that `for &v` can go over a list, or
+// `for k, &v` over a map: only one that can change, since its elements are part
+// of it. In a `func`, one it didn't make is fine too, but its elements can only
+// be read, and false is returned, with the slice it is reached through, if any.
 check_elements_changeable :: proc(c: ^Checker, list: ast.Expr) -> (owned: bool, slice: ast.Expr) {
 	pos := ast.expr_pos(list)
+	kind := c.info.types[expr_key(list)].kind
+	elements := "values" if kind == .Map else "elements"
 	switch why, root := why_unchangeable(c, list); why {
 	case .Changeable:
 		return true, nil
@@ -2291,11 +2306,11 @@ check_elements_changeable :: proc(c: ^Checker, list: ast.Expr) -> (owned: bool, 
 		return false, slice_reached(c, list)
 	case .Reported, .In_Func:
 	case .Loop_Var, .Param, .Immutable, .In_String:
-		errorf(c, pos, "the elements of `%s` can't be changed: `%s` %s", selector_text(c, list), root, unchangeable_text[why])
+		errorf(c, pos, "the %s of `%s` can't be changed: `%s` %s", elements, selector_text(c, list), root, unchangeable_text[why])
 	case .Call_Result:
-		error_at(c, pos, "an element of a call's result can't be changed")
+		errorf(c, pos, "%s of a call's result can't be changed", "a value" if kind == .Map else "an element")
 	case .Not_Variable:
-		errorf(c, pos, "only the elements of %s in a variable can be changed", "a fixed array" if c.info.types[expr_key(list)].kind == .Array else "a list")
+		errorf(c, pos, "only the %s of %s in a variable can be changed", elements, "a map" if kind == .Map else "a fixed array" if kind == .Array else "a list")
 	}
 	return false, nil
 }

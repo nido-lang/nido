@@ -937,7 +937,7 @@ parse_block_body :: proc(p: ^Parser) -> ^ast.Block {
 
 // ForStmt = [ identifier ":" ] "for" [ Setup ( Expr | Range | Each ) | Expr | Range | Each ]
 //           ( "do" Statement | Block ) .
-// Each    = identifier [ "," identifier ] "in" Expr .
+// Each    = ( [ "&" ] identifier [ "," identifier ] | identifier "," "&" identifier ) "in" Expr .
 // Range   = identifier "in" Expr ( "..<" | "..=" ) Expr [ "step" Expr ] .
 // Returns nil after reporting an error.
 parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
@@ -976,19 +976,23 @@ parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 		s.by_ref = by_ref
 		if has_index {
 			next(p) // ,
+			if p.tok.kind == .And && !by_ref {
+				next(p) // &
+				s.index_by_ref = true
+			}
 			if p.tok.kind != .Ident {
-				error_here(p, fmt.aprintf("expected a name after `,`, got %s", describe(p, p.tok), allocator = p.allocator))
+				error_here(p, fmt.aprintf("expected a name after `%s`, got %s", "&" if s.index_by_ref else ",", describe(p, p.tok), allocator = p.allocator))
 				return nil
 			}
 			s.index = parse_ident(p)
 		} else if starts_range && len(s.setup.values) == len(s.setup.names) + 1 {
 			// `for n := 3, r, i in s`: `r` arrived as one value too many.
 			if var, var_by_ref := loop_var(s.setup.values[len(s.setup.values) - 1]); var != nil {
-				if by_ref {
+				if by_ref && var_by_ref {
 					error_at(p, ast.expr_pos(after_setup), "expected a name after `,`, got `&`")
 					return nil
 				}
-				s.var, s.by_ref, s.index = var, var_by_ref, range_var
+				s.var, s.by_ref, s.index, s.index_by_ref = var, var_by_ref, range_var, by_ref
 				pop(&s.setup.values)
 			}
 		}
@@ -1010,8 +1014,8 @@ parse_for :: proc(p: ^Parser, label: ^ast.Ident) -> ^ast.For_Stmt {
 			error_here(p, fmt.aprintf("expected `..<` or `..=` in the range, got %s", describe(p, p.tok), allocator = p.allocator))
 			return nil
 		}
-		if s.by_ref {
-			error_at(p, ast.expr_pos(s.low), "expected a slice, a list or a fixed array after `in`, got a range")
+		if s.by_ref || s.index_by_ref {
+			error_at(p, ast.expr_pos(s.low), "expected a map after `in`, got a range" if s.index_by_ref else "expected a slice, a list or a fixed array after `in`, got a range")
 			return nil
 		}
 		if s.index != nil {
