@@ -1,0 +1,10 @@
+coin HasMoney
+We don't sell tea
+tea HasMoney
+Here is your cola
+cola Idle
+coin HasMoney
+Here is your water
+water Empty
+Sold out
+coin Empty

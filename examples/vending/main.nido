@@ -1,0 +1,37 @@
+State :: enum
+	Idle
+	HasMoney
+	Empty
+;
+
+Machine :: struct
+	state:  State
+	drinks: int
+;
+
+Machine.Press :: proc(button: string)
+	switch self.state
+	case .Idle
+		if button == "coin" do self.state = .HasMoney
+	case .HasMoney
+		switch button
+		case "cola", "water"
+			self.drinks -= 1
+			self.state = self.drinks == 0 ? .Empty : .Idle
+			println($"Here is your {button}")
+		case "refund"
+			self.state = .Idle
+		case else
+			println($"We don't sell {button}")
+		;
+	case .Empty do println("Sold out")
+	;
+;
+
+Main :: proc()
+	m := Machine{drinks = 2}
+	for button in []string{"coin", "tea", "cola", "coin", "water", "coin"}
+		m.Press(button)
+		println(button, m.state)
+	;
+;

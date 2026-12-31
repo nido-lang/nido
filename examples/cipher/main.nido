@@ -14,11 +14,9 @@ encode :: func(text: string, by: int) -> string
 ;
 
 shift :: func(r: rune, by: int) -> rune
-	if r >= 'a' && r <= 'z'
-		return 'a' + (r - 'a' + by) % 26
+	switch r
+	case 'a'..='z' do return 'a' + (r - 'a' + by) % 26
+	case 'A'..='Z' do return 'A' + (r - 'A' + by) % 26
+	case else do return r
 	;
-	if r >= 'A' && r <= 'Z'
-		return 'A' + (r - 'A' + by) % 26
-	;
-	return r
 ;
