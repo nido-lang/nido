@@ -1327,6 +1327,17 @@ check_group :: proc(c: ^Checker, d: ^ast.Group_Decl) {
 	}
 }
 
+// dotnet_name is what .NET calls a proc in a binding: the name it gives, its group's,
+// or its own.
+dotnet_name :: proc(info: ^Info, d: ^ast.Proc_Decl, allocator := context.allocator) -> string {
+	if d.foreign_name != nil {
+		name, _ := lexer.unquote_string(d.foreign_name.text, allocator)
+		return name
+	}
+	of_group := info.group_names[d]
+	return of_group if of_group != "" else d.name.name
+}
+
 // check_compiled_name reports a type whose full name in .NET is also that of
 // a package's class: `Combat` in the root and the package `combat`.
 check_compiled_name :: proc(c: ^Checker, e: ^Entity) {

@@ -1858,7 +1858,7 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	}
 }
 
-// foreign_text is the text of a name in quotes in a binding.
+// foreign_text is the text of an assembly's name, which is in quotes in a binding.
 foreign_text :: proc(lit: ^ast.Basic_Lit, allocator: mem.Allocator) -> string {
 	text, _ := lexer.unquote_string(lit.text, allocator)
 	return text
@@ -1881,12 +1881,7 @@ write_foreign_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, d: ^ast.Proc_Decl)
 	can_be_missing := result != nil && result.kind == .Tuple // a string, and whether there is one
 	b := strings.builder_make(e.allocator)
 	fmt.sbprintf(&b, "call %s ", "void" if result == nil else il_type(e, result.elems[0] if can_be_missing else result))
-	name := d.name.name
-	if d.foreign_name != nil {
-		name = foreign_text(d.foreign_name, e.allocator)
-	} else if of_group := e.info.group_names[d]; of_group != "" {
-		name = of_group
-	}
+	name := checker.dotnet_name(e.info, d, e.allocator)
 	pkg := checker.package_of(e.info, d.pos)
 	fmt.sbprintf(&b, "[%s]%s.%s::'%s'(", foreign_text(d.foreign_block.assembly, e.allocator), pkg.namespace, d.receiver.name, name)
 	for param, i in params {

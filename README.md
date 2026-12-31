@@ -85,6 +85,8 @@ Errors are printed as `file:line:column: error: message`, and warnings, which do
 ./test.sh lexer parser    # only these packages
 ```
 
+One test compares the .NET bindings in `dotnet/` with .NET itself, through a small C# program, so running the `driver` tests needs the SDK.
+
 It prints one line per package and the full output of any that fails, and exits with 1 if any suite failed. A single suite also runs on its own with `odin test src/<package>`.
 
 The tests that need `ilasm` or `dotnet` skip themselves, with a log message, when the tools aren't installed.

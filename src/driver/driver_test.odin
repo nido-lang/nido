@@ -6,11 +6,17 @@ package driver
 // The end-to-end tests skip themselves (with a log message) when ilasm or
 // dotnet can't be found.
 
+import "core:fmt"
 import "core:log"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "../assembler"
+import "../ast"
+import "../checker"
+import "../lexer"
+import "../loader"
 
 // --- Helpers ----------------------------------------------------------------
 
@@ -6139,4 +6145,175 @@ Main :: proc()
 	;
 ;
 `}}, "0 Open 6 true\nInt32 2 true\n", own_bindings = true)
+}
+
+// describe_bindings lists everything the bindings in `<root>/dotnet/` declare, a line
+// each, as check_bindings.cs reads it.
+describe_bindings :: proc(t: ^testing.T, root: string) -> string {
+	context.allocator = context.temp_allocator
+	folders, err := os.read_all_directory_by_path(strings.concatenate({root, "/dotnet"}), context.temp_allocator)
+	testing.expectf(t, err == nil, "can't read the bindings: %v", err)
+	slice.sort_by(folders, proc(a, b: os.File_Info) -> bool {return a.name < b.name})
+	main := strings.builder_make()
+	for folder, i in folders {
+		// A name for each, since the last parts of two namespaces can be the same.
+		fmt.sbprintf(&main, "import b%d \"dotnet:%s\"\n", i, folder.name)
+	}
+	strings.write_string(&main, "Main :: proc()\n;\n")
+	dir, parent := make_project(t, "prog", {{"main.nido", strings.to_string(main)}})
+	defer os.remove_all(parent)
+
+	program, diags := loader.load(dir, nido_root = root)
+	testing.expectf(t, len(diags) == 0, "unexpected: %v", diags[:])
+	info, errors := checker.check_program(program.packages[:])
+	testing.expectf(t, len(errors) == 0, "unexpected: %v", errors[:])
+
+	b := strings.builder_make()
+	for pkg in program.packages {
+		for file in pkg.files {
+			for decl in file.decls {
+				block := decl.(^ast.Foreign_Decl) or_continue
+				assembly, _ := lexer.unquote_string(block.assembly.text)
+				for member in block.decls {
+					describe_member(&b, info, pkg, assembly, member)
+				}
+			}
+		}
+	}
+	return strings.to_string(b)
+}
+
+describe_member :: proc(b: ^strings.Builder, info: ^checker.Info, pkg: ^ast.Package, assembly: string, decl: ast.Decl) {
+	// type_name is what .NET calls a type.
+	type_name :: proc(info: ^checker.Info, t: ^checker.Type) -> string {
+		#partial switch t.kind {
+		case .I8:     return "System.SByte"
+		case .I16:    return "System.Int16"
+		case .I32:    return "System.Int32"
+		case .I64:    return "System.Int64"
+		case .U8:     return "System.Byte"
+		case .U16:    return "System.UInt16"
+		case .U32:    return "System.UInt32"
+		case .U64:    return "System.UInt64"
+		case .F32:    return "System.Single"
+		case .F64:    return "System.Double"
+		case .Bool:   return "System.Boolean"
+		case .String: return "System.String"
+		case .Rune:   return "System.Text.Rune"
+		case .Enum:   return strings.concatenate({checker.package_of(info, t.pos).namespace, ".", t.declared})
+		}
+		return t.name // which .NET won't find
+	}
+
+	switch d in decl {
+	case ^ast.Class_Decl:
+		fmt.sbprintf(b, "class\t%s\t%s.%s\n", assembly, pkg.namespace, d.name.name)
+	case ^ast.Enum_Decl:
+		for t in info.enums {
+			if t.enum_decl != d {
+				continue
+			}
+			fmt.sbprintf(b, "enum\t%s\t%s.%s\t%s", assembly, pkg.namespace, d.name.name, type_name(info, t.elem))
+			for v in t.values {
+				fmt.sbprintf(b, "\t%s=%d", v.name, v.number)
+			}
+			strings.write_byte(b, '\n')
+		}
+	case ^ast.Var_Decl:
+		fmt.sbprintf(b, "constant\t%s\t%s.%s\t%s\t", assembly, pkg.namespace, d.receiver.name, d.names[0].name)
+		switch v in info.defs[d.names[0]].value {
+		case i128:   fmt.sbprintf(b, "%d\n", v)
+		case f64:    fmt.sbprintf(b, "%.17g\n", v)
+		case bool:   strings.write_string(b, "True\n" if v else "False\n")
+		case string: fmt.sbprintf(b, "%s\n", v)
+		case rune:   fmt.sbprintf(b, "%c\n", v)
+		}
+	case ^ast.Proc_Decl:
+		result := "void"
+		if r := info.results[d]; r != nil {
+			result = "System.String?" if r.kind == .Tuple else type_name(info, r)
+		}
+		fmt.sbprintf(b, "static\t%s\t%s.%s\t%s\t%s", assembly, pkg.namespace, d.receiver.name, checker.dotnet_name(info, d), result)
+		for param in info.params[d] {
+			fmt.sbprintf(b, "\t%s%s", type_name(info, param.type), "&" if param.by_ref else "")
+		}
+		strings.write_byte(b, '\n')
+	case ^ast.Group_Decl: // its members are declared on their own
+	case ^ast.Struct_Decl, ^ast.Alias_Decl, ^ast.Foreign_Decl:
+		fmt.sbprintf(b, "unknown\t%s\t%s\n", assembly, pkg.namespace)
+	}
+}
+
+// Every type and member the bindings declare must be in .NET as declared: a mistake
+// would otherwise show only when a program runs. It needs the .NET SDK.
+@(test)
+bindings_match_dotnet :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	// Bindings with mistakes, to see that the check finds them.
+	wrong, parent := make_project(t, "root", {{"dotnet/System/w.nido", `foreign "System.Runtime"
+	Math :: class ;
+	Math.PI     :: 3.14
+	Math.TAU    :: 6.0
+	Math.E      :: 2.718281828459045
+	Math.Sqrt   :: static func(x: f32) -> f32
+	Math.Floor  :: static func(x: f64) -> i32
+	Math.absI32 :: static func(x: i32) -> i32
+	Mth         :: class ;
+	DayOfWeek   :: class ;
+	Int32.TryParse :: static proc(s: string, n: i32) -> bool
+	Int32.MaxValue :: 2147483646
+	MidpointRounding :: enum u8
+		ToEven
+	;
+	DateTimeKind :: enum
+		Unspecified
+		Utc
+	;
+	TypeCode :: enum
+		Empty
+		Objekt
+	;
+;
+foreign "System.Consol"
+	Console :: class ;
+;
+`}, {"dotnet/System.IO/p.nido", `foreign "System.Runtime"
+	Path :: class ;
+	Path.GetFileName :: static func(path: string) -> string
+	Path.Combine :: static func(a, b: string) -> (string, bool)
+;
+`}})
+	defer os.remove_all(parent)
+
+	for one in ([][2]string{
+		{NIDO_ROOT, ""},
+		{wrong, `System.Math.PI: it is 3.141592653589793, not 3.1400000000000001
+System.Math.TAU: there is no such constant
+System.Math.Sqrt: it can't take (System.Single)
+System.Math.Floor: its result is System.Double, not System.Int32
+System.Math.absI32: there is no such static method
+System.Mth: there is no such type in System.Runtime
+System.DayOfWeek: it isn't a class
+System.Int32.TryParse: it can't take (System.String, System.Int32)
+System.Int32.MaxValue: it is 2147483647, not 2147483646
+System.MidpointRounding: its number type is System.Int32, not System.Byte
+System.DateTimeKind: it also has Local=2
+System.TypeCode: it has no Objekt=1
+System.Console: there is no assembly System.Consol
+System.IO.Path.GetFileName: its result is System.String?, not System.String
+System.IO.Path.Combine: its result is System.String, not System.String?
+`},
+	}) {
+		text := describe_bindings(t, one[0])
+		path := strings.concatenate({parent, "/declarations.txt"}, context.temp_allocator)
+		testing.expect(t, os.write_entire_file(path, text) == nil, "write the declarations")
+		state, stdout, stderr, err := os.process_exec({command = {"dotnet", "run", #directory + "/check_bindings.cs", "--", path}}, context.temp_allocator)
+		if err != nil {
+			log.warnf("skipped: dotnet could not be started: %v", err)
+			return
+		}
+		want := fmt.tprintf("%schecked %d\n", one[1], strings.count(text, "\n"))
+		testing.expectf(t, state.exit_code == 0 && string(stdout) == want, "exit code %d\n--- got ---\n%s%s--- want ---\n%s", state.exit_code, string(stdout), string(stderr), want)
+	}
 }
