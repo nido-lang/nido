@@ -1866,7 +1866,9 @@ foreign_text :: proc(lit: ^ast.Basic_Lit, allocator: mem.Allocator) -> string {
 write_foreign_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) {
 	params := e.info.params[d]
 	for arg, i in call.args {
-		if params[i].type.kind == .String && !params[i].by_ref {
+		if params[i].by_ref {
+			write_reference(e, arg)
+		} else if params[i].type.kind == .String {
 			write_string_value(e, arg)
 		} else {
 			write_expr(e, arg)

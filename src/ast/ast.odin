@@ -154,6 +154,7 @@ Var_Decl :: struct {
 	names:  [dynamic]^Ident,
 	type:   Expr,
 	values: [dynamic]Expr,
+	receiver: ^Ident, // in a binding, the .NET type a constant belongs to: `Math.PI :: 3.14`
 }
 
 // --- Statements -------------------------------------------------------------

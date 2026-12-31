@@ -161,6 +161,10 @@ write_var_decl :: proc(b: ^strings.Builder, d: ^Var_Decl) {
 	case .Immutable: strings.write_string(b, "(imm ")
 	case .Constant:  strings.write_string(b, "(const ")
 	}
+	if d.receiver != nil {
+		strings.write_string(b, d.receiver.name)
+		strings.write_byte(b, '.')
+	}
 	for name, i in d.names {
 		if i > 0 {
 			strings.write_string(b, ", ")

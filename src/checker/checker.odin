@@ -73,6 +73,8 @@ Type :: struct {
 	cyclic:  bool,
 	fields_state: enum u8 {Unknown, Working_Out, Known}, // see know_fields, and know_values for an enum
 
+	constants: map[string]^Entity, // a .NET class's
+
 	values:    [dynamic]Enum_Value, // an enum's, in order
 	enum_decl: ^ast.Enum_Decl,
 }
@@ -355,6 +357,7 @@ Entity :: struct {
 	alias:     ^ast.Alias_Decl, // a type declared with `as`
 	pkg:       ^ast.Package,   // the package it is declared in, if at the top level; nil otherwise
 	imported:  ^ast.Package,   // the package an import names
+	members:   ^Type,          // for a built-in type's .NET name, such as `System.Int32`: a class with its static members
 	used:      bool,           // a local variable that is read or passed by reference, or an import whose name is used
 	builtin:   Maybe(Builtin), // a proc built into the compiler, which has no `proc_decl`
 
@@ -406,6 +409,10 @@ find_name :: proc(c: ^Checker, e: ast.Expr) -> (entity: ^Entity, pkg: ^ast.Packa
 	case ^ast.Selector_Expr:
 		id, is_ident := n.expr.(^ast.Ident)
 		if !is_ident {
+			// `System.Math.PI`, a constant of a .NET type.
+			if class, pkg_of_class := find_class(c, n.expr); class != nil && class.constants[n.field.name] != nil {
+				return class.constants[n.field.name], pkg_of_class
+			}
 			return nil, nil
 		}
 		before := find(c, id)
@@ -414,6 +421,24 @@ find_name :: proc(c: ^Checker, e: ast.Expr) -> (entity: ^Entity, pkg: ^ast.Packa
 		}
 		before.used = true
 		return c.scopes[before.imported].names[n.field.name], before.imported
+	}
+	return nil, nil
+}
+
+// find_class returns the .NET class an expression names, or nil. For the .NET name of
+// a built-in type, it is the one that holds its static members.
+find_class :: proc(c: ^Checker, e: ast.Expr) -> (class: ^Type, pkg: ^ast.Package) {
+	if _, is_sel := e.(^ast.Selector_Expr); !is_sel {
+		return nil, nil
+	}
+	entity: ^Entity
+	entity, pkg = find_name(c, e)
+	switch {
+	case entity == nil || entity.kind != .Type:
+	case entity.members != nil:
+		return entity.members, pkg
+	case entity.type != nil && entity.type.kind == .Class:
+		return entity.type, pkg
 	}
 	return nil, nil
 }
@@ -865,8 +890,18 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 	check_struct_cycles(c, info.structs[first_struct:])
 	// Methods, once every struct has its fields.
 	for decl in decls {
-		if d, is_proc := decl.(^ast.Proc_Decl); is_proc && d.receiver != nil {
-			collect_method(c, d)
+		#partial switch d in decl {
+		case ^ast.Proc_Decl:
+			if d.foreign_block != nil {
+				c.broken_methods[d] = true // until it is added
+				collect_member(c, d.receiver, d.name, d)
+			} else if d.receiver != nil {
+				collect_method(c, d)
+			}
+		case ^ast.Var_Decl:
+			if d.receiver != nil {
+				collect_member(c, d.receiver, d.names[0], d)
+			}
 		}
 	}
 	c.methods_known = true
@@ -1066,6 +1101,19 @@ check_imports :: proc(c: ^Checker, file: ^ast.File) {
 // top level, and every global variable, so they can be used before their
 // declarations and in every file.
 collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
+	if c.pkg.namespace == "System" {
+		// The built-in types have .NET names too: `System.Int32` is `i32`.
+		for b in ([]struct {name: string, type: ^Type}{
+			{"SByte", t_i8}, {"Int16", t_i16}, {"Int32", t_i32}, {"Int64", t_i64},
+			{"Byte", t_u8}, {"UInt16", t_u16}, {"UInt32", t_u32}, {"UInt64", t_u64},
+			{"Single", t_f32}, {"Double", t_f64}, {"Boolean", t_bool}, {"String", t_string},
+		}) {
+			e := new_entity(c, .Type, b.name, {}, b.type)
+			e.pkg = c.pkg
+			e.members = new_class(c, b.name, {})
+			declare(c, c.package_scope, e)
+		}
+	}
 	for decl in decls {
 		switch d in decl {
 		case ^ast.Proc_Decl:
@@ -1079,13 +1127,7 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 		case ^ast.Foreign_Decl:
 			// What is in it was added to `decls`.
 		case ^ast.Class_Decl:
-			t := new(Type, c.allocator)
-			t.kind = .Class
-			t.declared = d.name.name
-			t.name = strings.concatenate({c.pkg.name, ".", t.declared}, c.allocator) // only other packages show it
-			t.pos = d.pos
-			t.methods = make([dynamic]^ast.Proc_Decl, c.allocator)
-			e := new_entity(c, .Type, d.name.name, d.pos, t)
+			e := new_entity(c, .Type, d.name.name, d.pos, new_class(c, d.name.name, d.pos))
 			e.pkg = c.pkg
 			declare(c, c.package_scope, e)
 		case ^ast.Struct_Decl:
@@ -1131,6 +1173,9 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 				}
 			}
 		case ^ast.Var_Decl:
+			if d.receiver != nil {
+				continue // a .NET type's constants are added to it later
+			}
 			if d.kind != .Constant {
 				collect_global(c, d)
 				continue
@@ -1143,6 +1188,59 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 				c.info.defs[name] = e
 			}
 		}
+	}
+}
+
+// new_class makes the type for a .NET class.
+new_class :: proc(c: ^Checker, name: string, pos: lexer.Pos) -> ^Type {
+	t := new(Type, c.allocator)
+	t.kind = .Class
+	t.declared = name
+	t.name = strings.concatenate({c.pkg.name, ".", name}, c.allocator) // only other packages show it
+	t.pos = pos
+	t.methods = make([dynamic]^ast.Proc_Decl, c.allocator)
+	t.constants = make(map[string]^Entity, c.allocator)
+	return t
+}
+
+// member_type returns the .NET type a binding declares a member of, or nil after
+// reporting that there is none.
+member_type :: proc(c: ^Checker, receiver: ^ast.Ident, name: string) -> ^Type {
+	entity := find(c, receiver)
+	switch {
+	case entity == nil:
+		errorf(c, receiver.pos, "`%s` is not declared", receiver.name)
+	case entity.members != nil:
+		return entity.members
+	case entity.kind == .Type && entity.type != nil && entity.type.kind == .Class:
+		return entity.type
+	case:
+		errorf(c, receiver.pos, "expected a class before `.%s`, got %s", name, describe_entity(c, entity))
+	}
+	return nil
+}
+
+// collect_member adds a static member to its .NET type: a proc, or a constant.
+collect_member :: proc(c: ^Checker, receiver, name: ^ast.Ident, d: ast.Decl) {
+	t := member_type(c, receiver, name.name)
+	if t == nil {
+		return
+	}
+	if find_method(t, name.name) != nil || t.constants[name.name] != nil {
+		errorf(c, name.pos, "`%s.%s` is already declared", t.name, name.name)
+		return
+	}
+	#partial switch member in d {
+	case ^ast.Proc_Decl:
+		append(&t.methods, member)
+		c.info.receivers[member] = t
+		delete_key(&c.broken_methods, member)
+	case ^ast.Var_Decl:
+		e := new_entity(c, .Constant, strings.concatenate({t.declared, ".", name.name}, c.allocator), name.pos, nil)
+		e.decl = member
+		e.pkg = c.pkg
+		c.info.defs[name] = e
+		t.constants[name.name] = e
 	}
 }
 
@@ -1201,12 +1299,7 @@ collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		}
 		return
 	}
-	if d.foreign_block != nil {
-		if entity.type.kind != .Class {
-			errorf(c, d.receiver.pos, "expected a class before `.%s`, got %s", d.name.name, describe_entity(c, entity))
-			return
-		}
-	} else if entity.type.kind != .Struct && entity.type.kind != .Enum && entity.type.original == nil {
+	if entity.type.kind != .Struct && entity.type.kind != .Enum && entity.type.original == nil {
 		errorf(c, d.receiver.pos, "expected a struct type before `.%s`, got %s", d.name.name, describe_entity(c, entity))
 		return
 	}
@@ -4222,12 +4315,11 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 // named_class returns the .NET class an expression names, such as `System.Console`,
 // or nil if it is anything else.
 named_class :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
-	entity, _ := find_name(c, e)
-	if entity == nil || entity.kind != .Type || entity.type == nil || entity.type.kind != .Class {
-		return nil
+	class, _ := find_class(c, e)
+	if class != nil {
+		resolve_name(c, e)
 	}
-	resolve_name(c, e)
-	return entity.type
+	return class
 }
 
 // check_static_call checks a call to a static member of a .NET class:

@@ -1,0 +1,9 @@
+// .NET's `System.Int32`, which is Nido's `i32`.
+
+foreign "System.Runtime"
+	Int32.MinValue :: -2147483648
+	Int32.MaxValue :: 2147483647
+
+	// False, and 0 in `result`, if `s` isn't a whole number that fits.
+	Int32.TryParse :: static proc(s: string, result: &i32) -> bool
+;

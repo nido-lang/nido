@@ -3,6 +3,9 @@
 foreign "System.Runtime"
 	Math :: class ;
 
+	Math.PI :: 3.141592653589793
+	Math.E  :: 2.718281828459045
+
 	Math.Sqrt  :: static func(d: f64) -> f64
 	Math.Floor :: static func(d: f64) -> f64
 ;

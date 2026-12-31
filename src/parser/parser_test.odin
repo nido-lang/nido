@@ -1149,6 +1149,8 @@ foreign_blocks :: proc(t: ^testing.T) {
 	expect_message(t, "foreign System", 1, 9, "expected the name of an assembly in quotes after `foreign`, got `System`")
 	expect_message(t, "foreign \"A\"\n\tB :: struct\n;", 2, 7, "expected `class`, got `struct`")
 	expect_message(t, "foreign \"A\"\n\tB.C :: proc()\n;", 2, 9, "expected `static`, got `proc`")
+	expect_ast(t, "foreign \"A\"\n\tB.C :: -5\n\tB.D :: 1.5\n;", "(file (foreign \"A\" (const B.C = (- 5)) (const B.D = 1.5)))")
+	expect_message(t, "foreign \"A\"\n\tB.C ::\n;", 3, 1, "expected an expression, got `;`")
 	expect_message(t, "foreign \"A\"\n\tB.C :: static int\n;", 2, 16, "expected `proc` or `func` after `static`, got `int`")
 	expect_message(t, "foreign \"A\"\n\tB.C :: static proc() = D\n;", 2, 25, "expected a .NET name in quotes after `=`, got `D`")
 	expect_message(t, "foreign \"A\"\n\tB.C :: static proc()\n", 3, 1, "expected `;` to close the `foreign` block from line 1, got the end of the file")

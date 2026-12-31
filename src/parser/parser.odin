@@ -533,7 +533,7 @@ parse_type_name :: proc(p: ^Parser) -> ast.Expr {
 	return sel
 }
 
-// ForeignDecl = "foreign" string_lit NL { ( ClassDecl | StaticDecl ) NL } ";" .
+// ForeignDecl = "foreign" string_lit NL { ( ClassDecl | StaticDecl | ConstantDecl ) NL } ";" .
 // ClassDecl   = identifier "::" "class" [ NL ] ";" .
 // Returns nil after reporting an error in the header. A broken declaration is
 // reported and skipped, and the rest of the block still parses.
@@ -565,7 +565,8 @@ parse_foreign_decl :: proc(p: ^Parser) -> ^ast.Foreign_Decl {
 	return d
 }
 
-// StaticDecl = identifier "." identifier "::" "static" ( "proc" | "func" ) [ Signature ] [ "->" Results ] [ "=" string_lit ] .
+// ConstantDecl = identifier "." identifier "::" Expr .
+// StaticDecl   = identifier "." identifier "::" "static" ( "proc" | "func" ) [ Signature ] [ "->" Results ] [ "=" string_lit ] .
 parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 	if p.tok.kind != .Ident {
 		error_here(p, fmt.aprintf("expected a declaration, got %s", describe(p, p.tok), allocator = p.allocator))
@@ -598,10 +599,26 @@ parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 		error_here(p, fmt.aprintf("expected a member's name after `%s.`, got %s", name.name, describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
+	member := parse_ident(p)
+	if !expect(p, .Double_Colon, "`::`") {
+		return nil
+	}
+	if p.tok.kind != .Static && p.tok.kind != .Proc && p.tok.kind != .Func {
+		c := new_node(p, ast.Var_Decl)
+		c.pos, c.receiver, c.kind = pos, name, .Constant
+		c.names = make([dynamic]^ast.Ident, p.allocator)
+		c.values = make([dynamic]ast.Expr, p.allocator)
+		value := parse_expr(p)
+		if value == nil {
+			return nil
+		}
+		append(&c.names, member)
+		append(&c.values, value)
+		return c
+	}
 	d := new_node(p, ast.Proc_Decl)
-	d.pos, d.receiver, d.foreign_block = pos, name, block
-	d.name = parse_ident(p)
-	if !expect(p, .Double_Colon, "`::`") || !expect(p, .Static, "`static`") {
+	d.pos, d.receiver, d.foreign_block, d.name = pos, name, block, member
+	if !expect(p, .Static, "`static`") {
 		return nil
 	}
 	if p.tok.kind != .Proc && p.tok.kind != .Func {

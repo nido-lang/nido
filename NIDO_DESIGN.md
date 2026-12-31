@@ -932,6 +932,10 @@ Things that work, but not as well as they could. None is urgent; each is worth a
 
 - **A `switch` on a `bool` with both `case true` and `case false` doesn't count as covering everything,** so a proc can't end in one without a `case else`. Only enums are checked that way; `if` and `else` fit a `bool` better.
 
+**.NET**
+
+- **A `func` can't turn text into a number.** `System.Int32.TryParse(s, &n)` changes `n` through its `&`, so it is a `proc`, even when `n` is the `func`'s own variable and nothing outside could see it. A way for a binding to say that a call changes only what it is given, or a function in the standard library that gives back `n, ok`, would fix it.
+
 **Strings and messages**
 
 - **A loop over string positions sees some characters twice.** `for i in 0..<len(s)` with `s[i]` gives an emoji and then `�`; `for r, i in s` is the right loop, and nothing warns about the other (see "Strings", "Half a character reads as `�`").

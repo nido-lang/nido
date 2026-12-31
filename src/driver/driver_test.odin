@@ -5763,3 +5763,127 @@ foreign "Y"
 		"/main.nido:3:6: error: `low` is private to the package `X`",
 	}, own_bindings = true)
 }
+
+@(test)
+build_and_run_dotnet_references_and_constants :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "dotnet:System"
+import S "dotnet:System"
+
+const LIMIT := System.Int32.MaxValue
+const TAU := S.Math.PI * 2
+Num as System.Int32
+Box :: struct
+	n: System.Int32
+	row: [System.Int32.MaxValue - 2147483644]int
+;
+circle :: func(r: f64) -> f64 => System.Math.PI * r * r
+parse :: proc(s: string) -> (n: i32, ok: bool)
+	ok = System.Int32.TryParse(s, &n)
+	return
+;
+Main :: proc()
+	n: i32
+	println(System.Int32.TryParse("42", &n), n)
+	println(System.Int32.TryParse("x", &n), n)
+	b := new Box{}
+	nums := [*]System.Int32{1, 2}
+	m := map[string]int{"a" = 1}
+	println(System.Int32.TryParse("7", &b.n), System.Int32.TryParse("8", &nums[1]), System.Int32.TryParse("9", &m["a"]), b, nums, m)
+	println(System.Int32.TryParse("6", &b.row[2]), b.row)
+	k, ok := parse("-5")
+	println(k, ok, LIMIT, System.Int32.MinValue, TAU, circle(2), System.Math.E)
+	big: i64 = System.Int32.MaxValue
+	big += System.Int32.MaxValue
+	println(big, max(System.Int32.MaxValue, 5), System.Int32(3.9), Num(2.5))
+	switch n
+	case System.Int32.MaxValue do println("max")
+	case 0..<System.Int32.MaxValue do println("less")
+	;
+	unset: [1]string
+	println(System.Int32.TryParse(unset[0], &n))
+	f: f32 = System.Math.PI
+	println(f, System.Math.Sqrt(System.Math.PI))
+;
+`}}, `true 42
+false 0
+true true true new Box{n = 7, row = [0, 0, 0]} [1, 8] {"a" = 9}
+true [0, 0, 6]
+-5 true 2147483647 -2147483648 6.283185307179586 12.566370614359172 2.718281828459045
+4294967294 2147483647 3 2
+less
+false
+3.1415927 1.7724538509055159
+`)
+
+	expect_problems(t, {{"main.nido", `import "dotnet:System"
+c :: 5
+Main :: proc()
+	n: i32
+	b := System.Int32.TryParse("5", n)
+	b = System.Int32.TryParse("5", &c)
+	b = System.Int32.TryParse("5", &System.Int32.MaxValue)
+	m: i64
+	b = System.Int32.TryParse("5", &m)
+	System.Int32.MaxValue = 5
+	System.Math.PI += 1
+	x: int = System.Math.PI
+	y := System.Int32.Nope
+	z := System.Int32
+	System.Int32.Nope()
+	System.Math.PI()
+	p := System.Math.PI.x
+	w := System.Int64.MaxValue
+	q := System.Int32
+	v: System.Int32 = "x"
+	u: i8 = System.Int32.MaxValue
+	b = System.Int32.TryParse("5", &zero)
+	5.TryParse("5", &n)
+	n.TryParse("5", &n)
+;
+f :: func() -> bool
+	n: i32
+	return System.Int32.TryParse("5", &n)
+;
+`}}, {
+		"/main.nido:5:34: error: expected a `&int`, got an `int`",
+		"/main.nido:6:34: error: `c` can't be passed by reference: it is declared with `::`",
+		"/main.nido:7:34: error: `System.Int32.MaxValue` can't be passed by reference: it is a `const`",
+		"/main.nido:9:33: error: expected a `&int`, got a `&i64`",
+		"/main.nido:10:2: error: `System.Int32.MaxValue` can't be changed: it is a `const`",
+		"/main.nido:11:2: error: `System.Math.PI` can't be changed: it is a `const`",
+		"/main.nido:12:11: error: expected an `int`, got the decimal `3.141592653589793`",
+		"/main.nido:13:20: error: `System.Int32` has no member `Nope`",
+		"/main.nido:14:7: error: expected a value, got the type `System.Int32`",
+		"/main.nido:15:15: error: `System.Int32` has no member `Nope`",
+		"/main.nido:16:2: error: expected a proc to call, got the constant `System.Math.PI`",
+		"/main.nido:17:7: error: expected a struct before `.x`, got an `f64`",
+		"/main.nido:18:20: error: `System.Int64` has no member `MaxValue`",
+		"/main.nido:19:7: error: expected a value, got the type `System.Int32`",
+		"/main.nido:20:20: error: expected an `int`, got a `string`",
+		"/main.nido:21:10: error: `2147483647` doesn't fit in `i8`",
+		"/main.nido:22:34: error: expected a variable after `&`",
+		"/main.nido:23:2: error: expected a struct before `.TryParse`, got an `int`",
+		"/main.nido:24:2: error: expected a struct before `.TryParse`, got an `int`",
+		"/main.nido:28:9: error: `System.Int32.TryParse` is a `proc`, and a `func` can only call `func`s",
+	})
+	// Mistakes in a binding.
+	expect_problems(t, {{"main.nido", "import \"dotnet:System\"\nx := System.A.Two + System.A.low\nMain :: proc()\n;\n"}, {"dotnet/System/x.nido", `foreign "Y"
+	A :: class ;
+	A.Two :: 2
+	A.Two :: 3
+	A.low :: 1
+	A.Bad :: A.Go()
+	A.Go  :: static func() -> int
+	B.C   :: 5
+	Int32 :: class ;
+	Int64.Go :: static proc()
+;
+`}}, {
+		"/dotnet/System/x.nido:4:4: error: `System.A.Two` is already declared",
+		"/dotnet/System/x.nido:6:11: error: expected a value, got the type `A`",
+		"/dotnet/System/x.nido:8:2: error: `B` is not declared",
+		"/dotnet/System/x.nido:9:2: error: `Int32` is already declared",
+		"/main.nido:2:21: error: `low` is private to the package `System`",
+	}, own_bindings = true)
+}
