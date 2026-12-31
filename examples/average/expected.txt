@@ -1,0 +1,3 @@
+not a whole number: six
+6 numbers, average 18
+spread 12.32

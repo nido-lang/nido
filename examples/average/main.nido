@@ -1,0 +1,40 @@
+import "dotnet:System"
+
+Main :: proc()
+	numbers := read_numbers()
+	if len(numbers) == 0
+		println("no numbers")
+		return
+	;
+	average := mean(numbers)
+	println(len(numbers), "numbers, average", System.Math.Round(average, 2, .AwayFromZero))
+	println("spread", System.Math.Round(spread(numbers, average), 2, .AwayFromZero))
+;
+
+// read_numbers reads whole numbers, one per line, up to an empty line.
+read_numbers :: proc() -> [*]f64
+	numbers: [*]f64
+	for
+		line, ok := System.Console.ReadLine()
+		if !ok || line == "" do return numbers
+		n: i32
+		if System.Int32.TryParse(line, &n)
+			append(&numbers, f64(n))
+		else
+			println("not a whole number:", line)
+		;
+	;
+;
+
+mean :: func(numbers: [*]f64) -> f64
+	total := 0.0
+	for n in numbers do total += n
+	return total / f64(len(numbers))
+;
+
+// spread is the standard deviation: how far the numbers are from the average.
+spread :: func(numbers: [*]f64, average: f64) -> f64
+	total := 0.0
+	for n in numbers do total += (n - average) * (n - average)
+	return System.Math.Sqrt(total / f64(len(numbers)))
+;

@@ -2001,7 +2001,8 @@ a_crash_while_setting_up_globals_is_a_panic :: proc(t: ^testing.T) {
 // what it should print. Each one is copied to a temp folder, built with
 // `build`, run with dotnet, and its output compared, so the examples can't
 // quietly stop working as the compiler changes. Adding an example needs no
-// test code: just a folder with its .nido file and expected.txt.
+// test code: just a folder with its .nido file and expected.txt. An input.txt, if
+// there is one, is given to the program as if it were typed.
 
 EXAMPLES_DIR :: #directory + "/../../examples"
 
@@ -2055,7 +2056,9 @@ check_example :: proc(t: ^testing.T, name, path: string) {
 		return
 	}
 
-	state, stdout, stderr, run_err := os.process_exec({command = {"dotnet", result.dll_path}}, context.temp_allocator)
+	input, _ := os.open(strings.concatenate({path, "/input.txt"}, context.temp_allocator)) // nil if there is none
+	defer if input != nil do os.close(input)
+	state, stdout, stderr, run_err := os.process_exec({command = {"dotnet", result.dll_path}, stdin = input}, context.temp_allocator)
 	if run_err != nil {
 		log.warnf("skipped running example %s: dotnet could not be started: %v", name, run_err)
 		return
@@ -2942,7 +2945,7 @@ examples_have_no_warnings :: proc(t: ^testing.T) {
 		if entry.type != .Directory {
 			continue
 		}
-		for d in check(entry.fullpath, context.temp_allocator) {
+		for d in check(entry.fullpath, context.temp_allocator, NIDO_ROOT) {
 			testing.expectf(t, false, "%s", format_diagnostic(d, context.temp_allocator))
 		}
 	}

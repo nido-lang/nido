@@ -60,7 +60,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 7b | **Fixed arrays, and more on strings:** `[N]T`, arrays inside arrays, copying and comparing them, passing their elements by reference, and copying one to a slice (`[]int(a)`), and `new [N]T{…}`; reading strings by position (`s[i]`, `s[1:3]`), with `i` in `for r, i in s` changed to match; values inside strings (`$"{name} has {hp} hp"`); `min`, `max` | Tic-tac-toe (done) |
 | 7c | Enums and `.Name`, `switch` (with setups) (see "Milestone 7c: enums and `switch`") | A vending machine that moves between states (done) |
 | 7d | Maps and loops over them, with enums and structs as keys too; maps are values, copied when stored and shared through `new`, as lists are; `or_else` for a missing key (see "Milestone 7d: maps") | Word count (done) |
-| 8a | **.NET bindings: calling .NET** (parts 5 and 6; see "Milestones 8a and 8b: .NET bindings"): `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, static members, constants, .NET enums, procedure groups for overloads, `&` for `ref` and `out`; most of the first binding, `System`, and a test that checks bindings against .NET | The average of numbers typed in |
+| 8a | **.NET bindings: calling .NET** (parts 5 and 6; see "Milestones 8a and 8b: .NET bindings"): `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, static members, constants, .NET enums, procedure groups for overloads, `&` for `ref` and `out`; most of the first binding, `System`, and a test that checks bindings against .NET | The average of numbers typed in (done) |
 | 8b | **.NET bindings: .NET's own objects:** classes and structs, `New` constructors, instance members, properties, .NET methods that take or return arrays, aliases of .NET types, bindings that import each other; the rest of `System` | A number-guessing program |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), default values and named arguments (`Split(line, limit = 2)`) (revisit when decimals switch to exponent form; see "Decisions"); options for values in strings (`{price:.2}`) | Shapes behind an interface |
 | 9b | Errors as values, `or_return`, `or_else` for errors, `try`, `defer` (Go's rules), `Main :: proc() -> Error`; a small `core:` package for reading and writing files, over a `System.IO` binding, and `u8"…"` strings for raw bytes | A config file parser |
@@ -911,7 +911,7 @@ dog: true
 more than once: {"the" = 5, "cat" = 3}
 ```
 
-### Milestones 8a and 8b: .NET bindings (planned)
+### Milestones 8a and 8b: .NET bindings (8a done, 8b planned)
 
 Agreed 2026-12-27, ahead of milestones 6 to 7d; the language decisions are in NIDO_DESIGN.md, ".NET bindings" and ".NET interop and CIL mapping". It comes after packages (6), because a binding is a package, and after sequences and enums (7a to 7d), so bindings can use them from the start.
 
@@ -920,7 +920,7 @@ Agreed 2026-12-27, ahead of milestones 6 to 7d; the language decisions are in NI
 - **8a, calling .NET:** everything about reaching .NET with ordinary Nido values. Programs can read what someone types (`Console.ReadLine`) from here on.
 - **8b, .NET's own objects:** everything about values of .NET's types.
 
-**Target program for 8a** (`examples/average/main.nido`, agreed 2026-12-31): the average of numbers typed in, and how far they spread around it.
+**Target program for 8a,** now [examples/average](examples/average/main.nido) (agreed and finished 2026-12-31): the average of numbers typed in, and how far they spread around it.
 
 ```odin
 import "dotnet:System"
@@ -1018,7 +1018,7 @@ A seeded `Random` gives the same numbers on every run, so its `expected.txt` sta
 - `string.nido` (`System.Runtime`): the static `String.Join`, which takes an array.
 - `random.nido` (`System.Runtime`): `Random`, with the `New` group (with and without a seed), the `Next` group (no arguments, a maximum, a range) and `NextDouble`.
 
-It covers a namespace spread over two assemblies, a static class, an instance class, an enum, constructors, groups, `func`s, properties, constants, an array parameter and an `&` for an `out` parameter. Colors and keyboard input don't fit an `expected.txt`, so `ReadLine`, `Clear`, `ResetColor`, `Title` and `ForegroundColor` are covered by the checker's and emitter's tests instead. So are .NET structs and read-only properties, which `System` doesn't use yet, through a binding folder of the tests' own, found through `NIDO_ROOT`.
+It covers a namespace spread over two assemblies, a static class, an instance class, an enum, constructors, groups, `func`s, properties, constants, an array parameter and an `&` for an `out` parameter. Colors don't fit an `expected.txt`, so `Title` and `ForegroundColor` get tests of their own. So do .NET structs and read-only properties, which `System` doesn't use yet, through a binding folder inside the test's program (`own_bindings` in the driver's tests).
 
 **In scope for 8a:** finding `<nido>/dotnet/` and loading a binding as a package; `foreign` blocks and their assemblies, with an `.assembly extern` written for each assembly a program uses (today these are fixed text); `class` declarations for their static members, as `proc`s, `func`s and groups, with `= "Name"`; constants; enums that may hold numbers with no name, so a `switch` on one needs a `case else` (the emitter's shortcut of writing the last case of a fully covered enum without a comparison is only for Nido's own); `&` for `ref` and `out`; procedure groups in bindings, with the agreed matching rules; a test that checks every type and member the shipped bindings declare against .NET; and the errors for binding-only syntax used elsewhere.
 
@@ -1034,7 +1034,7 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 
 **Still to settle when 8b starts:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array, NIDO_DESIGN.md "Slices and lists").
 
-**Build order for 8a** (agreed 2026-12-31), one commit each, tests first:
+**Build order for 8a** (agreed 2026-12-31, all done), one commit each, tests first:
 
 1. Loading a binding and calling it: `import "dotnet:System"`, `foreign` blocks, classes with static `proc`s and `func`s, the second `bool` for a string that can be missing, and `""` instead of a hidden `null`
 2. `&` for `ref` and `out`, and constants
