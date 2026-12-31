@@ -59,7 +59,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 7a | **Slices and text** (see "Milestone 7a: slices and text"): slices `[]T` and lists `[*]T`, with `make`, `len`, `append`, `pop`, `delete`, `clear` and slicing (`s[1:3]`); `rune`, and conversions between runes and strings; loops over strings, slices and lists; changing an element and passing it by reference (`s[3].hp = 5`, `&s[3]`); slices of references (`[]^Player`) | A Caesar cipher (done) |
 | 7b | **Fixed arrays, and more on strings:** `[N]T`, arrays inside arrays, copying and comparing them, passing their elements by reference, and copying one to a slice (`[]int(a)`), and `new [N]T{…}`; reading strings by position (`s[i]`, `s[1:3]`), with `i` in `for r, i in s` changed to match; values inside strings (`$"{name} has {hp} hp"`); `min`, `max` | Tic-tac-toe (done) |
 | 7c | Enums and `.Name`, `switch` (with setups) (see "Milestone 7c: enums and `switch`") | A vending machine that moves between states (done) |
-| 7d | Maps and loops over them, with enums and structs as keys too; maps are values, copied when stored and shared through `new`, as lists are; `or_else` for a missing key; deciding about distinct maps | Word count |
+| 7d | Maps and loops over them, with enums and structs as keys too; maps are values, copied when stored and shared through `new`, as lists are; `or_else` for a missing key (see "Milestone 7d: maps") | Word count |
 | 8 | **.NET bindings** (parts 5 and 6), complete: `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, .NET classes, structs and enums, static and instance members, procedure groups for overloads, `New` constructors, properties, constants, `&` for `ref` and `out`, .NET methods that take or return arrays, aliases of .NET types; the first binding, `System` | A number-guessing program (see "Milestone 8: .NET bindings") |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), default values and named arguments (`Split(line, limit = 2)`) (revisit when decimals switch to exponent form; see "Decisions"); options for values in strings (`{price:.2}`) | Shapes behind an interface |
 | 9b | Errors as values, `or_return`, `or_else` for errors, `try`, `defer` (Go's rules), `Main :: proc() -> Error`; a small `core:` package for reading and writing files, over a `System.IO` binding, and `u8"…"` strings for raw bytes | A config file parser |
@@ -837,6 +837,76 @@ Here is your water
 water Empty
 Sold out
 coin Empty
+```
+
+### Milestone 7d: maps (planned)
+
+Agreed 2026-12-31; the language decisions are in NIDO_DESIGN.md, "Slices and lists" ("Maps and fixed arrays") and "Printing".
+
+**A map is Nido's own, and a delete leaves a gap** (agreed 2026-12-31), as in Python, JavaScript, Ruby and PHP. Keys and values sit in arrays, in the order they were added, and a .NET `Dictionary` gives each key's place in them. A delete empties the key's place and touches nothing else; a loop skips the empty places; once more than half are empty, the next key to be added packs the arrays together first. A delete never does, so a loop can go on after one. .NET's `OrderedDictionary` keeps the order too, but moves every later key up a place on each delete. Timed on .NET 10 with a test version in C#, per operation on a map of 100,000 keys: deleting the oldest took about 70 ns, against 1.9 ms for `OrderedDictionary` and 29 ns for `Dictionary`; reading and looping were as fast as `Dictionary`, and adding took a bit under twice as long (137 ns against 79).
+
+**Not in scope:** distinct maps and slices as keys, which are errors; `or_else` for errors (9b); an unordered map (a possible future feature).
+
+**Build order,** one commit each, tests first:
+
+1. Map types and literals, reading (`m[k]` and `a, ok := m[k]`), assigning, `len`, copying and printing, with numbers, strings, runes, `bool`s and enums as keys
+2. `or_else`, `delete`, `clear`, and changing values in place
+3. Loops, including deleting inside them
+4. Structs, lists, fixed arrays and references as keys, `==`, and shared maps (`^map`)
+5. The example and the docs
+
+**Target program,** `examples/wordcount`. Struct keys, changing values in place, `==` and shared maps aren't in it, and get their own tests:
+
+```odin
+Main :: proc()
+	counts := count(words("The cat sat on the mat. The dog saw the cat, and the cat ran!"))
+	println(counts)
+
+	best := ""
+	for word, n in counts
+		if n > (counts[best] or_else 0) do best = word
+	;
+	println($"The most common word is \"{best}\", {counts[best]} times")
+
+	_, has_dog := counts["dog"]
+	println("dog:", has_dog)
+
+	for word, n in counts
+		if n == 1 do delete(&counts, word)
+	;
+	println("more than once:", counts)
+;
+
+count :: func(words: [*]string) -> map[string]int
+	counts: map[string]int
+	for word in words do counts[word] = (counts[word] or_else 0) + 1
+	return counts
+;
+
+// words splits a text into its words, in small letters.
+words :: func(text: string) -> [*]string
+	found: [*]string
+	word := ""
+	for r in text + " "
+		switch r
+		case 'a'..='z' do word += string(r)
+		case 'A'..='Z' do word += string('a' + (r - 'A'))
+		case else
+			if word != "" do append(&found, word)
+			word = ""
+		;
+	;
+	return found
+;
+```
+
+It must print:
+
+```
+{"the" = 5, "cat" = 3, "sat" = 1, "on" = 1, "mat" = 1, "dog" = 1, "saw" = 1, "and" = 1, "ran" = 1}
+The most common word is "the", 5 times
+dog: true
+more than once: {"the" = 5, "cat" = 3}
 ```
 
 ### Milestone 8: .NET bindings (planned)
