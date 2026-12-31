@@ -1086,8 +1086,8 @@ struct_literal_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("d := Date{Year = \"x\"}", DATE), 2, 19, "expected an `int`, got a `string`")
 	expect_message(t, with_procs("d := Date{1, 2, 3.5}", DATE), 2, 18, "expected an `int`, got the decimal `3.5`")
 	// The type must be a struct.
-	expect_message(t, with_procs("x := int{}", ""), 2, 7, "expected a struct, slice, list or fixed array type before `{`, got the type `int`")
-	expect_message(t, with_procs("x := Main{}", ""), 2, 7, "expected a struct, slice, list or fixed array type before `{`, got the proc `Main`")
+	expect_message(t, with_procs("x := int{}", ""), 2, 7, "expected a struct, slice, list, fixed array or map type before `{`, got the type `int`")
+	expect_message(t, with_procs("x := Main{}", ""), 2, 7, "expected a struct, slice, list, fixed array or map type before `{`, got the proc `Main`")
 	expect_message(t, with_procs("x := Foo{}", ""), 2, 7, "`Foo` is not declared")
 	// A literal isn't known at compile time.
 	expect_message(t, with_procs("const D := Date{}", DATE), 2, 13, "the value of a `const` must be known at compile time")
@@ -1425,7 +1425,7 @@ distinct_errors_check :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("", PLAYER + "R as distinct ^Player\n"), 9, 15, "expected a number type, `string` or a struct after `distinct`, got the type `^Player`")
 	expect_message(t, with_procs("", "R as distinct Nope\n"), 4, 15, "`Nope` is not declared")
 	// A distinct number is not a struct: no literal, no `^`.
-	expect_message(t, with_procs("x := HP{}", DISTINCT), 2, 7, "expected a struct, slice, list or fixed array type before `{`, got the type `HP`")
+	expect_message(t, with_procs("x := HP{}", DISTINCT), 2, 7, "expected a struct, slice, list, fixed array or map type before `{`, got the type `HP`")
 	expect_message(t, with_procs("x: ^HP", DISTINCT), 2, 6, "expected a struct, list or fixed array type after `^`, got the type `HP`")
 	// A struct can't contain itself through a distinct struct.
 	expect_message(t, with_procs("", "Node :: struct\n\tm: MyNode\n;\nMyNode as distinct Node\n"), 4, 1, "`Node` contains itself: `Node` -> `MyNode` -> `Node`")
@@ -1633,14 +1633,14 @@ slice_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\ts[1.5] = 2", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 4, "expected an integer index, got an `f64`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\ts[0] = \"a\"", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 9, "expected an `int`, got a `string`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\ts[0].X = 3", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 2, "expected a struct before `.X`, got an `int`")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(5[0])", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 10, "expected a string, a slice, a list or a fixed array before `[`, got an `int`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(5[0])", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 10, "expected a string, a slice, a list, a fixed array or a map before `[`, got an `int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(zero[0])", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 10, "`zero` has no type of its own, and nothing here gives it one")
 	expect_ok(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"))
 	expect_ok(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(Two{})", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"))
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(s == s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 15, "a `[]int` can only be compared with `zero`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(s == nil)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 15, "expected a `[]int` on the right of `==`, got `nil`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(Two{} == zero)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 10, "a `Two` can't be compared: its field `b.items` is a `[]int`")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(len(5))", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 14, "expected a string, a slice, a list or a fixed array in `len`, got an `int`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(len(5))", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 14, "expected a string, a slice, a list, a fixed array or a map in `len`, got an `int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(len())", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 14, "expected 1 argument to `len`, got none")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tlen(s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 2, "`len` is a `func`, so its result must be used")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := len", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 7, "expected a value, got the proc `len`")
@@ -2117,4 +2117,52 @@ switch_ranges_and_conditions :: proc(t: ^testing.T) {
 	bad(t, "switch\n\tcase 1..=5\n\t;", 3, 7, "expected a `bool` after `case` in a `switch` with no value, got a range")
 	bad(t, "switch x := 1, x\n\tcase 1\n\t;\n\tprintln(x)", 5, 10, "`x` is not declared")
 	expect_message(t, "f :: proc(n: int) -> int\n\tswitch\n\tcase n > 1 do return 1\n\t;\n;\nMain :: proc() => println(f(1))", 5, 1, "missing `return` at the end of `f`")
+}
+
+@(test)
+maps :: proc(t: ^testing.T) {
+	DECLS :: "Coin :: enum\n\tPenny\n\tDime\n;\nHP as distinct int\nAges as map[string]int\nPos :: struct\n\tx: int\n;\nBag :: struct\n\titems: map[string][]int\n;\nages := Ages{\"a\" = 1}\ncoins: map[Coin]int\n"
+	ok :: proc(t: ^testing.T, body: string, loc := #caller_location) {
+		expect_ok(t, with_procs(body, DECLS), loc)
+	}
+	ok(t, "x, found := ages[\"a\"]\n\tprintln(x, found, len(ages), ages, ages == zero, coins[.Dime])\n\tages[\"b\"] += x\n\tcoins[zero] = 1\n\tages = {\"c\" = 5}\n\tages = zero")
+	ok(t, "m := map[HP]map[i64]f64{1 = {2 = 3}}\n\tm[4] = {}\n\tm[1][5] = 6\n\tprintln(m, m == m)\n\tb: Bag\n\tb.items[\"x\"] = {1}\n\tprintln(b.items == zero)")
+	expect_ok(t, "count :: func(s: string) -> map[rune]int\n\tm: map[rune]int\n\tfor r in s\n\t\tn, _ := m[r]\n\t\tm[r] = n + 1\n\t;\n\treturn m\n;\nMain :: proc() => println(count(\"aab\"))")
+
+	bad :: proc(t: ^testing.T, body: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(body, DECLS), line, column, message, loc)
+	}
+	// Types and literals.
+	bad(t, "a: map[[]int]string", 2, 9, "expected a type that works with `==` as the key of a map, got a `[]int`")
+	bad(t, "a: map[Pos]string", 2, 9, "a `Pos` as the key of a map is not supported in this version of Nido")
+	bad(t, "a: map[Nope]string", 2, 9, "`Nope` is not declared")
+	expect_message(t, with_procs("", "A as distinct map[string]int\n"), 4, 15, "expected a number type, `string` or a struct after `distinct`, got the type `map[string]int`")
+	bad(t, "a := Ages{\"a\" = 1, \"b\" = 2, \"a\" = 3}", 2, 30, "`\"a\"` is already in the map")
+	bad(t, "const K := \"a\"\n\ta := Ages{\"a\" = 1, K = 3}", 3, 21, "`\"a\"` is already in the map")
+	bad(t, "coins = {.Penny = 1, .Penny = 2}", 2, 23, "`.Penny` is already in the map")
+	bad(t, "a := Ages{1}", 2, 12, "expected a key and `=` before the value in a literal of a `map[string]int`")
+	bad(t, "a := Ages{\"a\" = \"b\"}", 2, 18, "expected an `int`, got a `string`")
+	bad(t, "a := Ages{5 = 1}", 2, 12, "expected a `string`, got an `int`")
+	bad(t, "a := {\"a\" = 1}", 2, 7, "a `{…}` literal has no type of its own, and nothing here gives it one")
+	bad(t, "a := map[string]int", 2, 7, "expected a value, got a type")
+	// Reading and changing.
+	bad(t, "println(ages[5])", 2, 15, "expected a `string`, got an `int`")
+	bad(t, "println(coins[.Dollar])", 2, 17, "`Coin` has no value `Dollar`")
+	bad(t, "ages[\"a\"] = \"x\"", 2, 14, "expected an `int`, got a `string`")
+	bad(t, "a, b, c := ages[\"a\"]", 2, 2, "expected 3 values, got 1")
+	bad(t, "a, b := ages[5]", 2, 15, "expected a `string`, got an `int`")
+	bad(t, "ok: int\n\t_, ok = ages[\"a\"]", 3, 10, "expected an `int`, got a `bool`")
+	bad(t, "m :: Ages{\"a\" = 1}\n\tm[\"b\"] = 2", 3, 2, "`m[\"b\"]` can't be changed: `m` is declared with `::`")
+	expect_message(t, "f :: proc(m: map[string]int)\n\tm[\"a\"] = 1\n;\nMain :: proc() => f({})", 2, 2, "`m[\"a\"]` can't be changed: `m` is a parameter")
+	expect_message(t, "f :: func(m: &map[string]int) -> int\n\tm[\"a\"] = 1\n\treturn 1\n;\nMain :: proc()\n\tm: map[string]int\n\tprintln(f(&m))\n;", 2, 2, "`m[\"a\"]` can't be changed in a `func`")
+	// Comparing.
+	bad(t, "println(ages == coins)", 2, 18, "expected a `map[string]int` on the right of `==`, got a `map[Coin]int`")
+	bad(t, "a, b: Bag\n\tprintln(a == b)", 3, 10, "a `Bag` can't be compared: its field `items` holds a `[]int`")
+	bad(t, "a, b: Bag\n\tprintln(a.items == b.items)", 3, 10, "a `map[string][]int` can't be compared: it holds a `[]int`")
+	// A `func` can't change a slice through a map it was given.
+	for body in ([]string{"got, _ := m[\"a\"]\n\tgot[0] = 1", "c := m\n\tc[\"a\"][0] = 1", "c := m[\"a\"]\n\tc[0] = 1"}) {
+		src := strings.concatenate({"f :: func(m: map[string][]int) -> int\n\t", body, "\n\treturn 1\n;\nMain :: proc() => println(f({}))"}, context.temp_allocator)
+		name := "c[\"a\"]" if strings.contains(body, "c := m\n") else "got" if strings.has_prefix(body, "got") else "c"
+		expect_message(t, src, 3, 2, fmt.tprintf("a `func` can only change the elements of a slice it made, got `%s`", name))
+	}
 }

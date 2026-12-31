@@ -36,6 +36,7 @@ Emitter :: struct {
 	helpers: bit_set[Helper], // the helper methods the program uses
 	slices:  bool, // the program uses a slice, so it needs SLICE
 	lists:   bool, // and a list, so it needs LIST
+	maps:    bool, // and a map, so it needs MAP
 	arrays:  [dynamic]int, // the sizes of the fixed arrays it uses, each an ARRAY; with any, it needs ARRAYS
 	casts:   bool, // it uses a field with an untyped fixed array, so it needs CAST
 	printing: bool, // it prints a slice that can hold itself, so it needs PRINTING
@@ -244,6 +245,10 @@ emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator :=
 		strings.write_byte(&il_text, '\n')
 		strings.write_string(&il_text, LIST)
 	}
+	if e.maps {
+		strings.write_byte(&il_text, '\n')
+		strings.write_string(&il_text, MAP)
+	}
 	if len(e.arrays) > 0 {
 		strings.write_byte(&il_text, '\n')
 		strings.write_string(&il_text, ARRAYS)
@@ -259,12 +264,12 @@ emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator :=
 }
 
 // close_over_fields adds to a set of structs every struct inside them,
-// through their fields and the elements of slices, lists and fixed arrays, at
-// any depth.
+// through their fields, the elements of slices, lists and fixed arrays, and the
+// values of maps, at any depth.
 close_over_fields :: proc(set: ^map[^checker.Type]bool) {
 	todo := make([dynamic]^checker.Type, set.allocator)
 	add :: proc(set: ^map[^checker.Type]bool, todo: ^[dynamic]^checker.Type, t: ^checker.Type) {
-		if (t.kind == .Struct || has_elements(t)) && !set[t] {
+		if (t.kind == .Struct || t.kind == .Map || has_elements(t)) && !set[t] {
 			set[t] = true
 			append(todo, t)
 		}
@@ -274,7 +279,7 @@ close_over_fields :: proc(set: ^map[^checker.Type]bool) {
 	}
 	for len(todo) > 0 {
 		t := pop(&todo)
-		if has_elements(t) {
+		if has_elements(t) || t.kind == .Map {
 			add(set, &todo, t.elem)
 		}
 		for f in t.fields {
@@ -314,6 +319,11 @@ write_header :: proc(e: ^Emitter) {
   .ver 10:0:0:0
 }
 .assembly extern System.Console
+{
+  .publickeytoken = (B0 3F 5F 7F 11 D5 0A 3A)
+  .ver 10:0:0:0
+}
+.assembly extern System.Collections
 {
   .publickeytoken = (B0 3F 5F 7F 11 D5 0A 3A)
   .ver 10:0:0:0
@@ -721,6 +731,9 @@ il_kind_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 		e.slices, e.lists = true, true
 		return fmt.aprintf("valuetype '__List'<%s>", il_type(e, t.elem), allocator = e.allocator)
 	case .Array: return array_il(e, t.size, il_type(e, t.elem))
+	case .Map:
+		e.maps = true
+		return fmt.aprintf("class '__Map'<%s, %s>", il_type(e, key_type(t)), il_type(e, t.elem), allocator = e.allocator)
 	case .Pointer: return "object" // a boxed struct (NIDO_DESIGN.md, ".NET interop")
 	}
 	panic("emitter: a type with no IL name")
@@ -1012,7 +1025,7 @@ hoist_place :: proc(e: ^Emitter, place: ast.Expr) {
 	case ^ast.Deref_Expr:
 		hoist(e, n.expr)
 	case ^ast.Index_Expr:
-		if kind := checker.type_of(e.info, n.expr).kind; (kind == .List || kind == .Array) && addressable(e, n.expr) {
+		if kind := checker.type_of(e.info, n.expr).kind; (kind == .List || kind == .Array || kind == .Map) && addressable(e, n.expr) {
 			hoist_place(e, n.expr)
 		} else {
 			hoist(e, n.expr)
@@ -1042,7 +1055,8 @@ hoist_if_list_moves :: proc(e: ^Emitter, place: ast.Expr, values: []ast.Expr) {
 	}
 }
 
-// in_list reports whether a place is in the elements of a list, directly or
+// in_list reports whether a place is in the elements of a list or the values of
+// a map, directly or
 // inside structs and fixed arrays that are.
 in_list :: proc(e: ^Emitter, place: ast.Expr) -> bool {
 	if checker.entity_of(e.info, place) != nil {
@@ -1052,6 +1066,9 @@ in_list :: proc(e: ^Emitter, place: ast.Expr) -> bool {
 	case ^ast.Selector_Expr:
 		return !is_reference(e, n.expr) && in_list(e, n.expr)
 	case ^ast.Index_Expr:
+		if checker.type_of(e.info, n.expr).kind == .Map {
+			return true // its values can move too
+		}
 		if s := checker.sequence_in(checker.type_of(e.info, n.expr)); s == nil || s.kind != .Array {
 			return s != nil && s.kind == .List
 		}
@@ -1151,6 +1168,12 @@ store_begin :: proc(e: ^Emitter, target: Target) {
 	case ^ast.Deref_Expr:
 		write_address(e, t)
 	case ^ast.Index_Expr:
+		if m := checker.type_of(e.info, t.expr); m.kind == .Map {
+			// Adds the key if it isn't there.
+			write_address(e, t.expr)
+			write_key(e, t.index)
+			return
+		}
 		write_address(e, t)
 	}
 }
@@ -1170,6 +1193,10 @@ store_end :: proc(e: ^Emitter, target: Target) {
 	case ^ast.Deref_Expr:
 		opf(e, -2, "stobj %s", il_type(e, checker.type_of(e.info, t)))
 	case ^ast.Index_Expr:
+		if m := checker.type_of(e.info, t.expr); m.kind == .Map {
+			write_set(e, m)
+			return
+		}
 		opf(e, -2, "stobj %s", il_type(e, checker.type_of(e.info, t)))
 	case:
 		op(e, "pop", -1)
@@ -1662,6 +1689,11 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 				write_len(e, write_sequence(e, arg))
 				return
 			}
+			if t.kind == .Map {
+				write_expr(e, arg)
+				write_len(e, t)
+				return
+			}
 			write_string_value(e, arg)
 			op(e, "callvirt instance int32 [System.Runtime]System.String::get_Length()", 0)
 		case .Make:
@@ -1790,8 +1822,12 @@ write_sequence :: proc(e: ^Emitter, expr: ast.Expr) -> ^checker.Type {
 	return t
 }
 
-// write_len replaces the slice or list on the stack with its length.
+// write_len replaces the slice, list or map on the stack with its length.
 write_len :: proc(e: ^Emitter, t: ^checker.Type) {
+	if t.kind == .Map {
+		opf(e, 0, "call int32 %s::'len'(class '__Map'<!0, !1>)", il_type(e, t))
+		return
+	}
 	opf(e, 0, "ldfld int32 %s::'len'", il_type(e, t))
 }
 
@@ -2053,7 +2089,7 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 			write_all(e, t)
 		}
 		opf(e, 0, "call %s", generated_name(e, {.Text, slice_type(e, t.elem)}))
-	case .Array:
+	case .Array, .Map:
 		e.texts[t] = true
 		opf(e, 0, "call %s", generated_name(e, {.Text, t}))
 	case .Pointer:
@@ -2174,8 +2210,8 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 	}
 	#partial switch n in expr {
 	case ^ast.Basic_Lit:
-		// `zero` or `nil` for a `^T` is a null reference.
-		if t.kind == .Pointer {
+		// `zero` or `nil` for a `^T` is a null reference, and so is an empty map.
+		if t.kind == .Pointer || t.kind == .Map {
 			op(e, "ldnull", +1)
 			return
 		}
@@ -2196,6 +2232,20 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			if t.kind == .List {
 				write_list_of(e, t)
 			}
+			return
+		}
+		if t.kind == .Map {
+			// Built in a hidden local too, key by key.
+			temp := new_temp(e, e.proc_decl, "__map", t)
+			op(e, "ldnull", +1)
+			opf(e, -1, "stloc %d", temp)
+			for elem in n.elems {
+				opf(e, +1, "ldloca %d", temp)
+				write_key(e, elem.key)
+				write_owned(e, elem.value)
+				write_set(e, t)
+			}
+			opf(e, +1, "ldloc %d", temp)
 			return
 		}
 		// Built in a zeroed hidden local, field by field in the order
@@ -2243,6 +2293,14 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			op(e, "ldc.i4 1" if suffix != "" else "ldc.i4 0", +1)
 			call_helper(e, .Char_At)
 			e.slices = true // the helper uses its messages
+			return
+		}
+		if t.kind == .Tuple {
+			// `a, ok := m[k]`
+			m := checker.type_of(e.info, n.expr)
+			write_expr(e, n.expr)
+			write_key(e, n.index)
+			opf(e, -1, "call %s", generated_name(e, {.Look_Up, m}))
 			return
 		}
 		write_address(e, n)
@@ -2337,7 +2395,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 				}
 				return
 			}
-			if left_type.kind == .List && !checker.is_zero(n.left) && !checker.is_zero(n.right) {
+			if (left_type.kind == .List || left_type.kind == .Map) && !checker.is_zero(n.left) && !checker.is_zero(n.right) {
 				write_expr(e, n.left)
 				write_expr(e, n.right)
 				e.equals[left_type] = true
@@ -2348,7 +2406,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 				}
 				return
 			}
-			if checker.is_sequence(left_type) {
+			if checker.is_sequence(left_type) || left_type.kind == .Map {
 				// With `zero`: whether it is empty.
 				write_expr(e, n.right if checker.is_zero(n.left) else n.left)
 				write_len(e, left_type)
@@ -2482,6 +2540,13 @@ write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 	case ^ast.Deref_Expr:
 		write_struct_address(e, n.expr)
 	case ^ast.Index_Expr:
+		if m := checker.type_of(e.info, n.expr); m.kind == .Map {
+			// The value's place, or a panic if the key isn't there.
+			write_expr(e, n.expr)
+			write_key(e, n.index)
+			opf(e, -1, "call %s", generated_name(e, {.Value_Of, m}))
+			return
+		}
 		if s := checker.sequence_in(checker.type_of(e.info, n.expr)); s.kind == .Array {
 			if has_call(e, n.index) && in_list(e, n.expr) {
 				// The call might move the elements of the list it is in.
@@ -2959,7 +3024,7 @@ write_zero :: proc(e: ^Emitter, t: ^checker.Type) {
 	case .Enum:                write_zero(e, t.elem)
 	case .F32:                 op(e, "ldc.r4 0.0", +1)
 	case .F64:                 op(e, "ldc.r8 0.0", +1)
-	case .String, .Pointer:    op(e, "ldnull", +1)
+	case .String, .Pointer, .Map: op(e, "ldnull", +1)
 	case .Rune:
 		op(e, "ldc.i4 0", +1)
 		op(e, NEW_RUNE, 0)
@@ -3883,15 +3948,234 @@ LIST :: `.class private sequential ansi sealed beforefieldinit '__List'<T>
 }
 `
 
+// --- Maps ---------------------------------------------------------------------
+
+DICTIONARY :: "class [System.Collections]System.Collections.Generic.Dictionary`2<!0, int32>"
+
+// MAP is the .NET type of every map (COMPILER_DESIGN.md, "Milestone 7d: maps"):
+// the keys and values in the order they were added, `used` places of them, and
+// each key's place. A place is `live` while it holds a key. `added` counts the
+// keys added. An empty map is null until it gets a key. Assigning one in .NET
+// copies only the reference, so the emitter calls `copy` wherever Nido copies
+// one (write_owned).
+MAP :: `.class private auto ansi sealed beforefieldinit '__Map'<K, V>
+  extends [System.Runtime]System.Object
+{
+  .field assembly ` + DICTIONARY + ` 'places'
+  .field assembly !0[] 'keys'
+  .field assembly !1[] 'values'
+  .field assembly bool[] 'live'
+  .field assembly int32 'used'
+  .field assembly int32 'added'
+
+  .method assembly hidebysig specialname rtspecialname instance void .ctor() cil managed
+  {
+    .maxstack 8
+    ldarg.0
+    call instance void [System.Runtime]System.Object::.ctor()
+    ldarg.0
+    newobj instance void ` + DICTIONARY + `::.ctor()
+    stfld ` + DICTIONARY + ` class '__Map'<!0, !1>::'places'
+    ldarg.0
+    ldc.i4 4
+    newarr !0
+    stfld !0[] class '__Map'<!0, !1>::'keys'
+    ldarg.0
+    ldc.i4 4
+    newarr !1
+    stfld !1[] class '__Map'<!0, !1>::'values'
+    ldarg.0
+    ldc.i4 4
+    newarr [System.Runtime]System.Boolean
+    stfld bool[] class '__Map'<!0, !1>::'live'
+    ret
+  }
+
+  .method assembly static int32 'len'(class '__Map'<!0, !1> m) cil managed
+  {
+    .maxstack 8
+    ldarg.0
+    brtrue L0
+    ldc.i4 0
+    ret
+  L0:
+    ldarg.0
+    ldfld ` + DICTIONARY + ` class '__Map'<!0, !1>::'places'
+    callvirt instance int32 ` + DICTIONARY + `::get_Count()
+    ret
+  }
+
+  .method assembly static int32 'find'(class '__Map'<!0, !1> m, !0 k) cil managed
+  {
+    .maxstack 8
+    .locals init (int32 place)
+    ldarg.0
+    brfalse L0
+    ldarg.0
+    ldfld ` + DICTIONARY + ` class '__Map'<!0, !1>::'places'
+    ldarg.1
+    ldloca 0
+    callvirt instance bool ` + DICTIONARY + `::TryGetValue(!0, !1&)
+    brfalse L0
+    ldloc 0
+    ret
+  L0:
+    ldc.i4 -1
+    ret
+  }
+
+  .method assembly static void 'grow'(class '__Map'<!0, !1> m) cil managed
+  {
+    .maxstack 8
+    .locals init (int32 size)
+    ldarg.0
+    ldfld int32 class '__Map'<!0, !1>::'used'
+    ldc.i4 2
+    mul.ovf
+    stloc 0
+    ldarg.0
+    ldflda !0[] class '__Map'<!0, !1>::'keys'
+    ldloc 0
+    call void [System.Runtime]System.Array::Resize<!0>(!!0[]&, int32)
+    ldarg.0
+    ldflda !1[] class '__Map'<!0, !1>::'values'
+    ldloc 0
+    call void [System.Runtime]System.Array::Resize<!1>(!!0[]&, int32)
+    ldarg.0
+    ldflda bool[] class '__Map'<!0, !1>::'live'
+    ldloc 0
+    call void [System.Runtime]System.Array::Resize<bool>(!!0[]&, int32)
+    ret
+  }
+
+  .method assembly static void 'set'(class '__Map'<!0, !1>& m, !0 k, !1 v) cil managed
+  {
+    .maxstack 8
+    .locals init (class '__Map'<!0, !1> it, int32 place)
+    ldarg.0
+    ldind.ref
+    stloc 0
+    ldloc 0
+    brtrue L0
+    newobj instance void class '__Map'<!0, !1>::.ctor()
+    stloc 0
+    ldarg.0
+    ldloc 0
+    stind.ref
+  L0:
+    ldloc 0
+    ldarg.1
+    call int32 class '__Map'<!0, !1>::'find'(class '__Map'<!0, !1>, !0)
+    stloc 1
+    ldloc 1
+    ldc.i4 0
+    bge L2
+    ldloc 0
+    ldfld int32 class '__Map'<!0, !1>::'used'
+    stloc 1
+    ldloc 1
+    ldloc 0
+    ldfld !0[] class '__Map'<!0, !1>::'keys'
+    ldlen
+    conv.i4
+    blt L1
+    ldloc 0
+    call void class '__Map'<!0, !1>::'grow'(class '__Map'<!0, !1>)
+  L1:
+    ldloc 0
+    ldfld ` + DICTIONARY + ` class '__Map'<!0, !1>::'places'
+    ldarg.1
+    ldloc 1
+    callvirt instance void ` + DICTIONARY + `::Add(!0, !1)
+    ldloc 0
+    ldfld !0[] class '__Map'<!0, !1>::'keys'
+    ldloc 1
+    ldarg.1
+    stelem !0
+    ldloc 0
+    ldfld bool[] class '__Map'<!0, !1>::'live'
+    ldloc 1
+    ldc.i4 1
+    stelem.i1
+    ldloc 0
+    ldloc 1
+    ldc.i4 1
+    add
+    stfld int32 class '__Map'<!0, !1>::'used'
+    ldloc 0
+    dup
+    ldfld int32 class '__Map'<!0, !1>::'added'
+    ldc.i4 1
+    add
+    stfld int32 class '__Map'<!0, !1>::'added'
+  L2:
+    ldloc 0
+    ldfld !1[] class '__Map'<!0, !1>::'values'
+    ldloc 1
+    ldarg.2
+    stelem !1
+    ret
+  }
+
+  .method assembly static class '__Map'<!0, !1> 'copy'(class '__Map'<!0, !1> m) cil managed
+  {
+    .maxstack 8
+    .locals init (class '__Map'<!0, !1> it)
+    ldarg.0
+    call int32 class '__Map'<!0, !1>::'len'(class '__Map'<!0, !1>)
+    brtrue L0
+    ldnull
+    ret
+  L0:
+    ldarg.0
+    call instance object [System.Runtime]System.Object::MemberwiseClone()
+    castclass class '__Map'<!0, !1>
+    stloc 0
+    ldloc 0
+    ldarg.0
+    ldfld ` + DICTIONARY + ` class '__Map'<!0, !1>::'places'
+    ldarg.0
+    ldfld ` + DICTIONARY + ` class '__Map'<!0, !1>::'places'
+    callvirt instance class [System.Runtime]System.Collections.Generic.IEqualityComparer` + "`" + `1<!0> ` + DICTIONARY + `::get_Comparer()
+    newobj instance void ` + DICTIONARY + `::.ctor(class [System.Runtime]System.Collections.Generic.IDictionary` + "`" + `2<!0, !1>, class [System.Runtime]System.Collections.Generic.IEqualityComparer` + "`" + `1<!0>)
+    stfld ` + DICTIONARY + ` class '__Map'<!0, !1>::'places'
+    ldloc 0
+    ldarg.0
+    ldfld !0[] class '__Map'<!0, !1>::'keys'
+    callvirt instance object [System.Runtime]System.Array::Clone()
+    castclass !0[]
+    stfld !0[] class '__Map'<!0, !1>::'keys'
+    ldloc 0
+    ldarg.0
+    ldfld !1[] class '__Map'<!0, !1>::'values'
+    callvirt instance object [System.Runtime]System.Array::Clone()
+    castclass !1[]
+    stfld !1[] class '__Map'<!0, !1>::'values'
+    ldloc 0
+    ldarg.0
+    ldfld bool[] class '__Map'<!0, !1>::'live'
+    callvirt instance object [System.Runtime]System.Array::Clone()
+    castclass bool[]
+    stfld bool[] class '__Map'<!0, !1>::'live'
+    ldloc 0
+    ret
+  }
+}
+`
+
 // --- Copying and comparing lists ---------------------------------------------
 
 // A method the emitter writes for one type: a struct that holds lists, or a
 // slice or fixed array whose elements do, to copy one; a list or fixed array, to
 // compare two; a slice or fixed array, to print one; and a list or fixed array,
-// to print a `^` to one. They go on the root's class,
+// to print a `^` to one; and a map, to look up a key in one. They go on the root's class,
 // named by their place in `generated`.
 Generated :: struct {
-	kind: enum u8 {Copy, Equal, Text, Ref_Text},
+	kind: enum u8 {
+		Copy, Equal, Text, Ref_Text,
+		Value_Of, // `m[k]`: the address of a key's value
+		Look_Up,  // `a, ok := m[k]`
+	},
 	type: ^checker.Type,
 }
 
@@ -3913,6 +4197,10 @@ generated_name :: proc(e: ^Emitter, g: Generated) -> string {
 		return fmt.aprintf("string '%s'::'__text_%d'(%s)", e.name, index, ty, allocator = e.allocator)
 	case .Ref_Text:
 		return fmt.aprintf("string '%s'::'__text_ref_%d'(object)", e.name, index, allocator = e.allocator)
+	case .Value_Of:
+		return fmt.aprintf("%s& '%s'::'__value_of_%d'(%s, %s)", il_type(e, g.type.elem), e.name, index, ty, il_type(e, key_type(g.type)), allocator = e.allocator)
+	case .Look_Up:
+		return fmt.aprintf("%s '%s'::'__look_up_%d'(%s, %s)", tuple_type(e, look_up_type(e, g.type)), e.name, index, ty, il_type(e, key_type(g.type)), allocator = e.allocator)
 	case .Equal:
 		ty = equal_param(e, g.type)
 		return fmt.aprintf("bool '%s'::'__equal_%d'(%s, %s)", e.name, index, ty, ty, allocator = e.allocator)
@@ -3920,9 +4208,126 @@ generated_name :: proc(e: ^Emitter, g: Generated) -> string {
 	return fmt.aprintf("%s '%s'::'__copy_%d'(%s)", ty, e.name, index, ty, allocator = e.allocator)
 }
 
-// holds_list reports whether copying a value has to copy a list.
+// key_type is the type a map's keys are stored as: for a distinct number or
+// string, the type of the value inside it, which .NET knows how to compare.
+key_type :: proc(t: ^checker.Type) -> ^checker.Type {
+	return checker.base_of(t.key)
+}
+
+// write_key pushes a key as a map stores it, a null string as "".
+write_key :: proc(e: ^Emitter, expr: ast.Expr) {
+	if checker.type_of(e.info, expr).kind == .String {
+		write_string_value(e, expr)
+	} else {
+		write_base(e, expr)
+	}
+}
+
+// write_set gives a key its value, both on the stack above the map's address.
+write_set :: proc(e: ^Emitter, t: ^checker.Type) {
+	opf(e, -3, "call void %s::'set'(class '__Map'<!0, !1>&, !0, !1)", il_type(e, t))
+}
+
+// look_up_type is what looking a key up gives: its value and whether it is there.
+look_up_type :: proc(e: ^Emitter, t: ^checker.Type) -> ^checker.Type {
+	both := new(checker.Type, e.allocator)
+	both.kind = .Tuple
+	both.elems = make([]^checker.Type, 2, e.allocator)
+	both.elems[0], both.elems[1] = t.elem, checker.t_bool
+	return both
+}
+
+// write_place_in pushes, for the place in the local `place`, the address of the
+// map's value there or the value itself, or likewise its key.
+write_place_in :: proc(e: ^Emitter, t: ^checker.Type, arg, place: int, key := false, address := false) {
+	field := fmt.aprintf("!%d[] %s::'%s'", 0 if key else 1, il_type(e, t), "keys" if key else "values", allocator = e.allocator)
+	opf(e, +1, "ldarg %d", arg)
+	opf(e, 0, "ldfld %s", field)
+	opf(e, +1, "ldloc %d", place)
+	opf(e, -1, "%s %s", "ldelema" if address else "ldelem", il_type(e, key_type(t) if key else t.elem))
+}
+
+// write_each_place starts a loop over the places of the map in argument 0 that
+// hold a key, with its place in local 0. It needs end_each_place after it.
+write_each_place :: proc(e: ^Emitter, t: ^checker.Type) -> Place_Loop {
+	loop := Place_Loop{new_label(e), new_label(e), new_label(e)}
+	op(e, "ldc.i4 0", +1)
+	op(e, "stloc 0", -1)
+	opf(e, 0, "br L%d", loop.test)
+	write_label(e, loop.again)
+	op(e, "ldarg 0", +1)
+	opf(e, 0, "ldfld bool[] %s::'live'", il_type(e, t))
+	op(e, "ldloc 0", +1)
+	op(e, "ldelem.u1", -1)
+	opf(e, -1, "brfalse L%d", loop.next)
+	return loop
+}
+
+// Place_Loop is the labels of such a loop: its body, the next place, and the test
+// for the end.
+Place_Loop :: struct {
+	again, next, test: int,
+}
+
+end_each_place :: proc(e: ^Emitter, t: ^checker.Type, loop: Place_Loop) {
+	write_label(e, loop.next)
+	op(e, "ldloc 0", +1)
+	op(e, "ldc.i4 1", +1)
+	op(e, "add", -1)
+	op(e, "stloc 0", -1)
+	write_label(e, loop.test)
+	op(e, "ldloc 0", +1)
+	op(e, "ldarg 0", +1)
+	opf(e, 0, "ldfld int32 %s::'used'", il_type(e, t))
+	opf(e, -2, "blt L%d", loop.again)
+}
+
+// write_map_text writes the body of a map's printing method:
+// `{"ann" = 30, "bob" = 25}`, joined in a StringBuilder in local 1.
+write_map_text :: proc(e: ^Emitter, t: ^checker.Type) {
+	APPEND :: "callvirt instance class [System.Runtime]System.Text.StringBuilder [System.Runtime]System.Text.StringBuilder::Append(string)"
+	some := new_label(e)
+	op(e, "ldarg 0", +1)
+	write_len(e, t)
+	opf(e, -1, "brtrue L%d", some)
+	op(e, `ldstr "{}"`, +1)
+	op(e, "ret", -1)
+	write_label(e, some)
+	op(e, "newobj instance void [System.Runtime]System.Text.StringBuilder::.ctor()", +1)
+	op(e, "stloc 1", -1)
+	op(e, `ldstr "{"`, +1)
+	op(e, "stloc 2", -1) // what comes before the next key
+	loop := write_each_place(e, t)
+	op(e, "ldloc 1", +1)
+	op(e, "ldloc 2", +1)
+	op(e, APPEND, -1)
+	write_place_in(e, t, 0, 0, key = true)
+	write_text(e, key_type(t), inside = true)
+	op(e, APPEND, -1)
+	op(e, `ldstr " = "`, +1)
+	op(e, APPEND, -1)
+	write_place_in(e, t, 0, 0)
+	write_text(e, t.elem, inside = true)
+	op(e, APPEND, -1)
+	op(e, "pop", -1)
+	op(e, `ldstr ", "`, +1)
+	op(e, "stloc 2", -1)
+	end_each_place(e, t, loop)
+	op(e, "ldloc 1", +1)
+	op(e, `ldstr "}"`, +1)
+	op(e, APPEND, -1)
+	op(e, "callvirt instance string [System.Runtime]System.Object::ToString()", 0)
+}
+
+// write_find puts the place of a key in the map in argument 0, or -1, in a local.
+write_find :: proc(e: ^Emitter, t: ^checker.Type, place: int) {
+	opf(e, -1, "call int32 %s::'find'(class '__Map'<!0, !1>, !0)", il_type(e, t))
+	opf(e, -1, "stloc %d", place)
+}
+
+// holds_list reports whether copying a value has to copy a list or a map.
 holds_list :: proc(t: ^checker.Type) -> bool {
-	return checker.contains(t, {.List})
+	return checker.contains(t, {.List, .Map})
 }
 
 // slice_type is `[]elem`.
@@ -3994,6 +4399,10 @@ write_copy :: proc(e: ^Emitter, t: ^checker.Type) {
 		write_all(e, t)
 		write_copy_elements(e, t.elem)
 		write_list_of(e, t)
+		return
+	}
+	if t.kind == .Map && !holds_list(t.elem) {
+		opf(e, 0, "call class '__Map'<!0, !1> %s::'copy'(class '__Map'<!0, !1>)", il_type(e, t))
 		return
 	}
 	opf(e, 0, "call %s", generated_name(e, {.Copy, t}))
@@ -4111,7 +4520,7 @@ can_hold_itself :: proc(e: ^Emitter, t: ^checker.Type) -> bool {
 		if checker.is_sequence(t) {
 			return t.elem == elem || reaches(t.elem, elem, seen)
 		}
-		if t.kind == .Array {
+		if t.kind == .Array || t.kind == .Map {
 			return reaches(t.elem, elem, seen)
 		}
 		for f in t.fields {
@@ -4135,6 +4544,47 @@ write_generated :: proc(e: ^Emitter) {
 		e.last = ""
 		locals := ""
 		switch {
+		case g.kind == .Text && g.type.kind == .Map:
+			locals = "int32, class [System.Runtime]System.Text.StringBuilder, string"
+			write_map_text(e, g.type)
+		case g.kind == .Value_Of:
+			locals = "int32"
+			found := new_label(e)
+			op(e, "ldarg 0", +1)
+			op(e, "ldarg 1", +1)
+			write_find(e, g.type, 0)
+			op(e, "ldloc 0", +1)
+			op(e, "ldc.i4 0", +1)
+			opf(e, -2, "bge L%d", found)
+			op(e, `ldstr "the key "`, +1)
+			op(e, "ldarg 1", +1)
+			write_text(e, key_type(g.type), inside = true)
+			op(e, `ldstr " isn't in the map"`, +1)
+			op(e, "call string [System.Runtime]System.String::Concat(string, string, string)", -2)
+			op(e, "newobj instance void [System.Runtime]System.InvalidOperationException::.ctor(string)", 0)
+			op(e, "throw", -1)
+			write_label(e, found)
+			write_place_in(e, g.type, 0, 0, address = true)
+		case g.kind == .Look_Up:
+			locals = fmt.aprintf("int32, %s", il_type(e, g.type.elem), allocator = e.allocator)
+			missing := new_label(e)
+			op(e, "ldarg 0", +1)
+			op(e, "ldarg 1", +1)
+			write_find(e, g.type, 0)
+			op(e, "ldloc 0", +1)
+			op(e, "ldc.i4 0", +1)
+			opf(e, -2, "blt L%d", missing)
+			write_place_in(e, g.type, 0, 0)
+			if holds_list(g.type.elem) {
+				write_copy(e, g.type.elem)
+			}
+			op(e, "stloc 1", -1)
+			write_label(e, missing)
+			op(e, "ldloc 1", +1)
+			op(e, "ldloc 0", +1)
+			op(e, "ldc.i4 -1", +1)
+			op(e, "cgt", -1)
+			write_new_tuple(e, look_up_type(e, g.type))
 		case g.kind == .Text:
 			locals = "class [System.Runtime]System.Text.StringBuilder, int32"
 			write_sequence_text(e, g.type)
@@ -4153,10 +4603,12 @@ write_generated :: proc(e: ^Emitter) {
 		case g.kind == .Equal:
 			// The lengths, which a fixed array's type settles, then each pair of
 			// elements until two differ.
-			locals = "int32"
+			// A map has the same keys, with equal values, in any order.
+			locals = "int32, int32"
 			elem := il_type(e, g.type.elem)
 			again, same, differ := new_label(e), new_label(e), new_label(e)
-			is_array := g.type.kind == .Array
+			is_array, is_map := g.type.kind == .Array, g.type.kind == .Map
+			loop: Place_Loop
 			if !is_array {
 				for arg in 0..<2 {
 					opf(e, +1, "ldarg %d", arg)
@@ -4164,17 +4616,32 @@ write_generated :: proc(e: ^Emitter) {
 				}
 				opf(e, -2, "bne.un L%d", differ)
 			}
-			write_label(e, again)
-			op(e, "ldloc 0", +1)
-			if is_array {
-				opf(e, +1, "ldc.i4 %d", g.type.size)
-			} else {
+			if is_map {
 				op(e, "ldarg 0", +1)
 				write_len(e, g.type)
-			}
-			opf(e, -2, "bge L%d", same)
-			for arg in 0..<2 {
+				opf(e, -1, "brfalse L%d", same)
+				loop = write_each_place(e, g.type)
+				op(e, "ldarg 1", +1)
+				write_place_in(e, g.type, 0, 0, key = true)
+				write_find(e, g.type, 1)
+				op(e, "ldloc 1", +1)
+				op(e, "ldc.i4 0", +1)
+				opf(e, -2, "blt L%d", differ)
+			} else {
+				write_label(e, again)
+				op(e, "ldloc 0", +1)
 				if is_array {
+					opf(e, +1, "ldc.i4 %d", g.type.size)
+				} else {
+					op(e, "ldarg 0", +1)
+					write_len(e, g.type)
+				}
+				opf(e, -2, "bge L%d", same)
+			}
+			for arg in 0..<2 {
+				if is_map {
+					write_place_in(e, g.type, arg, arg, address = equal_by_address(g.type.elem))
+				} else if is_array {
 					opf(e, +1, "ldarg %d", arg)
 					write_first(e, g.type)
 					op(e, "ldloc 0", +1)
@@ -4197,15 +4664,19 @@ write_generated :: proc(e: ^Emitter) {
 			case .String: op(e, "call bool [System.Runtime]System.String::op_Equality(string, string)", -1)
 			case .Rune:   op(e, "call bool " + RUNE + "::op_Equality(" + RUNE + ", " + RUNE + ")", -1)
 			case .Struct: opf(e, -1, "call bool %s", equals_name(e, g.type.elem))
-			case .List, .Array: opf(e, -1, "call %s", generated_name(e, {.Equal, g.type.elem}))
+			case .List, .Array, .Map: opf(e, -1, "call %s", generated_name(e, {.Equal, g.type.elem}))
 			case:         op(e, "ceq", -1)
 			}
 			opf(e, -1, "brfalse L%d", differ)
-			op(e, "ldloc 0", +1)
-			op(e, "ldc.i4 1", +1)
-			op(e, "add", -1)
-			op(e, "stloc 0", -1)
-			opf(e, 0, "br L%d", again)
+			if is_map {
+				end_each_place(e, g.type, loop)
+			} else {
+				op(e, "ldloc 0", +1)
+				op(e, "ldc.i4 1", +1)
+				op(e, "add", -1)
+				op(e, "stloc 0", -1)
+				opf(e, 0, "br L%d", again)
+			}
 			write_label(e, same)
 			op(e, "ldc.i4 1", +1)
 			op(e, "ret", -1)
@@ -4223,6 +4694,23 @@ write_generated :: proc(e: ^Emitter) {
 					write_store_field(e, g.type, &f)
 				}
 			}
+			op(e, "ldarg 0", +1)
+		case g.type.kind == .Map:
+			// A copy of the map first, then each value is replaced.
+			locals = "int32"
+			done := new_label(e)
+			op(e, "ldarg 0", +1)
+			opf(e, 0, "call class '__Map'<!0, !1> %s::'copy'(class '__Map'<!0, !1>)", ty)
+			op(e, "starg 0", -1)
+			op(e, "ldarg 0", +1)
+			opf(e, -1, "brfalse L%d", done)
+			loop := write_each_place(e, g.type)
+			write_place_in(e, g.type, 0, 0, address = true)
+			write_place_in(e, g.type, 0, 0)
+			write_copy(e, g.type.elem)
+			opf(e, -2, "stobj %s", il_type(e, g.type.elem))
+			end_each_place(e, g.type, loop)
+			write_label(e, done)
 			op(e, "ldarg 0", +1)
 		case:
 			// A slice: new memory first, then each element is replaced. A
@@ -4273,6 +4761,10 @@ write_generated :: proc(e: ^Emitter) {
 			fmt.sbprintf(&e.b, "  .method assembly static string '__text_%d'(%s v) cil managed\n  {{\n", i, ty)
 		case .Ref_Text:
 			fmt.sbprintf(&e.b, "  .method assembly static string '__text_ref_%d'(object v) cil managed\n  {{\n", i)
+		case .Value_Of:
+			fmt.sbprintf(&e.b, "  .method assembly static %s& '__value_of_%d'(%s m, %s k) cil managed\n  {{\n", il_type(e, g.type.elem), i, ty, il_type(e, key_type(g.type)))
+		case .Look_Up:
+			fmt.sbprintf(&e.b, "  .method assembly static %s '__look_up_%d'(%s m, %s k) cil managed\n  {{\n", tuple_type(e, look_up_type(e, g.type)), i, ty, il_type(e, key_type(g.type)))
 		case .Equal:
 			fmt.sbprintf(&e.b, "  .method assembly static bool '__equal_%d'(%s a, %s b) cil managed\n  {{\n", i, equal_param(e, g.type), equal_param(e, g.type))
 		case:
@@ -4623,7 +5115,7 @@ write_equals :: proc(e: ^Emitter, t: ^checker.Type) {
 				fmt.sbprintf(b, "    %s %d\n    ldflda %s\n", ldarg, arg, field_name(e, t, &f))
 			}
 			fmt.sbprintf(b, "    call %s\n    brfalse L0\n", generated_name(e, {.Equal, f.type}))
-		case .List:
+		case .List, .Map:
 			for arg in 0..<2 {
 				fmt.sbprintf(b, "    %s %d\n    ldfld %s\n", ldarg, arg, field_name(e, t, &f))
 				if is_untyped_field(e, t, &f) {

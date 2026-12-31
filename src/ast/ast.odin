@@ -241,6 +241,7 @@ Expr :: union {
 	^Slice_Type,
 	^List_Type,
 	^Array_Type,
+	^Map_Type,
 	^Index_Expr,
 	^Slice_Expr,
 	^Text_Expr,
@@ -282,6 +283,13 @@ List_Type :: struct {
 Array_Type :: struct {
 	pos:  Pos,  // `[`
 	size: Expr, // nil for `[?]`, which counts the elements of the literal after it
+	elem: Expr,
+}
+
+// map[key]Type, a map.
+Map_Type :: struct {
+	pos:  Pos, // `map`
+	key:  Expr,
 	elem: Expr,
 }
 
@@ -415,6 +423,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Slice_Type:    return n.pos
 	case ^List_Type:     return n.pos
 	case ^Array_Type:    return n.pos
+	case ^Map_Type:      return n.pos
 	case ^Index_Expr:    return n.pos
 	case ^Slice_Expr:    return n.pos
 	case ^Text_Expr:     return n.pos

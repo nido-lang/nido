@@ -386,6 +386,13 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		strings.write_string(b, "([*] ")
 		write_expr(b, e.elem)
 		strings.write_byte(b, ')')
+	case ^Map_Type:
+		// (map key elem)
+		strings.write_string(b, "(map ")
+		write_expr(b, e.key)
+		strings.write_byte(b, ' ')
+		write_expr(b, e.elem)
+		strings.write_byte(b, ')')
 	case ^Text_Expr:
 		// ($ "text" value), text as written
 		strings.write_string(b, "($")

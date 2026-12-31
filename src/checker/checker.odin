@@ -44,6 +44,7 @@ Type_Kind :: enum u8 {
 	Slice,   // `[]T`, a view of some elements
 	List,    // `[*]T`, any number of elements, a value that owns them
 	Array,   // `[N]T`, `N` elements, a value like a struct
+	Map,     // `map[K]V`, values found by their keys, a value that owns both
 	Enum,    // a number with a name for each of its values
 	Ref,     // `&T`, a variable passed by reference; named only in messages
 }
@@ -53,7 +54,8 @@ Type :: struct {
 	name:  string,  // as error messages show it; once its package is checked, with the package: `combat.Player`
 	declared: string, // a struct's, enum's or distinct type's name as declared: `Player`
 	elems: []^Type, // a tuple's types
-	elem:  ^Type,   // the type a `^T` points at, a `&T` refers to, or a `[]T`, `[*]T` or `[N]T` holds; an enum's number type
+	elem:  ^Type,   // the type a `^T` points at, a `&T` refers to, or a `[]T`, `[*]T` or `[N]T` holds, or a map's values have; an enum's number type
+	key:     ^Type,   // the type of a map's keys
 	size:  int,     // how many elements a `[N]T` has
 
 	// A distinct type (`HP as distinct int`) has the kind of the type it is
@@ -582,6 +584,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Slice_Type:    return n
 	case ^ast.List_Type:     return n
 	case ^ast.Array_Type:    return n
+	case ^ast.Map_Type:      return n
 	case ^ast.Index_Expr:    return n
 	case ^ast.Slice_Expr:    return n
 	case ^ast.Text_Expr:     return n
@@ -613,7 +616,7 @@ Node_Use :: struct {
 	entity: ^Entity, // the global used, nil for a proc
 }
 
-// A slice, list or fixed array type, and where it was first written.
+// A slice, list, fixed array or map type, and where it was first written.
 Type_Made :: struct {
 	type: ^Type,
 	pos:  lexer.Pos,
@@ -634,7 +637,8 @@ Checker :: struct {
 	slices:    map[^Type]^Type, // each `[]T` made, by its `T`
 	lists:     map[^Type]^Type, // each `[*]T`
 	arrays:    [dynamic]Type_Made, // each `[N]T`, in the order made
-	sequences: [dynamic]Type_Made, // each `[]T` and `[*]T` written
+	maps:      [dynamic]^Type, // each `map[K]V`
+	sequences: [dynamic]Type_Made, // each `[]T`, `[*]T` and `map[K]V` written
 	tuples:    [dynamic]^Type,  // every tuple made, whose names hold their types' names
 
 	packages:   []^ast.Package,  // the whole program, dependencies first
@@ -717,6 +721,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		slices    = make(map[^Type]^Type, allocator),
 		lists     = make(map[^Type]^Type, allocator),
 		arrays    = make([dynamic]Type_Made, allocator),
+		maps      = make([dynamic]^Type, allocator),
 		sequences = make([dynamic]Type_Made, allocator),
 		chain     = make([dynamic]Link, allocator),
 		global_decls  = make([dynamic]^ast.Var_Decl, allocator),
@@ -911,6 +916,7 @@ name_with_package :: proc(c: ^Checker, structs, distincts, enums: []^Type) {
 		case .Ref:     return strings.concatenate({"&", name_of(c, t.elem)}, c.allocator)
 		case .Slice:   return strings.concatenate({"[]", name_of(c, t.elem)}, c.allocator)
 		case .List:    return strings.concatenate({"[*]", name_of(c, t.elem)}, c.allocator)
+		case .Map:     return strings.concatenate({"map[", name_of(c, t.key), "]", name_of(c, t.elem)}, c.allocator)
 		case .Array:   return fmt.aprintf("[%d]%s", t.size, name_of(c, t.elem), allocator = c.allocator)
 		}
 		return t.name
@@ -922,6 +928,9 @@ name_with_package :: proc(c: ^Checker, structs, distincts, enums: []^Type) {
 	}
 	for made in c.arrays {
 		made.type.name = name_of(c, made.type)
+	}
+	for t in c.maps {
+		t.name = name_of(c, t)
 	}
 	for t in c.tuples {
 		t.name = tuple_name(c, t.elems)
@@ -2455,11 +2464,7 @@ check_switch :: proc(c: ^Checker, s: ^ast.Switch_Stmt) {
 				if constant_less(low, other.low) {
 					shared = other.low
 				}
-				if t.kind == .Enum {
-					text = strings.concatenate({".", enum_value_name(t, shared.(i128))}, c.allocator)
-				} else {
-					text = describe_constant(c, value.low if shared == low else nil, shared)
-				}
+				text = describe_key(c, value.low if shared == low else nil, shared, t)
 				errorf(c, pos, "`%s` is already covered on line %d", text, other.line)
 				ok = false
 				continue values
@@ -2635,6 +2640,16 @@ check_values_for :: proc(c: ^Checker, exprs: []ast.Expr, want: int, pos: lexer.P
 			}
 			return values, vt.elems, true
 		}
+		if index, is_index := exprs[0].(^ast.Index_Expr); is_index && want == 2 && type_of(c.info, index.expr).kind == .Map {
+			// `a, ok := m[k]` also asks whether the key is there.
+			parts := make([]^Type, want, c.allocator)
+			parts[0], parts[1] = vt, t_bool
+			vt = new_tuple(c, parts)
+			c.info.types[index] = vt
+			values = make([]ast.Expr, want, c.allocator)
+			values[0], values[1] = exprs[0], exprs[0]
+			return values, vt.elems, true
+		}
 		errorf(c, pos, "expected %d values, got 1", want)
 		return nil, nil, false
 	}
@@ -2742,6 +2757,13 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		return array_of(c, elem, size, array.pos)
 	}
+	if m, is_map := e.(^ast.Map_Type); is_map {
+		key, elem := resolve_type(c, m.key), resolve_type(c, m.elem)
+		if key == t_invalid || elem == t_invalid || !check_key_type(c, key, ast.expr_pos(m.key)) {
+			return t_invalid
+		}
+		return note_sequence(c, map_of(c, key, elem), m.pos)
+	}
 	entity, is_name := resolve_name(c, e)
 	if !is_name {
 		report_no_package(c, e, "expected a type")
@@ -2780,7 +2802,37 @@ can_be_shared :: proc(t: ^Type) -> bool {
 	return t.kind == .Struct || t.kind == .List || t.kind == .Array
 }
 
-// note_sequence notes where a slice or list type is first written.
+// check_key_type checks that a type can be the key of a map: one that `==`
+// works on.
+check_key_type :: proc(c: ^Checker, t: ^Type, pos: lexer.Pos) -> bool {
+	#partial switch t.kind {
+	case .Bool, .String, .Rune, .Enum:
+		return true
+	case .Slice:
+		errorf(c, pos, "expected a type that works with `==` as the key of a map, got %s", a_type(c, t))
+		return false
+	}
+	if is_number(t) {
+		return true
+	}
+	errorf(c, pos, "%s as the key of a map is not supported in this version of Nido", a_type(c, t))
+	return false
+}
+
+// map_of returns the type `map[key]t`, the same one every time.
+map_of :: proc(c: ^Checker, key, t: ^Type) -> ^Type {
+	for made in c.maps {
+		if made.key == key && made.elem == t {
+			return made
+		}
+	}
+	m := new(Type, c.allocator)
+	m^ = Type{kind = .Map, name = strings.concatenate({"map[", key.name, "]", t.name}, c.allocator), key = key, elem = t}
+	append(&c.maps, m)
+	return m
+}
+
+// note_sequence notes where a slice, list or map type is first written.
 note_sequence :: proc(c: ^Checker, t: ^Type, pos: lexer.Pos) -> ^Type {
 	for made in c.sequences {
 		if made.type == t {
@@ -2862,7 +2914,7 @@ size_of :: proc(t: ^Type) -> (size, align: int) {
 	#partial switch t.kind {
 	case .Bool:             return 1, 1
 	case .Rune:             return 4, 4
-	case .String, .Pointer: return 8, 8
+	case .String, .Pointer, .Map: return 8, 8
 	case .Slice, .List:     return 16, 8
 	case .Array:
 		size, align = size_of(t.elem)
@@ -2912,10 +2964,10 @@ sequence_of :: proc(c: ^Checker, t: ^Type, kind: Type_Kind) -> ^Type {
 }
 
 // is_sequence_type reports whether an expression is a type written with
-// brackets, `[]T`, `[*]T` or `[N]T`.
+// brackets, `[]T`, `[*]T`, `[N]T` or `map[K]V`.
 is_sequence_type :: proc(e: ast.Expr) -> bool {
 	#partial switch _ in e {
-	case ^ast.Slice_Type, ^ast.List_Type, ^ast.Array_Type:
+	case ^ast.Slice_Type, ^ast.List_Type, ^ast.Array_Type, ^ast.Map_Type:
 		return true
 	}
 	return false
@@ -2937,14 +2989,14 @@ is_sequence :: proc(t: ^Type) -> bool {
 }
 
 // contains reports whether a value of type `t` is of one of the kinds, or
-// holds one that is: in a struct's fields or the elements of a list or fixed
-// array, at any depth.
+// holds one that is: in a struct's fields, the elements of a list or fixed
+// array, or the values of a map, at any depth.
 // What a `^T` or a slice looks at isn't part of it.
 contains :: proc(t: ^Type, kinds: bit_set[Type_Kind], inside: ^Containing = nil) -> bool {
 	if t.kind in kinds {
 		return true
 	}
-	if t.kind != .Struct && t.kind != .List && t.kind != .Array {
+	if t.kind != .Struct && t.kind != .List && t.kind != .Array && t.kind != .Map {
 		return false
 	}
 	for outer := inside; outer != nil; outer = outer.inside {
@@ -3275,11 +3327,11 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 }
 
 // owns_elements reports whether the elements of `e` are part of it: those of a
-// list or a fixed array, and not a slice's. A `^[N]T` counts too, since what it
+// list, a fixed array or a map, and not a slice's. A `^[N]T` counts too, since what it
 // refers to is reached through it like a struct's fields.
 owns_elements :: proc(c: ^Checker, e: ast.Expr) -> bool {
 	t := c.info.types[expr_key(e)]
-	return t != nil && (t.kind == .List || t.kind == .Array || t.kind == .Pointer && t.elem.kind == .Array)
+	return t != nil && (t.kind == .List || t.kind == .Array || t.kind == .Map || t.kind == .Pointer && t.elem.kind == .Array)
 }
 
 // slice_reached returns the slice through which why_unchangeable found that
@@ -3529,8 +3581,8 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 		case t == t_zero:
 			report_no_type(c, arg)
 			return nil, false
-		case t.kind != .String && sequence_in(t) == nil:
-			errorf(c, ast.expr_pos(arg), "expected a string, a slice, a list or a fixed array in `len`, got %s", a_type(c, t))
+		case t.kind != .String && t.kind != .Map && sequence_in(t) == nil:
+			errorf(c, ast.expr_pos(arg), "expected a string, a slice, a list, a fixed array or a map in `len`, got %s", a_type(c, t))
 			return nil, false
 		}
 		if s := sequence_in(t); s != nil && s.kind == .Array && !has_call(c, arg) {
@@ -3750,8 +3802,12 @@ check_index :: proc(c: ^Checker, n: ^ast.Index_Expr) -> ^Type {
 	if t.kind == .String {
 		return check_string_index(c, n, it)
 	}
+	if t.kind == .Map {
+		// The value of a key, which must be there while running.
+		return t.elem if assign_to(c, n.index, it, t.key) != t_invalid else t_invalid
+	}
 	if sequence_in(t) == nil {
-		errorf(c, ast.expr_pos(n.expr), "expected a string, a slice, a list or a fixed array before `[`, got %s", a_type(c, t))
+		errorf(c, ast.expr_pos(n.expr), "expected a string, a slice, a list, a fixed array or a map before `[`, got %s", a_type(c, t))
 		return t_invalid
 	}
 	most, wrong := i128(max(u64)), string(NEGATIVE_INDEX)
@@ -3958,7 +4014,7 @@ byte_at :: proc(c: ^Checker, s: string, e: ast.Expr, position: i128) -> (at: int
 // path to the field, as in `bag.items`, and its type, or nil if there is none.
 find_slice :: proc(c: ^Checker, t: ^Type) -> (path: string, type: ^Type) {
 	for f in t.fields {
-		if f.type.kind == .Slice || (f.type.kind == .List || f.type.kind == .Array) && contains(f.type, {.Slice}) {
+		if f.type.kind == .Slice || (f.type.kind == .List || f.type.kind == .Array || f.type.kind == .Map) && contains(f.type, {.Slice}) {
 			return f.name, f.type
 		}
 		if f.type.kind == .Struct && contains(f.type, {.Slice}) {
@@ -3969,10 +4025,11 @@ find_slice :: proc(c: ^Checker, t: ^Type) -> (path: string, type: ^Type) {
 	return "", nil
 }
 
-// slice_inside is the first slice the elements of a list or fixed array hold.
+// slice_inside is the first slice the elements of a list or fixed array, or the
+// values of a map, hold.
 slice_inside :: proc(c: ^Checker, t: ^Type) -> ^Type {
 	#partial switch t.kind {
-	case .List, .Array:
+	case .List, .Array, .Map:
 		return slice_inside(c, t.elem)
 	case .Struct:
 		_, inner := find_slice(c, t)
@@ -4311,7 +4368,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 			// It could only be a literal of the type; `new` makes the `^`.
 			errorf(c, lit.pos, "expected %s%s, got %s", a_type(c, to), place, a_type(c, to.elem))
 			return t_invalid
-		case to.kind != .Struct && !is_sequence(to) && to.kind != .Array:
+		case to.kind != .Struct && !is_sequence(to) && to.kind != .Array && to.kind != .Map:
 			errorf(c, lit.pos, "expected %s%s, got a `{{…}}` literal", a_type(c, to), place)
 			return t_invalid
 		}
@@ -4360,7 +4417,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 	case .Zero:
 		report_no_type(c, e)
 		return t_invalid
-	case .Struct, .Pointer, .Slice, .List, .Array:
+	case .Struct, .Pointer, .Slice, .List, .Array, .Map:
 		// Not a constant: the emitter makes a zeroed value, or a null
 		// reference.
 		c.info.types[key] = to
@@ -4596,7 +4653,7 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	case ^ast.Text_Expr:
 		return check_text(c, n)
 
-	case ^ast.Pointer_Type, ^ast.Ref_Type, ^ast.Slice_Type, ^ast.List_Type, ^ast.Array_Type:
+	case ^ast.Pointer_Type, ^ast.Ref_Type, ^ast.Slice_Type, ^ast.List_Type, ^ast.Array_Type, ^ast.Map_Type:
 		error_at(c, ast.expr_pos(n), "expected a value, got a type")
 		return t_invalid
 
@@ -4727,14 +4784,14 @@ check_composite_lit :: proc(c: ^Checker, lit: ^ast.Composite_Lit) -> ^Type {
 	} else if entity, is_name := resolve_name(c, lit.type); is_name {
 		switch {
 		case entity == nil: // reported
-		case entity.kind != .Type || !can_be_shared(entity.type) && entity.type.kind != .Slice:
-			errorf(c, ast.expr_pos(lit.type), "expected a struct, slice, list or fixed array type before `{{`, got %s", describe_entity(c, entity))
+		case entity.kind != .Type || !can_be_shared(entity.type) && entity.type.kind != .Slice && entity.type.kind != .Map:
+			errorf(c, ast.expr_pos(lit.type), "expected a struct, slice, list, fixed array or map type before `{{`, got %s", describe_entity(c, entity))
 		case:
 			t = entity.type
 			type_ok = true
 		}
 	} else {
-		report_no_package(c, lit.type, "expected a struct, slice, list or fixed array type before `{`")
+		report_no_package(c, lit.type, "expected a struct, slice, list, fixed array or map type before `{`")
 	}
 	if !type_ok {
 		for elem in lit.elems {
@@ -4752,6 +4809,9 @@ check_lit_elems :: proc(c: ^Checker, lit: ^ast.Composite_Lit, t: ^Type) -> ^Type
 	ok := true
 	if !know_fields(c, t) {
 		return t_invalid
+	}
+	if t.kind == .Map {
+		return check_map_elems(c, lit, t)
 	}
 	if is_sequence(t) || t.kind == .Array {
 		for elem in lit.elems {
@@ -4836,6 +4896,49 @@ check_lit_elems :: proc(c: ^Checker, lit: ^ast.Composite_Lit, t: ^Type) -> ^Type
 		}
 	}
 	return t if ok else t_invalid
+}
+
+// check_map_elems checks the keys and values of a map's literal. A key known
+// when compiling can't be there twice, since one of its values would be lost.
+check_map_elems :: proc(c: ^Checker, lit: ^ast.Composite_Lit, t: ^Type) -> ^Type {
+	ok := true
+	known := make([dynamic]Constant, c.allocator)
+	elems: for elem in lit.elems {
+		if elem.key == nil {
+			check_value(c, elem.value)
+			errorf(c, ast.expr_pos(elem.value), "expected a key and `=` before the value in a literal of %s", a_type(c, t))
+			ok = false
+			continue
+		}
+		key_ok := assign_to(c, elem.key, check_value(c, elem.key), t.key) != t_invalid
+		value_ok := assign_to(c, elem.value, check_value(c, elem.value), t.elem) != t_invalid
+		ok = ok && key_ok && value_ok
+		key, is_constant := value_of(c.info, elem.key)
+		if !key_ok || !is_constant {
+			continue
+		}
+		for other in known {
+			if other == key {
+				errorf(c, ast.expr_pos(elem.key), "`%s` is already in the map", describe_key(c, elem.key, key, t.key))
+				ok = false
+				continue elems
+			}
+		}
+		append(&known, key)
+	}
+	return t if ok else t_invalid
+}
+
+// describe_key writes a constant as it would be written in a map or a `case`:
+// `.Red` for an enum's value, and a string in quotes.
+describe_key :: proc(c: ^Checker, e: ast.Expr, value: Constant, t: ^Type) -> string {
+	if t.kind == .Enum {
+		return strings.concatenate({".", enum_value_name(t, value.(i128))}, c.allocator)
+	}
+	if _, is_lit := e.(^ast.Basic_Lit); !is_lit && t.kind == .String {
+		return fmt.aprintf("%q", value.(string), allocator = c.allocator)
+	}
+	return describe_constant(c, e, value)
 }
 
 // check_field checks `x.Name`, a field of a struct value, and returns its
@@ -5323,8 +5426,8 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 			}
 			return t_bool
 		}
-		if lt.kind == .List && identical(lt, rt) {
-			// Lists compare their elements.
+		if (lt.kind == .List || lt.kind == .Map) && identical(lt, rt) {
+			// Lists compare their elements, and maps their keys and values.
 			if !with_zero && contains(lt, {.Slice}) {
 				errorf(c, ast.expr_pos(left), "%s can't be compared: it holds %s", a_type(c, lt), a_type(c, slice_inside(c, lt)))
 				return t_invalid

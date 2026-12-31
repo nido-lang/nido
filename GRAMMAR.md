@@ -299,7 +299,8 @@ EnumDecl     = identifier "::" "enum" [ Type ] NL { EnumValue NL } ";" .
 EnumValue    = identifier [ "=" Expr ] .
 AliasDecl    = identifier "as" [ "distinct" ] Type .
 FieldGroup   = identifier { "," identifier } ":" Type .
-Type         = TypeName | "^" Type | "[" [ "*" | "?" | Expr ] "]" Type .
+Type         = TypeName | "^" Type | "[" [ "*" | "?" | Expr ] "]" Type | MapType .
+MapType      = "map" "[" Type "]" Type .
 TypeName     = identifier [ "." identifier ] .
 ```
 
@@ -369,7 +370,7 @@ unary_op     = "-" | "+" | "!" | "~" | "&" .
 PrimaryExpr  = Operand { Selector | Index | Slice | Arguments | LiteralValue | "^" } .
 Index        = "[" Expr "]" .
 Slice        = "[" [ Expr ] ":" [ Expr ] "]" .
-Operand      = identifier | "." identifier | "self" | int_lit | float_lit | string_lit | TextLit | rune_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" [ "*" | "?" | Expr ] "]" Type | "(" Expr ")" .
+Operand      = identifier | "." identifier | "self" | int_lit | float_lit | string_lit | TextLit | rune_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" [ "*" | "?" | Expr ] "]" Type | MapType | "(" Expr ")" .
 TextLit      = `$"` { text_part | "{" Expr "}" } `"` .
 NewExpr      = "new" ( "(" Type ")" | [ Type ] LiteralValue ) .
 Selector     = "." identifier .
@@ -381,11 +382,12 @@ ExprList     = Expr { "," Expr } .
 ```
 
 - `[3]int` is a fixed array, and `[?]int{1, 2, 3}` one whose size is counted (milestone 7b). The size can be any expression; the checker makes sure it is a whole number known at compile time, and that `[?]` is written only before a literal's `{`.
+- `map[string]int` is a map (milestone 7d). Its literal gives each key and its value, `map[string]int{"sam" = 25}`; a key can be any expression. `m[k]` reads like an index, and `a, ok := m[k]` has two names on the left of one read, which the checker allows only for a map.
 - `&x` passes `x` by reference to a `&` parameter: `move(&p, 1, 2)`. It is a unary operator, so `a & &b` is `a` and a reference to `b`; the checker allows it only as an argument to a `&` parameter.
 
 A trailing comma is allowed in argument lists and literals, which matters once they span several lines.
 
-A **composite literal** is a type followed by braces: `Date{2026, 12, 22}`, `Date{Year = 2026}`, `Date{}` (milestone 5a). The grammar accepts braces after any operand, and the checker makes sure it names a struct type; the same form will carry map and slice literals later, whose keys can be any expression (`{"sam" = 25}`). A block always starts on a new line, never with `{`, so `if p == Point{}` needs no special rule. Braces can also start an operand, with no type before them (`{2026, 12, 22}`); the checker gives such a literal the type its surroundings expect, as it does for `zero`.
+A **composite literal** is a type followed by braces: `Date{2026, 12, 22}`, `Date{Year = 2026}`, `Date{}` (milestone 5a). The grammar accepts braces after any operand, and the checker makes sure it names a type that has literals: a struct, slice, list, fixed array or map. A block always starts on a new line, never with `{`, so `if p == Point{}` needs no special rule. Braces can also start an operand, with no type before them (`{2026, 12, 22}`); the checker gives such a literal the type its surroundings expect, as it does for `zero`.
 
 `new` takes a struct type and a literal and puts the value in a box on the heap: `new Player{Name = "Tausy"}`, or `new Player{}` for a zeroed one (milestone 5b). It always has the braces (`new Player` is an error), except in the zeroed form `new(Player)`, which is the same as `new Player{}`: the parentheses straight after `new` hold a type, which is always written (`new()` is an error). The checker makes sure it is a Nido struct. The type can be left out where the surroundings give one, as with `{…}`: `NewPlayer :: func(name: string) -> ^Player => new {Name = name}`. Selectors after it apply to the new reference: `new P{}.x`. `nil` is the reference to nothing; like `zero`, it gets its type from its surroundings. A `^` after an operand is the whole value a reference points at (`p^`), and applies left to right with selectors and calls: `a.target^.hp`. `^` is not an operator anywhere else in an expression (exclusive or is `~`), so `p^ + 1` needs no special rule.
 

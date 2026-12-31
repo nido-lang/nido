@@ -405,7 +405,7 @@ at_declaration :: proc(p: ^Parser) -> bool {
 	return false
 }
 
-// Type = TypeName | "^" Type | "&" Type | "[" [ "*" | "?" | Expr ] "]" Type .  (More type forms arrive with later milestones.)
+// Type = TypeName | "^" Type | "&" Type | "[" [ "*" | "?" | Expr ] "]" Type | "map" "[" Type "]" Type .  (More type forms arrive with later milestones.)
 parse_type :: proc(p: ^Parser) -> ast.Expr {
 	if p.tok.kind == .And {
 		// `&T`: the checker allows it only as a parameter's type.
@@ -477,6 +477,23 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 			return nil
 		}
 		return slice
+	}
+	if p.tok.kind == .Map {
+		m := new_node(p, ast.Map_Type)
+		m.pos = p.tok.pos
+		next(p) // map
+		if !expect(p, .Open_Bracket, "`[` after `map`") {
+			return nil
+		}
+		m.key = parse_type(p)
+		if m.key == nil || !expect(p, .Close_Bracket, "`]` after the type of the keys") {
+			return nil
+		}
+		m.elem = parse_type(p)
+		if m.elem == nil {
+			return nil
+		}
+		return m
 	}
 	if p.tok.kind != .Ident {
 		error_here(p, fmt.aprintf("expected a type, got %s", describe(p, p.tok), allocator = p.allocator))
@@ -1613,8 +1630,8 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 			return nil
 		}
 		expr = lit
-	case .Open_Bracket:
-		// A slice, list or fixed array type: before a literal, or as the first argument of `make`.
+	case .Open_Bracket, .Map:
+		// A slice, list, fixed array or map type: before a literal, or as the first argument of `make`.
 		expr = parse_type(p)
 		if expr == nil {
 			return nil
@@ -1777,7 +1794,7 @@ parse_new_expr :: proc(p: ^Parser) -> ^ast.New_Expr {
 		}
 		return n
 	}
-	if p.tok.kind != .Ident && p.tok.kind != .Open_Bracket {
+	if p.tok.kind != .Ident && p.tok.kind != .Open_Bracket && p.tok.kind != .Map {
 		error_here(p, fmt.aprintf("expected a type, `(` or `{{` after `new`, got %s", describe(p, p.tok), allocator = p.allocator))
 		return nil
 	}
@@ -1804,6 +1821,7 @@ type_text :: proc(p: ^Parser, e: ast.Expr) -> string {
 	case ^ast.Ref_Type:     return fmt.aprintf("&%s", type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.Slice_Type:   return fmt.aprintf("[]%s", type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.List_Type:    return fmt.aprintf("[*]%s", type_text(p, n.elem), allocator = p.allocator)
+	case ^ast.Map_Type:     return fmt.aprintf("map[%s]%s", type_text(p, n.key), type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.Array_Type:
 		size := "?" if n.size == nil else "…"
 		#partial switch s in n.size {

@@ -3164,6 +3164,9 @@ slice_panics :: proc(t: ^testing.T) {
 		{"a := [*]int{1}\n\tclear(&a)\n\ta[0] = 1", "got index 0, but the list is empty"},
 		{"a: ^[*]int\n\tappend(a, 1)", "NullReferenceException"},
 		{"a := new [*]int{1}\n\ti := 1\n\ta[i] = 1", "expected an index from 0 to 0, got 1"},
+		{"m := map[string]int{\"a\" = 1}\n\tm[\"b\"] += 1", "the key \"b\" isn't in the map"},
+		{"m: map[int]int\n\t_ = m[5]", "the key 5 isn't in the map"},
+		{"m: map[rune][*]int\n\tm['x'][0] = 5", "the key 'x' isn't in the map"},
 		{"a: [*]int\n\tpop(&a)", "expected an element to `pop`, but the list is empty"},
 		{"a := [*]int{1, 2}\n\tfor x in a do append(&a, x)", "the list was resized or replaced inside a loop over it"},
 		{"a := [*]int{1, 2}\n\tfor _ in a do pop(&a)", "the list was resized or replaced inside a loop over it"},
@@ -4712,5 +4715,280 @@ yes
 a b found
 2
 0 2 
+`)
+}
+
+@(test)
+build_and_run_maps :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `Coin :: enum
+	Penny
+	Dime
+;
+HP as distinct int
+Name as distinct string
+Ages as map[string]int
+Pos :: struct
+	x, y: int
+;
+Bag :: struct
+	name: string
+	items: map[string]int
+;
+Node :: struct
+	id: int
+	children: map[string]Node
+;
+Item :: struct
+	bags: map[int]Box
+;
+Box :: struct
+	items: []Item
+	more: [*]Item
+;
+top := map[string]int{"g" = 1}
+rich: Ages
+total :: func(m: map[string]int) -> int => m["ann"] + m["bob"]
+make_ages :: func() -> Ages
+	a: Ages
+	a["x"] = 1
+	a["y"] = 2
+	return a
+;
+bump :: proc(m: &map[string]int) 
+	m["ann"] += 1
+	m["new"] = 9
+;
+Bag.Add :: proc(name: string) 
+	self.items[name] = 1
+;
+next :: proc() -> int
+	top["g"] += 1
+	return top["g"]
+;
+Main :: proc()
+	ages := map[string]int{"ann" = 30, "bob" = 25}
+	println(ages, len(ages), ages["ann"], total(ages))
+	ages["cat"] = 41
+	ages["ann"] = 31
+	ages["ann"] += 1
+	b := ages
+	b["zed"] = 1
+	println(ages, b, ages == b, len(b))
+	a, ok := ages["bob"]
+	println(a, ok)
+	a, ok = ages["nope"]
+	println(a, ok)
+	_, has := ages["cat"]
+	println(has)
+	if v, found := ages["cat"], found do println("found", v)
+	empty: map[int]string
+	println(empty, len(empty), empty == zero, ages == zero, ages != zero)
+	s, there := empty[3]
+	println(s == "", there)
+	empty[3] = "three"
+	empty = zero
+	println(empty)
+	stock := map[Coin]int{.Penny = 40, .Dime = 12}
+	stock[.Penny] -= 1
+	println(stock, stock[.Dime], stock[Coin.Penny])
+	hp := map[Name]HP{"sam" = 5}
+	hp["sam"] += 2
+	println(hp, hp["sam"])
+	r := map[rune]bool{'a' = true, '😀' = false}
+	println(r, r['a'])
+	f := map[f64]i64{0.5 = 1, 2 = 3}
+	println(f, f[0.5])
+	yes := map[bool]string{true = "yes", false = "no"}
+	println(yes[1 < 2], yes)
+	bump(&ages)
+	println(ages)
+	bag := Bag{name = "b"}
+	bag.Add("rope")
+	bag2 := bag
+	bag2.Add("lamp")
+	bag2.items["rope"] = 7
+	println(bag, bag2, bag == bag2)
+	root := Node{id = 1}
+	root.children["a"] = {id = 2}
+	root.children["a"].children["b"] = {id = 3}
+	copy := root
+	copy.children["a"].children["b"].id = 99
+	println(root)
+	println(copy, copy == root)
+	players := map[string]Pos{"sam" = {1, 2}}
+	players["sam"].x = 50
+	players["sam"].y += 5
+	println(players)
+	lists := map[string][*]int{"a" = {1, 2}}
+	append(&lists["a"], 3)
+	l2 := lists
+	l2["a"][0] = 100
+	println(lists, l2, lists == l2)
+	got, _ := lists["a"]
+	got[0] = 55
+	println(lists["a"], got)
+	x := map[string]int{"p" = 1, "q" = 2}
+	y := map[string]int{"q" = 2, "p" = 1}
+	println(x == y, x != y, x == map[string]int{"p" = 1})
+	x["p"], x["z"] = x["q"], x["p"]
+	println(x)
+	nested := map[string]map[string]int{"a" = {"b" = 1}}
+	nested["a"]["c"] = 2
+	n2 := nested
+	n2["a"]["b"] = 77
+	println(nested, n2, nested["a"]["c"])
+	it: Item
+	it.bags[1] = {}
+	println(it)
+	println(top[make_ages()["x"] == 1 ? "g" : "h"], make_ages(), next())
+	u: string
+	m := map[string]int{"" = 5}
+	println(m[u], $"{m[""]} {ages["bob"]}")
+	many: map[int]int
+	for i in 0..<1000 do many[i * 7] = i
+	println(len(many), many[6993])
+	t := ages["ann"] > 5 ? ages : b
+	t["only t"] = 1
+	println(len(ages), len(t))
+;
+`}}, `{"ann" = 30, "bob" = 25} 2 30 55
+{"ann" = 32, "bob" = 25, "cat" = 41} {"ann" = 32, "bob" = 25, "cat" = 41, "zed" = 1} false 4
+25 true
+0 false
+true
+found 41
+{} 0 true false true
+true false
+{}
+{.Penny = 39, .Dime = 12} 12 39
+{"sam" = 7} 7
+{'a' = true, '😀' = false} true
+{0.5 = 1, 2 = 3} 1
+yes {true = "yes", false = "no"}
+{"ann" = 33, "bob" = 25, "cat" = 41, "new" = 9}
+Bag{name = "b", items = {"rope" = 1}} Bag{name = "b", items = {"rope" = 7, "lamp" = 1}} false
+Node{id = 1, children = {"a" = Node{id = 2, children = {"b" = Node{id = 3, children = {}}}}}}
+Node{id = 1, children = {"a" = Node{id = 2, children = {"b" = Node{id = 99, children = {}}}}}} false
+{"sam" = Pos{x = 50, y = 7}}
+{"a" = [1, 2, 3]} {"a" = [100, 2, 3]} false
+[1, 2, 3] [55, 2, 3]
+true false false
+{"p" = 2, "q" = 2, "z" = 1}
+{"a" = {"b" = 1, "c" = 2}} {"a" = {"b" = 77, "c" = 2}} 2
+Item{bags = {1 = Box{items = [], more = []}}}
+1 {"x" = 1, "y" = 2} 2
+5 5 25
+1000 999
+4 5
+`)
+	expect_output(t, {{"main.nido", `import "zoo"
+
+Pen :: struct
+	n: int
+	list: [*]int
+;
+pens: map[string]Pen
+grow :: proc() -> int
+	for i in 0..<20 do pens[$"p{i}"] = {}
+	return 7
+;
+key :: proc() -> string
+	grow()
+	return "a"
+;
+Main :: proc()
+	// Adding keys moves the values, after the place to change was named.
+	pens["a"] = {n = 1}
+	pens["a"].n = grow()
+	println(pens["a"], len(pens))
+	pens = {"a" = {n = 1}}
+	pens["a"].n += grow()
+	pens[key()].n += 1
+	println(pens["a"])
+	pens = {"a" = {n = 1}}
+	append(&pens["a"].list, grow())
+	println(pens["a"])
+
+	z := zoo.New()
+	z.Animals["cat"].Name = "Tom"
+	z.Animals["cow"] = {"Bess", .Big}
+	sizes := map[zoo.Size]zoo.Animal{.Big = z.Animals["cow"]}
+	println(z, sizes)
+;
+`}, {"zoo/z.nido", `Size :: enum
+	Small
+	Big
+;
+Animal :: struct
+	Name: string
+	Size: Size
+;
+Zoo :: struct
+	Animals: map[string]Animal
+;
+New :: func() -> Zoo => {Animals = {"cat" = {Name = "Kit"}}}
+`}}, `Pen{n = 7, list = []} 21
+Pen{n = 9, list = []}
+Pen{n = 1, list = [7]}
+zoo.Zoo{Animals = {"cat" = zoo.Animal{Name = "Tom", Size = .Small}, "cow" = zoo.Animal{Name = "Bess", Size = .Big}}} {.Big = zoo.Animal{Name = "Bess", Size = .Big}}
+`)
+	expect_output(t, {{"main.nido", `Box :: struct
+	m: map[string]int
+;
+Box.Get :: func(k: string) -> int => self.m[k]
+top: map[i8]map[bool][2]int
+key :: proc(s: string) -> string
+	print(s, "")
+	return s
+;
+Pair as map[string][*]Box
+Main :: proc()
+	z := 0.0
+	nan := z / z
+	f := map[f64]int{nan = 1}
+	f[nan] = 2
+	println(f, len(f))
+	arr: [2]map[string]int
+	arr[0]["x"] = 1
+	brr := arr
+	brr[0]["x"] = 2
+	println(arr, brr, arr == brr)
+	p := new Box{m = {"q" = 1}}
+	p.m["q"] = 5
+	p.m["r"] = 6
+	println(p, p.Get("r"))
+	l := [*]map[string]int{{"a" = 1}, {}}
+	l2 := l
+	l2[0]["a"] = 9
+	l2[1]["b"] = 8
+	for &m in l do m["z"] = 0
+	for m in l2 do println(m)
+	println(l, l2)
+	top[-3] = {true = {1, 2}}
+	top[-3][true][1] = 4
+	println(top)
+	m := map[string]int{key("a") = 1, key("b") = 2}
+	m[key("c")], m[key("d")] = len(key("e")), 5
+	println(m)
+	q: Pair
+	q["k"] = {{m = {"i" = 1}}}
+	r := q
+	r["k"][0].m["i"] = 2
+	println(q, r, q == r)
+	const N := 200
+	big := map[u8]f32{N = 1.50}
+	println(big, $"{big}")
+;
+`}}, `{NaN = 2} 1
+[{"x" = 1}, {}] [{"x" = 2}, {}] false
+new Box{m = {"q" = 5, "r" = 6}} 6
+{"a" = 9}
+{"b" = 8}
+[{"a" = 1, "z" = 0}, {"z" = 0}] [{"a" = 9}, {"b" = 8}]
+{-3 = {true = [1, 4]}}
+a b c d e {"a" = 1, "b" = 2, "c" = 1, "d" = 5}
+{"k" = [Box{m = {"i" = 1}}]} {"k" = [Box{m = {"i" = 2}}]} false
+{200 = 1.5} {200 = 1.5}
 `)
 }

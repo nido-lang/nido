@@ -1112,3 +1112,13 @@ switch_ranges_and_setups :: proc(t: ^testing.T) {
 	expect_message(t, in_main_lines("switch", ";"), 3, 2, "expected `case` after the first line of `switch`, got `;`")
 	expect_message(t, in_main_lines("switch do f()"), 2, 9, "expected an expression, got `do`")
 }
+
+@(test)
+map_types :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("m: map[string][]int"), main_tree("(var m : (map string ([] int)))"))
+	expect_ast(t, in_main("m := map[a.B]map[int]^P{\"x\" = 1}"), main_tree("(var m = (lit (map (. a B) (map int (^ P))) (= \"x\" 1)))"))
+	expect_message(t, in_main("m: map string"), 2, 9, "expected `[` after `map`, got `string`")
+	expect_message(t, in_main("m: map[string int"), 2, 16, "expected `]` after the type of the keys, got `int`")
+	expect_message(t, in_main("m: map[]int"), 2, 9, "expected a type, got `]`")
+	expect_message(t, in_main("m: map[string]"), 2, 16, "expected a type, got a new line")
+}
