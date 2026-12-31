@@ -769,8 +769,8 @@ foreign "System.Console"
 
 	Console.Clear :: static proc()
 	Console.ReadLine :: static proc() -> (string, bool)
-	Console.writeLineEmpty :: static proc() = "WriteLine"
-	Console.writeLineString :: static proc(value: string) = "WriteLine"
+	Console.writeLineEmpty :: static proc()
+	Console.writeLineString :: static proc(value: string)
 	Console.WriteLine :: static proc{writeLineEmpty, writeLineString}
 ;
 
@@ -821,7 +821,7 @@ Main :: proc()
 
 **Members**
 
-- **Members keep .NET's names.** A declaration's name is the member's .NET name; `= "Name"` gives the .NET name when it differs, as it does for the members of a procedure group.
+- **Members keep .NET's names.** A declaration's name is the member's .NET name; A proc in a procedure group has the group's .NET name (agreed 2026-12-31): `Math.absI32`, in the group `Math.Abs`, is .NET's `Abs`. `= "Name"` at the end gives the .NET name when it is neither of those. It is in quotes, as an assembly's name is, since it is .NET's name and not one of Nido's; `= Math.Abs` was turned down, because `Math.Abs` is already the group.
 - **`Type.Name :: proc(…)` is an instance member,** with `self` the value it is called on, like a Nido method. A `func` instead of a `proc` declares the member pure (see "`func` vs `proc`").
 - **Modifiers go before the type,** like `&` before a parameter's type, in a fixed order, `static` then `readonly` ("expected `static` before `readonly`"). Neither is part of the value's type.
   - `static` marks a member of the type rather than of its values: `Console.Clear :: static proc()`, `Title: static string`. A group says `static` too, and its members must agree: "`Console.WriteLine` is a static group, but `writeLineString` is not static".

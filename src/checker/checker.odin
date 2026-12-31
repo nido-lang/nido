@@ -577,6 +577,7 @@ Info :: struct {
 	distincts: [dynamic]^Type,                   // every distinct number and string type
 	enums: [dynamic]^Type,                       // every enum, by package, in the order declared
 	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
+	group_names: map[^ast.Proc_Decl]string, // the .NET name of a proc in a binding that gets it from its group
 	globals: [dynamic]^Entity,                   // every global variable, by package, in the order declared
 	init_order: [dynamic]^ast.Var_Decl,          // the globals' declarations that have values, in the order to work them out, by package
 	warnings: [dynamic]Warning,
@@ -746,6 +747,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	info.distincts = make([dynamic]^Type, allocator)
 	info.enums = make([dynamic]^Type, allocator)
 	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
+	info.group_names = make(map[^ast.Proc_Decl]string, allocator)
 	info.globals = make([dynamic]^Entity, allocator)
 	info.init_order = make([dynamic]^ast.Var_Decl, allocator)
 	info.warnings = make([dynamic]Warning, allocator)
@@ -1312,6 +1314,14 @@ check_group :: proc(c: ^Checker, d: ^ast.Group_Decl) {
 				errorf(c, name.pos, "`%s` takes the same types as `%s`, which is in the group too", name.name, other.name.name)
 				continue members
 			}
+		}
+		if m.foreign_name == nil {
+			// Its .NET name is the group's, unless it says otherwise.
+			if other := c.info.group_names[m]; other != "" && other != d.name.name {
+				errorf(c, name.pos, "`%s` is already in the group `%s.%s`", name.name, class.name, other)
+				continue
+			}
+			c.info.group_names[m] = d.name.name
 		}
 		append(&group.members, m)
 	}

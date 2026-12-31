@@ -10,27 +10,27 @@ foreign "System.Runtime"
 	Math.Floor :: static func(d: f64) -> f64
 
 	Math.Abs    :: static func{absI32, absI64, absF64}
-	Math.absI32 :: static func(value: i32) -> i32 = "Abs"
-	Math.absI64 :: static func(value: i64) -> i64 = "Abs"
-	Math.absF64 :: static func(value: f64) -> f64 = "Abs"
+	Math.absI32 :: static func(value: i32) -> i32
+	Math.absI64 :: static func(value: i64) -> i64
+	Math.absF64 :: static func(value: f64) -> f64
 
 	Math.Min    :: static func{minI32, minI64, minF64}
-	Math.minI32 :: static func(a, b: i32) -> i32 = "Min"
-	Math.minI64 :: static func(a, b: i64) -> i64 = "Min"
-	Math.minF64 :: static func(a, b: f64) -> f64 = "Min"
+	Math.minI32 :: static func(a, b: i32) -> i32
+	Math.minI64 :: static func(a, b: i64) -> i64
+	Math.minF64 :: static func(a, b: f64) -> f64
 
 	Math.Max    :: static func{maxI32, maxI64, maxF64}
-	Math.maxI32 :: static func(a, b: i32) -> i32 = "Max"
-	Math.maxI64 :: static func(a, b: i64) -> i64 = "Max"
-	Math.maxF64 :: static func(a, b: f64) -> f64 = "Max"
+	Math.maxI32 :: static func(a, b: i32) -> i32
+	Math.maxI64 :: static func(a, b: i64) -> i64
+	Math.maxF64 :: static func(a, b: f64) -> f64
 
 	// To a whole number, or to some digits after the point. Unless the mode says
 	// otherwise, a half goes to the even neighbor: 2.5 to 2, and 3.5 to 4.
 	Math.Round           :: static func{roundWhole, roundWholeMode, roundDigits, roundDigitsMode}
-	Math.roundWhole      :: static func(value: f64) -> f64 = "Round"
-	Math.roundWholeMode  :: static func(value: f64, mode: MidpointRounding) -> f64 = "Round"
-	Math.roundDigits     :: static func(value: f64, digits: i32) -> f64 = "Round"
-	Math.roundDigitsMode :: static func(value: f64, digits: i32, mode: MidpointRounding) -> f64 = "Round"
+	Math.roundWhole      :: static func(value: f64) -> f64
+	Math.roundWholeMode  :: static func(value: f64, mode: MidpointRounding) -> f64
+	Math.roundDigits     :: static func(value: f64, digits: i32) -> f64
+	Math.roundDigitsMode :: static func(value: f64, digits: i32, mode: MidpointRounding) -> f64
 
 	MidpointRounding :: enum
 		ToEven

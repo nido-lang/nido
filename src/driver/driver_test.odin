@@ -6026,12 +6026,14 @@ Main :: proc()
 	Int32.c :: static proc(y: i64) -> i64
 	Int32.d :: static func(y: &i32) -> i64
 	Int32.Go :: static func() -> int
+	Int32.Also :: static func{a}
 ;
 `}}, {
 		"/dotnet/System/m.nido:2:29: error: `b` takes the same types as `a`, which is in the group too",
 		"/dotnet/System/m.nido:2:32: error: `System.Int32.Go` is a group of `func`s, but `c` is a `proc`",
 		"/dotnet/System/m.nido:2:38: error: `System.Int32` has no member `nope`",
 		"/dotnet/System/m.nido:7:8: error: `System.Int32.Go` is already declared",
+		"/dotnet/System/m.nido:8:28: error: `a` is already in the group `System.Int32.Go`",
 	}, own_bindings = true)
 }
 

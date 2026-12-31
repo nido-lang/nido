@@ -142,7 +142,7 @@ Proc_Decl :: struct {
 
 	// A member of a .NET type, which has no body: `static proc() = "WriteLine"`.
 	foreign_block: ^Foreign_Decl, // the block it is in; nil for a proc of Nido's
-	foreign_name:  ^Basic_Lit,    // its .NET name; nil if that is `name`
+	foreign_name:  ^Basic_Lit,    // its .NET name; nil if that is its group's, or `name`
 }
 
 // One parameter, or one result. Grouped names (`a, b: int`) become one Param
