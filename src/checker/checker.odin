@@ -3702,6 +3702,13 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 	return nil, list != nil
 }
 
+NO_ORDER :: "expected a number, a string, a rune or an enum in `%s`, got %s"
+
+// has_order reports whether `<` works on a type.
+has_order :: proc(t: ^Type) -> bool {
+	return is_number(t) || t.kind == .String || t.kind == .Rune || t.kind == .Enum
+}
+
 // check_min_max checks a call to `min` or `max`, whose values must all have one
 // type, any that `<` works on, and works out the result if they are constants.
 // An untyped constant takes the type of the others.
@@ -3716,8 +3723,8 @@ check_min_max :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin, name:
 		case t == t_invalid:
 			ok = false
 		case t == t_zero:
-		case !is_number(t) && t.kind != .String && t.kind != .Rune && t.kind != .Enum:
-			errorf(c, ast.expr_pos(arg), "expected a number, a string, a rune or an enum in `%s`, got %s", name, a_type(c, t))
+		case !has_order(t):
+			errorf(c, ast.expr_pos(arg), NO_ORDER, name, a_type(c, t))
 			ok = false
 		case common == nil || is_number(common) && is_untyped(common) && is_number(t):
 			common = t if common == nil else common_number(common, t)
@@ -3731,36 +3738,44 @@ check_min_max :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin, name:
 		return t_invalid
 	}
 	if common == nil {
-		report_no_type(c, call.args[0])
-		return t_invalid
+		return t_zero // all like `.Low`: they take the type of their surroundings (convert_zero)
 	}
-
-	all_known := true
-	best: Constant
 	for arg, i in call.args {
 		if !(is_untyped(types[i]) && is_untyped(common)) && assign_to(c, arg, types[i], common) == t_invalid {
 			ok = false
-			continue
 		}
+	}
+	if !ok {
+		return t_invalid
+	}
+	pick_constant(c, call, builtin, common)
+	return common
+}
+
+// pick_constant works out a call to `min` or `max`, whose result is of type `t`, if
+// its values are all constants.
+pick_constant :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin, t: ^Type) {
+	best: Constant
+	for arg in call.args {
 		value, known := value_of(c.info, arg)
 		if !known {
-			all_known = false
-			continue
+			return
 		}
-		if is_float(common) {
+		if is_float(t) {
 			value = as_float(value)
 		}
 		if best == nil || (constant_less(value, best) if builtin == .Min else constant_less(best, value)) {
 			best = value
 		}
 	}
-	if !ok {
-		return t_invalid
-	}
-	if all_known {
-		c.info.values[call] = best
-	}
-	return common
+	c.info.values[call] = best
+}
+
+// is_min_max returns the call an expression is, if it is one to `min` or `max`.
+is_min_max :: proc(c: ^Checker, e: ast.Expr) -> (call: ^ast.Call_Expr, builtin: Builtin, ok: bool) {
+	call = e.(^ast.Call_Expr) or_return
+	builtin = c.info.calls[call].(Builtin) or_return
+	return call, builtin, builtin == .Min || builtin == .Max
 }
 
 // constant_less reports whether `min` picks `a` over `b`, two constants of the
@@ -4236,6 +4251,9 @@ describe_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> string {
 	if ternary, is_ternary := e.(^ast.Ternary_Expr); is_ternary {
 		return describe_value(c, ternary.then_value, t_zero)
 	}
+	if call, _, ok := is_min_max(c, e); ok {
+		return describe_value(c, call.args[0], t_zero)
+	}
 	return "`nil`" if is_nil(e) else "`zero`"
 }
 
@@ -4362,6 +4380,8 @@ report_no_type :: proc(c: ^Checker, e: ast.Expr) {
 		errorf(c, dot.pos, "`.%s` has no type of its own, and nothing here gives it one", dot.name.name)
 	} else if ternary, is_ternary := e.(^ast.Ternary_Expr); is_ternary {
 		report_no_type(c, ternary.then_value)
+	} else if call, _, ok := is_min_max(c, e); ok {
+		report_no_type(c, call.args[0])
 	} else {
 		error_at(c, ast.expr_pos(e), ZERO_HAS_NO_TYPE)
 	}
@@ -4399,6 +4419,24 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 				c.info.values[key] = v
 			}
 		}
+		c.info.types[key] = to
+		return to
+	}
+	if call, builtin, ok := is_min_max(c, e); ok {
+		if to.kind == .Zero {
+			report_no_type(c, e)
+			return t_invalid
+		}
+		for arg in call.args {
+			if convert_zero(c, arg, to, place) == t_invalid {
+				return t_invalid
+			}
+		}
+		if !has_order(to) {
+			errorf(c, ast.expr_pos(call.args[0]), NO_ORDER, selector_text(c, call.callee), a_type(c, to))
+			return t_invalid
+		}
+		pick_constant(c, call, builtin, to)
 		c.info.types[key] = to
 		return to
 	}
@@ -5797,6 +5835,9 @@ check_ternary :: proc(c: ^Checker, n: ^ast.Ternary_Expr) -> ^Type {
 	}
 	if et == t_zero {
 		et = convert_zero(c, n.else_value, tt, " after `:`")
+	}
+	if tt == t_invalid || et == t_invalid {
+		return t_invalid
 	}
 
 	result: ^Type

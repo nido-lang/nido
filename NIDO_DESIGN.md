@@ -40,7 +40,7 @@ Every block ends with `;`, and statements end at the newline.
 - **One-line `if`/`for`** use `do`: `if x > 0 do println("positive")`. A one-line `do` takes exactly one statement and has no `else`; anything more uses a block.
 - **Conditional expression:** `cond ? a : b`, e.g. `Max :: func(a, b: int) -> int => a > b ? a : b`. It is the only expression form of `if`; Odin's `a if cond else b` was considered and rejected (2026-12-29), since it puts the first value before the condition that decides on it.
   - **A constant in a branch works anywhere it would work on its own** (agreed 2026-12-29): `x: f64 = a > 1 ? 1 : 2`, `b * (a > 1 ? 1 : 2)` with an `f64` `b`, and `s: Name = a > 1 ? "p" : "q"` with a distinct string. Where nothing around it gives a type, it gets its usual one: `int`, `f64` or `string`. `min` and `max` follow the same rule: `x: f64 = max(a > 1 ? 1 : 2, 3)`. Arithmetic between two such values, or one and a constant, is done while running and so needs a type at once: `(a > 1 ? 1 : 2) + 1` is an `int`. Otherwise `(a > 1 ? 1 : 2) / 2` would be a whole number or a decimal depending on where it is stored.
-- **`min` and `max` are built in** (agreed 2026-12-28, for milestone 7b). They take two or more values of the same type, `max(a, b, c)`, of any type `<` works on: numbers, runes, strings and enums. With constants the result is a constant. If one of the numbers is NaN, so is the result. They don't take a list, which would need an answer for an empty one; that belongs in the standard library.
+- **`min` and `max` are built in** (agreed 2026-12-28, for milestone 7b). They take two or more values of the same type, `max(a, b, c)`, of any type `<` works on: numbers, runes, strings and enums. With constants the result is a constant. Values with no type of their own take the one their surroundings give, as in `? :`: `level: Level = max(.Low, .High)`. If one of the numbers is NaN, so is the result. They don't take a list, which would need an answer for an empty one; that belongs in the standard library.
 - **Loops** stay Odin-style: `for i in start..=end` (includes `end`), `for i in start..<end` (stops before it), `for value, index in items`. See "Loops" below for the full set.
 - **Comments:** `// to end of line` and `/* block */`. Block comments nest, as in Odin, so code that already contains comments can be commented out safely.
 - **Literals:** `"a string"`, `'A'` (a `rune`), escapes such as `'\n'` and `"C:\\Windows"`, and raw strings in backticks with no escapes (`` `C:\Windows\notepad.exe` ``), which may span lines. A whole-number literal defaults to `int` (32-bit) and a decimal literal to `f64` when nothing else decides the type.
@@ -929,8 +929,6 @@ Things that work, but not as well as they could. None is urgent; each is worth a
 
 **Types**
 
-- **`max(.Low, .High)` is an error,** even in `l: Level = max(.Low, .High)`: at least one of the values must name the enum, as in `max(Level.Low, .High)`.
-- **`x: f64 = (a ? 1 : 2) + 1` is an error,** though `x: f64 = a ? 1 : 2` works: a calculation makes the untyped result an `int` at once.
 - **A `switch` on a `bool` with both `case true` and `case false` doesn't count as covering everything,** so a proc can't end in one without a `case else`. Only enums are checked that way; `if` and `else` fit a `bool` better.
 
 **Strings and messages**
