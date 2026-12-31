@@ -3180,6 +3180,13 @@ slice_panics :: proc(t: ^testing.T) {
 		{"m := new map[int]int{1 = 1}\n\tfor k in m do m[k + 1] = 1", MAP_CHANGED},
 		{"m := new map[int]int{1 = 1}\n\tfor _ in m do m^ = {1 = 1}", MAP_CHANGED},
 		{"m: ^map[int]int\n\tm[1] = 1", "NullReferenceException"},
+		{"m := map[int]int{1 = 1}\n\tfor k, &v in m\n\t\tm[k + 1] = 1\n\t\tv = 2\n\t\tbreak\n\t;", MAP_CHANGED},
+		{"m := map[int]int{1 = 1}\n\tfor k, &v in m\n\t\tm[k + 1] = 1\n\t\tv = 2\n\t\treturn\n\t;", MAP_CHANGED},
+		{"m := new map[int]int{1 = 1}\n\tfor k, &v in m\n\t\tm[k + 1] = 1\n\t\tv = 2\n\t\tbreak\n\t;", MAP_CHANGED},
+		{"m := map[int]int{1 = 1}\n\touter: for _ in 0..<3\n\t\tfor k, &v in m\n\t\t\tm[k + 1] = 1\n\t\t\tv = 2\n\t\t\tagain outer\n\t\t;\n\t;", MAP_CHANGED},
+		{"m := map[int]int{1 = 1}\n\touter: for k, &v in m\n\t\tfor _ in 0..<3\n\t\t\tm[k + 1] = 1\n\t\t\tv = 2\n\t\t\tbreak outer\n\t\t;\n\t;", MAP_CHANGED},
+		{"a := [*]int{1, 2}\n\tfor &x in a\n\t\tappend(&a, 3)\n\t\tx = 5\n\t\tbreak\n\t;", "the list was resized or replaced inside a loop over it"},
+		{"a := [*]int{1, 2}\n\tfor &x, i in a\n\t\tdelete(&a, i)\n\t\tx = 5\n\t\treturn\n\t;", "the list was resized or replaced inside a loop over it"},
 		{"a: [*]int\n\tpop(&a)", "expected an element to `pop`, but the list is empty"},
 		{"a := [*]int{1, 2}\n\tfor x in a do append(&a, x)", "the list was resized or replaced inside a loop over it"},
 		{"a := [*]int{1, 2}\n\tfor _ in a do pop(&a)", "the list was resized or replaced inside a loop over it"},
@@ -5516,5 +5523,78 @@ Main :: proc()
 `}}, `1 1
 1 1
 true
+`)
+}
+
+@(test)
+leaving_ref_loops :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `ages := map[string]int{"ann" = 30, "bob" = 25}
+nums := [*]int{1, 2, 3}
+grow :: proc(name: string) -> (n: int)
+	for k, &v in ages
+		v += 1
+		for &x in nums
+			x += 1
+			n = x + v
+			if k == name do return
+		;
+	;
+	return
+;
+first :: proc() -> (int, string)
+	for k, &v in ages
+		v = 100
+		return v, k
+	;
+	return 0, ""
+;
+Main :: proc()
+	println(grow("bob"), ages, nums)
+	n, name := first()
+	println(n, name)
+	outer: for k, &v in ages
+		for &x in nums
+			x = 0
+			if k == "ann" do again outer
+			v = 7
+			break outer
+		;
+	;
+	println(ages, nums)
+	// A deleted key doesn't matter, nor does adding once the loop is left.
+	for k, &v in ages
+		v = 1
+		delete(&ages, k)
+		break
+	;
+	for &x in nums
+		x = 9
+		break
+	;
+	append(&nums, 4)
+	// Without the & a loop can still add, and then leave.
+	for k in ages
+		ages[k + "!"] = 3
+		break
+	;
+	for x in nums
+		append(&nums, x)
+		break
+	;
+	println(ages, nums)
+	// A loop that is over isn't checked again.
+	for _ in 0..<2
+		for &x in nums do x += 1
+		append(&nums, 0)
+		if len(nums) > 6 do break
+	;
+	println(nums)
+;
+`}}, `29 {"ann" = 31, "bob" = 26} [3, 3, 4]
+100 ann
+{"ann" = 100, "bob" = 7} [0, 3, 4]
+{"bob" = 7, "bob!" = 3} [9, 3, 4, 4, 9]
+[11, 5, 6, 6, 11, 1, 0]
 `)
 }

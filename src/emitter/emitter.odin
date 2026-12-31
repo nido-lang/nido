@@ -55,6 +55,7 @@ Emitter :: struct {
 	// Each loop's labels: where `again` jumps (the next pass) and where
 	// `break` jumps (past the end).
 	loop_labels: map[^ast.For_Stmt]Loop_Labels,
+	ref_loops:   [dynamic]Ref_Loop, // those around the statement being written, outermost first
 
 	// Hidden locals the emitter adds to the method being written, such as a
 	// range loop's end bound. They come after the checker's locals.
@@ -80,6 +81,16 @@ Temp :: struct {
 
 Loop_Labels :: struct {
 	again, done: int,
+	depth:       int, // how many `ref_loops` it is inside
+}
+
+// A Ref_Loop is a loop such as `for &v in list` or `for k, &v in m`, being
+// written. A change to `v` could be lost once the list or map has moved, so
+// leaving the loop checks it as the next pass would.
+Ref_Loop :: struct {
+	loop:                ^ast.For_Stmt,
+	type:                ^checker.Type,
+	from, items, before: int, // the locals `check_loop` takes
 }
 
 // Helper methods, written into the program only when it uses them. Each
@@ -114,6 +125,7 @@ emit_program :: proc(packages: []^ast.Package, info: ^checker.Info, allocator :=
 		allocator   = allocator,
 		name        = packages[len(packages) - 1].compiled,
 		loop_labels = make(map[^ast.For_Stmt]Loop_Labels, allocator),
+		ref_loops   = make([dynamic]Ref_Loop, allocator),
 		equals      = make(map[^checker.Type]bool, allocator),
 		texts       = make(map[^checker.Type]bool, allocator),
 		ref_texts   = make(map[^checker.Type]bool, allocator),
@@ -807,6 +819,9 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 			if len(named) > 1 {
 				write_new_tuple(e, e.info.results[d])
 			}
+			for loop in e.ref_loops {
+				write_loop_check(e, loop)
+			}
 			op(e, "ret", -1)
 			return
 		}
@@ -815,6 +830,9 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 		}
 		if len(s.values) > 1 {
 			write_new_tuple(e, e.info.results[d])
+		}
+		for loop in e.ref_loops {
+			write_loop_check(e, loop)
 		}
 		op(e, "ret", -1 if len(s.values) > 0 else 0)
 
@@ -873,9 +891,31 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 		write_switch(e, s, d)
 
 	case ^ast.Branch_Stmt:
-		labels := e.loop_labels[e.info.branches[s]]
+		target := e.info.branches[s]
+		labels := e.loop_labels[target]
+		for loop in e.ref_loops[labels.depth:] {
+			if s.kind == .Break || loop.loop != target { // its next pass checks it
+				write_loop_check(e, loop)
+			}
+		}
 		opf(e, 0, "br L%d", labels.done if s.kind == .Break else labels.again)
 	}
+}
+
+new_loop :: proc(e: ^Emitter, s: ^ast.For_Stmt) -> Loop_Labels {
+	labels := Loop_Labels{new_label(e), new_label(e), len(e.ref_loops)}
+	e.loop_labels[s] = labels
+	return labels
+}
+
+// write_loop_check stops the program if the list or map a loop goes over isn't as
+// it was at the start.
+write_loop_check :: proc(e: ^Emitter, l: Ref_Loop) {
+	opf(e, +1, "ldloc %d", l.from)
+	opf(e, +1, "ldloc %d", l.items)
+	opf(e, +1, "ldloc %d", l.before)
+	params := "class '__Map'<!0, !1>&, class '__Map'<!0, !1>, int32" if l.type.kind == .Map else "valuetype '__List'<!0>&, valuetype '__Slice'<!0>, int32"
+	opf(e, -3, "call void %s::'check_loop'(%s)", il_type(e, l.type), params)
 }
 
 // write_for writes a loop: the condition is tested at the top, and the body
@@ -912,8 +952,7 @@ write_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	if !runs {
 		return
 	}
-	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
-	e.loop_labels[s] = labels
+	labels := new_loop(e, s)
 	write_label(e, labels.again)
 	if !cond_is_constant {
 		write_expr(e, s.cond)
@@ -1442,8 +1481,7 @@ write_range_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	// For a distinct number the loop variable is wrapped, and it is
 	// unwrapped wherever it is compared or stepped; the end isn't.
 	end := new_temp(e, d, "__end", checker.base_of(t))
-	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
-	e.loop_labels[s] = labels
+	labels := new_loop(e, s)
 	body := new_label(e)
 
 	step: i128 = 1
@@ -1518,8 +1556,7 @@ write_string_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	text := new_temp(e, d, "__text", checker.t_string)
 	next := new_temp(e, d, "__next", checker.t_int)
 	index, has_index := e.info.loop_indexes[s]
-	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
-	e.loop_labels[s] = labels
+	labels := new_loop(e, s)
 
 	write_string_value(e, s.over)
 	opf(e, -1, "stloc %d", text)
@@ -1560,8 +1597,7 @@ write_each_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	slice_il, list_il := il_type(e, all), il_type(e, t)
 	items := new_temp(e, d, "__items", all)
 	at := index.local if has_index else new_temp(e, d, "__at", checker.t_int)
-	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
-	e.loop_labels[s] = labels
+	labels := new_loop(e, s)
 
 	list, changes := -1, -1
 	if t.kind == .List && (is_reference(e, s.over) || addressable(e, s.over)) {
@@ -1588,11 +1624,9 @@ write_each_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	opf(e, -1, "stloc %d", at)
 
 	write_label(e, labels.again)
+	check := Ref_Loop{s, t, list, items, changes}
 	if list >= 0 {
-		opf(e, +1, "ldloc %d", list)
-		opf(e, +1, "ldloc %d", items)
-		opf(e, +1, "ldloc %d", changes)
-		opf(e, -3, "call void %s::'check_loop'(valuetype '__List'<!0>&, valuetype '__Slice'<!0>, int32)", list_il)
+		write_loop_check(e, check)
 	}
 	opf(e, +1, "ldloc %d", at)
 	op(e, "ldc.i4 1", +1)
@@ -1611,7 +1645,11 @@ write_each_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	op(e, "add", -1)
 	opf(e, -1, "%s %s", "ldelema" if var.by_ref else "ldelem", il_type(e, t.elem))
 	opf(e, -1, "stloc %d", var.local)
+	if list >= 0 && var.by_ref {
+		append(&e.ref_loops, check)
+	}
 	write_block(e, s.body, d)
+	resize(&e.ref_loops, labels.depth)
 	opf(e, 0, "br L%d", labels.again)
 	write_label(e, labels.done)
 }
@@ -1624,8 +1662,7 @@ write_array_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	t := checker.sequence_in(checker.type_of(e.info, s.over))
 	array := new_temp(e, d, "__array", t, true)
 	at := index.local if has_index else new_temp(e, d, "__at", checker.t_int)
-	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
-	e.loop_labels[s] = labels
+	labels := new_loop(e, s)
 
 	write_place_address(e, s.over)
 	opf(e, -1, "stloc %d", array)
@@ -1667,8 +1704,7 @@ write_map_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	from := new_temp(e, d, "__from", t, true)
 	added := new_temp(e, d, "__added", checker.t_int)
 	place := new_temp(e, d, "__place", checker.t_int)
-	labels := Loop_Labels{again = new_label(e), done = new_label(e)}
-	e.loop_labels[s] = labels
+	labels := new_loop(e, s)
 
 	if is_reference(e, s.over) || addressable(e, s.over) {
 		write_struct_address(e, s.over)
@@ -1689,10 +1725,8 @@ write_map_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	opf(e, -1, "stloc %d", place)
 
 	write_label(e, labels.again)
-	opf(e, +1, "ldloc %d", from)
-	opf(e, +1, "ldloc %d", it)
-	opf(e, +1, "ldloc %d", added)
-	opf(e, -3, "call void %s::'check_loop'(class '__Map'<!0, !1>&, class '__Map'<!0, !1>, int32)", ty)
+	check := Ref_Loop{s, t, from, it, added}
+	write_loop_check(e, check)
 	opf(e, +1, "ldloc %d", it)
 	opf(e, +1, "ldloc %d", place)
 	opf(e, -1, "call int32 %s::'next'(class '__Map'<!0, !1>, int32)", ty)
@@ -1714,8 +1748,12 @@ write_map_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 		opf(e, +1, "ldloc %d", place)
 		opf(e, -1, "%s %s", "ldelema" if value.by_ref else "ldelem", il_type(e, t.elem))
 		opf(e, -1, "stloc %d", value.local)
+		if value.by_ref {
+			append(&e.ref_loops, check)
+		}
 	}
 	write_block(e, s.body, d)
+	resize(&e.ref_loops, labels.depth)
 	opf(e, 0, "br L%d", labels.again)
 	write_label(e, labels.done)
 }
