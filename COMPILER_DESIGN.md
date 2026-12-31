@@ -60,7 +60,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 7b | **Fixed arrays, and more on strings:** `[N]T`, arrays inside arrays, copying and comparing them, passing their elements by reference, and copying one to a slice (`[]int(a)`), and `new [N]T{…}`; reading strings by position (`s[i]`, `s[1:3]`), with `i` in `for r, i in s` changed to match; values inside strings (`$"{name} has {hp} hp"`); `min`, `max` | Tic-tac-toe (done) |
 | 7c | Enums and `.Name`, `switch` (with setups) (see "Milestone 7c: enums and `switch`") | A vending machine that moves between states (done) |
 | 7d | Maps and loops over them, with enums and structs as keys too; maps are values, copied when stored and shared through `new`, as lists are; `or_else` for a missing key (see "Milestone 7d: maps") | Word count (done) |
-| 8a | **.NET bindings: calling .NET** (parts 5 and 6; see "Milestones 8a and 8b: .NET bindings"): `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, static members, constants, .NET enums, procedure groups for overloads, `&` for `ref` and `out`; most of the first binding, `System`, and a test that checks bindings against .NET | A small program using `Math`, `Int32.TryParse` and `ConsoleColor` |
+| 8a | **.NET bindings: calling .NET** (parts 5 and 6; see "Milestones 8a and 8b: .NET bindings"): `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, static members, constants, .NET enums, procedure groups for overloads, `&` for `ref` and `out`; most of the first binding, `System`, and a test that checks bindings against .NET | The average of numbers typed in |
 | 8b | **.NET bindings: .NET's own objects:** classes and structs, `New` constructors, instance members, properties, .NET methods that take or return arrays, aliases of .NET types, bindings that import each other; the rest of `System` | A number-guessing program |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), default values and named arguments (`Split(line, limit = 2)`) (revisit when decimals switch to exponent form; see "Decisions"); options for values in strings (`{price:.2}`) | Shapes behind an interface |
 | 9b | Errors as values, `or_return`, `or_else` for errors, `try`, `defer` (Go's rules), `Main :: proc() -> Error`; a small `core:` package for reading and writing files, over a `System.IO` binding, and `u8"…"` strings for raw bytes | A config file parser |
@@ -920,7 +920,60 @@ Agreed 2026-12-27, ahead of milestones 6 to 7d; the language decisions are in NI
 - **8a, calling .NET:** everything about reaching .NET with ordinary Nido values. Programs can read what someone types (`Console.ReadLine`) from here on.
 - **8b, .NET's own objects:** everything about values of .NET's types.
 
-**Target program for 8a:** a small one using `Math`, `Int32.TryParse` and `ConsoleColor`, written when the milestone starts.
+**Target program for 8a** (`examples/average/main.nido`, agreed 2026-12-31): the average of numbers typed in, and how far they spread around it.
+
+```odin
+import "dotnet:System"
+
+Main :: proc()
+	numbers := read_numbers()
+	if len(numbers) == 0
+		println("no numbers")
+		return
+	;
+	average := mean(numbers)
+	println(len(numbers), "numbers, average", System.Math.Round(average, 2, .AwayFromZero))
+	println("spread", System.Math.Round(spread(numbers, average), 2, .AwayFromZero))
+;
+
+// read_numbers reads whole numbers, one per line, up to an empty line.
+read_numbers :: proc() -> [*]f64
+	numbers: [*]f64
+	for
+		line, ok := System.Console.ReadLine()
+		if !ok || line == "" do return numbers
+		n: i32
+		if System.Int32.TryParse(line, &n)
+			append(&numbers, f64(n))
+		else
+			println("not a whole number:", line)
+		;
+	;
+;
+
+mean :: func(numbers: [*]f64) -> f64
+	total := 0.0
+	for n in numbers do total += n
+	return total / f64(len(numbers))
+;
+
+// spread is the standard deviation: how far the numbers are from the average.
+spread :: func(numbers: [*]f64, average: f64) -> f64
+	total := 0.0
+	for n in numbers do total += (n - average) * (n - average)
+	return System.Math.Sqrt(total / f64(len(numbers)))
+;
+```
+
+With `4`, `8`, `six`, `15`, `16`, `23`, `42` and an empty line typed in, it prints:
+
+```
+not a whole number: six
+6 numbers, average 18
+spread 12.32
+```
+
+An example folder can hold an `input.txt`, which its test gives to the program as if it were typed. `ConsoleColor`, constants and most of the overload rules get their own tests.
 
 **Target program for 8b** (`examples/guess/main.nido`): the computer finds a seeded random number by halving the range.
 
@@ -960,7 +1013,7 @@ A seeded `Random` gives the same numbers on every run, so its `expected.txt` sta
 **The first binding, `System`** (`<nido>/dotnet/System/`). `Console`'s properties, `string.nido` and `random.nido` come in 8b, and the rest in 8a:
 
 - `console.nido` (assembly `System.Console`): `Console`, with the `Write` and `WriteLine` groups (`string`, `bool`, `i32`, `i64`, `f64`, and `WriteLine` with no arguments), `ReadLine`, `Clear` and `ResetColor`, and the `Title` and `ForegroundColor` properties; the enum `ConsoleColor`.
-- `math.nido` (`System.Runtime`): `Math`, with `PI` and `E`, the `func`s `Sqrt` and `Floor`, and the `Abs`, `Min` and `Max` groups over `i32`, `i64` and `f64`.
+- `math.nido` (`System.Runtime`): `Math`, with `PI` and `E`, the `func`s `Sqrt` and `Floor`, the `Abs`, `Min` and `Max` groups over `i32`, `i64` and `f64`, and the `Round` group (to a whole number, to some digits, and with a `MidpointRounding`); the enum `MidpointRounding`.
 - `int32.nido` (`System.Runtime`): `Int32.TryParse`, `MaxValue` and `MinValue`.
 - `string.nido` (`System.Runtime`): the static `String.Join`, which takes an array.
 - `random.nido` (`System.Runtime`): `Random`, with the `New` group (with and without a seed), the `Next` group (no arguments, a maximum, a range) and `NextDouble`.
@@ -981,7 +1034,16 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 
 **Still to settle when 8b starts:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array, NIDO_DESIGN.md "Slices and lists").
 
-**Build order:** agreed when each of the two starts.
+**Build order for 8a** (agreed 2026-12-31), one commit each, tests first:
+
+1. Loading a binding and calling it: `import "dotnet:System"`, `foreign` blocks, classes with static `proc`s and `func`s, the second `bool` for a string that can be missing, and `""` instead of a hidden `null`
+2. `&` for `ref` and `out`, and constants
+3. Overloads: procedure groups, with the matching rules
+4. .NET enums: `.AwayFromZero` in a call, printing, and `switch` with a `case else`
+5. The check of every binding against .NET. It needs a small C# program, only for the compiler's own tests, to ask .NET what it has. Until then each member gets a test that calls it.
+6. The example and the docs
+
+**Build order for 8b:** agreed when it starts. How strings inside an array lose their hidden `null`s is settled there too.
 
 ### Findings from the metadata experiment
 
