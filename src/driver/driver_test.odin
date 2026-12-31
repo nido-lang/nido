@@ -3175,6 +3175,11 @@ slice_panics :: proc(t: ^testing.T) {
 		{"m := map[int]int{1 = 1}\n\tfor k in m\n\t\tclear(&m)\n\t\tm[k] = 1\n\t;", MAP_CHANGED},
 		{"m := map[int]int{1 = 1}\n\tfor _, &v in m\n\t\tv = 2\n\t\tm[v] = 1\n\t;", MAP_CHANGED},
 		{"m := map[int]map[int]int{1 = {1 = 1}}\n\tfor k in m[1] or_else {} do m[1][k + 1] = 1", MAP_CHANGED},
+		{"m: map[[2]string]int\n\t_ = m[{\"a\", \"b\"}]", "the key [\"a\", \"b\"] isn't in the map"},
+		{"m: map[^[*]int]int\n\t_ = m[nil]", "the key nil isn't in the map"},
+		{"m := new map[int]int{1 = 1}\n\tfor k in m do m[k + 1] = 1", MAP_CHANGED},
+		{"m := new map[int]int{1 = 1}\n\tfor _ in m do m^ = {1 = 1}", MAP_CHANGED},
+		{"m: ^map[int]int\n\tm[1] = 1", "NullReferenceException"},
 		{"a: [*]int\n\tpop(&a)", "expected an element to `pop`, but the list is empty"},
 		{"a := [*]int{1, 2}\n\tfor x in a do append(&a, x)", "the list was resized or replaced inside a loop over it"},
 		{"a := [*]int{1, 2}\n\tfor _ in a do pop(&a)", "the list was resized or replaced inside a loop over it"},
@@ -5312,5 +5317,204 @@ Penny 2
 334 334 333666
 0 a 2
 1 b 3
+`)
+}
+
+@(test)
+build_and_run_map_keys :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `Coin :: enum
+	Penny
+	Dime
+;
+Pos :: struct
+	x, y: int
+;
+Spot as distinct Pos
+Player :: struct
+	name: string
+	hp: int
+;
+Deep :: struct
+	name: string
+	at: Pos
+	coins: [2]Coin
+	tags: [*]string
+	owner: ^Player
+	score: f64
+	letter: rune
+	counts: map[string]int
+;
+Node :: struct
+	id: int
+	seen: map[Node]bool
+	next: map[int]Node
+;
+Bag :: struct
+	items: ^map[string]int
+;
+walls := map[Pos]bool{{1, 2} = true, {3, 4} = false}
+fill :: proc(m: &map[string]int)
+	m["filled"] = 1
+;
+shared :: proc(m: ^map[string]int)
+	m["shared"] = len(m)
+	m["shared"] += 1
+	fill(m)
+;
+sum :: func(m: ^map[string]int) -> int
+	total := 0
+	for _, n in m do total += n
+	return total + (m["none"] or_else 0)
+;
+Main :: proc()
+	// Structs.
+	println(walls[{1, 2}], walls[{9, 9}] or_else false, walls)
+	walls[{1, 2}] = false
+	walls[{5, 6}] = true
+	p := Pos{5, 6}
+	_, there := walls[p]
+	println(walls, there, len(walls))
+	for pos, wall in walls do if !wall do delete(&walls, pos)
+	println(walls)
+	spots := map[Spot]string{{1, 1} = "home"}
+	for s in spots do println(s, spots[s])
+
+	sam, kim := new Player{"sam", 1}, new Player{"sam", 1}
+	d := Deep{name = "d", tags = {"a"}, owner = sam, score = 0.0, counts = {"x" = 1, "y" = 2}}
+	deep := map[Deep]int{d = 1}
+	same := Deep{name = "d", tags = {"a"}, owner = sam, score = -0.0, counts = {"y" = 2, "x" = 1}}
+	println(deep[same], d == same)
+	same.owner = kim
+	println(deep[same] or_else -1)
+	d.tags[0] = "changed"
+	println(deep[d] or_else -1, deep)
+
+	// References: which one it is, not what is in it.
+	names := map[^Player]string{sam = "Sam", kim = "Kim"}
+	names[nil] = "nobody"
+	println(names[sam], names[kim], names[nil], len(names), names)
+	sam.hp = 99
+	println(names[sam])
+	for who in names do if who != nil do who.hp += 1
+	println(sam.hp, kim.hp)
+
+	// Lists, fixed arrays and maps.
+	hand := [*]int{1, 2}
+	hands := map[[*]int]string{hand = "pair", {} = "none"}
+	append(&hand, 3)
+	println(hands, hands[{1, 2}], hands[zero], hands[hand] or_else "?")
+	for h in hands
+		mine := h
+		append(&mine, 7)
+	;
+	println(hands)
+	grid := map[[2][2]rune]int{{{'a', 'b'}, {'c', 'd'}} = 4}
+	println(grid[{{'a', 'b'}, {'c', 'd'}}], grid)
+	sets := map[map[string]int]string{{"a" = 1, "b" = 2} = "ab", {} = "empty"}
+	println(sets[{"b" = 2, "a" = 1}], sets[zero], sets[{"a" = 1}] or_else "?", sets)
+	n := Node{id = 1, seen = {{id = 5} = true}, next = {1 = {id = 2}}}
+	nodes := map[Node]int{n = 1}
+	nodes[n] += 1
+	println(nodes[n], n.seen[Node{id = 5}], n == n)
+	strs: [2]string
+	texts := map[[2]string]int{strs = 1}
+	println(texts[{"", ""}])
+	println(map[Pos]int{{1, 2} = 3} == map[Pos]int{{1, 2} = 3}, walls == walls)
+
+	// Many, with deletes that pack.
+	many: map[Pos]int
+	for x in 0..<100 do for y in 0..<20 do many[{x, y}] = x * y
+	for at in many do if at.x % 4 != 0 do delete(&many, at)
+	many[{-1, -1}] = -1
+	total := 0
+	for x in 0..<100 do for y in 0..<20 do total += many[{x, y}] or_else 0
+	println(len(many), total, many[{-1, -1}])
+
+	// Shared maps.
+	ages := new map[string]int{"ann" = 30}
+	also := ages
+	also["bob"] = 25
+	println(ages, ages == also, ages["bob"], len(ages))
+	shared(ages)
+	println(ages, sum(ages))
+	for name, &age in ages
+		age += 1
+		if name == "bob" do delete(ages, name)
+	;
+	println(ages)
+	age, ok := ages["ann"]
+	println(age, ok, ages^ == map[string]int{})
+	mine := ages^
+	mine["mine"] = 1
+	println(len(ages), len(mine))
+	ages^ = {"new" = 1}
+	println(also)
+	clear(ages)
+	println(also, len(also), also^ == zero)
+	none: ^map[string]int
+	bag := Bag{items = also}
+	println(none, bag, Bag{}, none == nil)
+	bag.items["in bag"] = 1
+	println(ages)
+	empty := new(map[Pos]^Player)
+	empty[{1, 1}] = sam
+	println(empty[{1, 1}].hp, empty)
+	by_map := map[^map[string]int]int{ages = 1}
+	ages["more"] = 1
+	println(by_map[ages], by_map[new map[string]int{}] or_else 0)
+	refs := [*]^map[string]int{ages, nil, ages}
+	refs[0]["again"] = 1
+	println(refs, ages)
+;
+`}}, `true false {Pos{x = 1, y = 2} = true, Pos{x = 3, y = 4} = false}
+{Pos{x = 1, y = 2} = false, Pos{x = 3, y = 4} = false, Pos{x = 5, y = 6} = true} true 3
+{Pos{x = 5, y = 6} = true}
+Spot{x = 1, y = 1} home
+1 true
+-1
+-1 {Deep{name = "d", at = Pos{x = 0, y = 0}, coins = [.Penny, .Penny], tags = ["a"], owner = new Player{...}, score = 0, letter = '\x00', counts = {"x" = 1, "y" = 2}} = 1}
+Sam Kim nobody 3 {new Player{...} = "Sam", new Player{...} = "Kim", nil = "nobody"}
+Sam
+100 2
+{[1, 2] = "pair", [] = "none"} pair none ?
+{[1, 2] = "pair", [] = "none"}
+4 {[['a', 'b'], ['c', 'd']] = 4}
+ab empty ? {{"a" = 1, "b" = 2} = "ab", {} = "empty"}
+2 true true
+1
+true true
+501 228000 -1
+new {"ann" = 30, "bob" = 25} true 25 2
+new {"ann" = 30, "bob" = 25, "shared" = 3, "filled" = 1} 59
+new {"ann" = 31, "shared" = 4, "filled" = 2}
+31 true false
+3 4
+new {"new" = 1}
+new {} 0 true
+nil Bag{items = new {...}} Bag{items = nil} true
+new {"in bag" = 1}
+100 new {Pos{x = 1, y = 1} = new Player{...}}
+1 0
+[new {...}, nil, new {...}] new {"in bag" = 1, "more" = 1, "again" = 1}
+`)
+	expect_output(t, {{"main.nido", `Big :: struct
+	a: [65500]u8
+;
+Main :: proc()
+	b: map[Big]Big
+	c: Big
+	b[c] = c
+	c.a[5] = 1
+	b[c] = c
+	delete(&b, zero)
+	println(len(b), b[c].a[5])
+	for k, v in b do println(k.a[5], v.a[5])
+	d := b
+	println(d == b)
+;
+`}}, `1 1
+1 1
+true
 `)
 }
