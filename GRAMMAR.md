@@ -234,7 +234,6 @@ Binary operators, from lowest to highest precedence. Operators on the same row a
 | `x[a:b]` | Slice |
 | `x^` | Dereference |
 | `x.(T)` | Type check |
-| `x or_return` | Return early on error |
 
 Assignment (`=`, `+=`, …) and declaration (`:=`, `::`) are statements, not expressions, so they have no precedence. Ranges (`..<`, `..=`) appear only in `for … in` headers and after `case`, and are not general expressions.
 
@@ -415,7 +414,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 9b, errors:** `or_return`, and `or_else` after a call.
+- **Milestone 9b, errors:** `or_return` at the end of a declaration, an assignment or a call on its own, and `or_else` after a call or a type check.
 - **Milestone 9c, `defer`, and nicer calls and text:** `defer`, variadic parameters (`..args`), default values (`limit: int = 0`), named arguments (`limit = 2`) and options for values in strings (`{price:.2}`).
 - **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`) in ordinary code.
 - **Milestone 11a, generic procs:** `$T` in a parameter's type, and `where` before the body.

@@ -63,7 +63,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 8a | **.NET bindings: calling .NET** (parts 5 and 6; see "Milestones 8a and 8b: .NET bindings"): `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, static members, constants, .NET enums, procedure groups for overloads, `&` for `ref` and `out`; most of the first binding, `System`, and a test that checks bindings against .NET | The average of numbers typed in (done) |
 | 8b | **.NET bindings: .NET's own objects:** classes, `New` constructors, instance members and properties; the rest of `System` | A number-guessing program (done) |
 | 9a | Interfaces, type switches, type checks (`s.(^Circle)`) (see "Milestone 9a: interfaces") | Shapes behind an interface (done) |
-| 9b | **Errors** as values: `Error`, `or_return`, `or_else` for errors, .NET calls that give an `Error`, `Main :: proc() -> Error`; a `System.IO` binding for reading and writing text files | A config file parser |
+| 9b | **Errors** as values: `Error`, `or_return`, `or_else` for errors, .NET calls that give an `Error`; a `System.IO` binding for reading and writing text files | A config file parser (see "Milestone 9b: errors") |
 | 9c | **`defer`** (Go's rules), and **nicer calls and text:** default values and named arguments (`Split(line, limit = 2)`), variadic parameters (`..args`), options for values in strings (`{price:.2}`), and whether `any` is needed (revisit when decimals switch to exponent form; see "Decisions") | Settled when the milestone starts |
 | 10 | Proc values, closures and procedure groups; passing a proc to .NET as a delegate, wrapped in the crash catch-all, and .NET members in bindings that take one | Sorting with a callback |
 | 11a | **Generic procs** (NIDO_DESIGN.md, "Generics"): `proc(items: []$T)`, compiled to .NET's own generic methods; settling how a proc requires `==` or `<` of its `T` | Settled when the milestone starts |
@@ -1124,6 +1124,112 @@ a circle with radius 4
 3. Enums and distinct types in interfaces, and `==`
 4. More than one package: private methods, and going from one interface to another
 5. The example and the docs
+
+### Milestone 9b: errors (planned)
+
+Agreed 2027-01-01; the language decisions are in NIDO_DESIGN.md, "Error handling".
+
+**Target program** (`examples/config/main.nido`), which reads three config files: a good one, one with a mistake, and one that doesn't exist.
+
+```odin
+import "dotnet:System.IO"
+
+Config :: struct
+	name: string
+	width, height: int
+;
+
+// A ParseError is an Error that says what is wrong in a config file, and where.
+ParseError :: struct
+	line: int
+	problem: string
+;
+ParseError.Message :: func -> string => $"line {self.line}: {self.problem}"
+
+load :: proc(path: string) -> (Config, Error)
+	text := IO.File.ReadAllText(path) or_return
+	return parse(text)
+;
+
+// parse reads lines such as `width = 80`. Empty lines are skipped.
+parse :: func(text: string) -> (Config, Error)
+	config: Config
+	for line, i in lines(text)
+		if line == "" do again
+		key, value := cut(line, '=')
+		switch key
+		case "name" do config.name = value
+		case "width" do config.width = parse_int(value, i + 1) or_return
+		case "height" do config.height = parse_int(value, i + 1) or_return
+		case else do return config, ParseError{i + 1, $"there is no setting \"{key}\""}
+		;
+	;
+	return config, nil
+;
+
+// parse_int reads a whole number. `line` is for the error.
+parse_int :: func(text: string, line: int) -> (int, Error)
+	n := 0
+	for r in text
+		if r < '0' || r > '9' do return 0, ParseError{line, $"\"{text}\" isn't a number"}
+		n = n * 10 + (r - '0')
+	;
+	return n, nil
+;
+
+lines :: func(text: string) -> [*]string
+	all: [*]string
+	start := 0
+	for r, i in text
+		if r != '\n' do again
+		append(&all, text[start:i])
+		start = i + 1
+	;
+	append(&all, text[start:])
+	return all
+;
+
+// cut splits a line at the first `at`, and takes the spaces off both halves.
+cut :: func(line: string, at: rune) -> (before, after: string)
+	for r, i in line do if r == at do return trim(line[:i]), trim(line[i + 1:])
+	return trim(line), ""
+;
+
+trim :: func(text: string) -> string
+	start, end := 0, len(text)
+	for start < end && text[start] == ' ' do start += 1
+	for end > start && text[end - 1] == ' ' do end -= 1
+	return text[start:end]
+;
+
+Main :: proc()
+	for path in []string{"config.txt", "broken.txt", "missing.txt"}
+		config, err := load(path)
+		switch e in err
+		case nil do println(config)
+		case ParseError do println($"{path}:{e.line}: {e.problem}")
+		case else do println(path, "can't be read")
+		;
+	;
+;
+```
+
+Beside it is `config.txt`, with the lines `name = Castle`, `width = 80`, an empty one and `height = 25`, and `broken.txt`, with `name = Cave` and `width = wide`. It looks for them in the folder it is run from, and its test runs it in its own. It must print:
+
+```
+Config{name = "Castle", width = 80, height = 25}
+broken.txt:2: "wide" isn't a number
+missing.txt can't be read
+```
+
+**Not in scope:** `defer` (9c); what kind of error a .NET one is, beyond its message; raw bytes and .NET arrays (11c).
+
+**Build order,** one commit each, tests first:
+
+1. Errors: the built-in `Error`, `or_return`, and the rule against dropping one
+2. `or_else` for a second `bool`: on calls, and on `s.(^Circle)`
+3. .NET errors: bindings that give an `Error`, the `System.IO` binding for text files, and `System.Environment.Exit`; `try` stops being a keyword
+4. The example and the docs
 
 ### Findings from the metadata experiment
 
