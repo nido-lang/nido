@@ -2268,3 +2268,27 @@ zero_and_nil :: proc(t: ^testing.T) {
 	bad(t, "l: [*]^P = {zero}", 2, 14, "expected a `^P`, got `zero`")
 	expect_message(t, "f :: func() -> (^int, int) => 1\nMain :: proc()\n;", 1, 18, "expected a struct, list, fixed array or map type after `^`, got the type `int`")
 }
+
+@(test)
+lost_errors :: proc(t: ^testing.T) {
+	DECLS :: "number :: func(s: string) -> (int, Error) => number(s)\nsave :: proc() -> Error => save()\nshow :: proc(e: Error) => println(e)\n"
+	LOST :: "the `Error` in `err` is replaced before it is read"
+	warns :: proc(t: ^testing.T, body, position: string, loc := #caller_location) {
+		expect_warnings(t, with_procs(body, DECLS), {strings.concatenate({position, " ", LOST}, context.temp_allocator)}, loc = loc)
+	}
+	warns(t, "a, err := number(\"x\")\n\tb, err := number(\"y\")\n\tprintln(a, b, err)", "3:5")
+	warns(t, "err := save()\n\tprintln(1)\n\terr = nil\n\tprintln(err)", "4:2")
+	warns(t, "err := save()\n\tif 1 < 2 do println(1)\n\terr = save()\n\tshow(err)", "4:2")
+	warns(t, "if 1 < 2\n\t\terr := save()\n\t\terr = save()\n\t\tshow(err)\n\t;", "4:3")
+
+	fine :: proc(t: ^testing.T, body: string, loc := #caller_location) {
+		expect_warnings(t, with_procs(body, DECLS), {}, loc = loc)
+	}
+	fine(t, "a, err := number(\"x\")\n\tif err != nil do return\n\tb, err := number(\"y\")\n\tprintln(a, b, err)")
+	fine(t, "err := save()\n\tshow(err)\n\terr = save()\n\tshow(err)")
+	fine(t, "err: Error\n\terr = save()\n\tshow(err)")
+	fine(t, "err: Error = nil\n\terr = save()\n\tshow(err)")
+	// What happens in a branch or a loop isn't followed.
+	fine(t, "err := save()\n\tif 1 < 2 do err = save()\n\terr = save()\n\tshow(err)")
+	fine(t, "err := save()\n\tfor _ in 0..<2\n\t\tshow(err)\n\t\terr = save()\n\t;")
+}

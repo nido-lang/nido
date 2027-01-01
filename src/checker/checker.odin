@@ -408,6 +408,7 @@ Entity :: struct {
 	pkg:       ^ast.Package,   // the package it is declared in, if at the top level; nil otherwise
 	imported:  ^ast.Package,   // the package an import names
 	members:   ^Type,          // for a built-in type's .NET name, such as `System.Int32`: a class with its static members
+	reads, writes: int,        // how often a variable is read, and given a value after its declaration
 	used:      bool,           // a local variable that is read or passed by reference, or an import whose name is used
 	builtin:   Maybe(Builtin), // a proc built into the compiler, which has no `proc_decl`
 
@@ -749,6 +750,7 @@ Checker :: struct {
 	scopes:     map[^ast.Package]^Scope, // the top level of each package checked so far
 	pkg:        ^ast.Package,    // the package being checked
 	imports:    map[File_Name]^Entity, // the packages each file imports, by the name it uses
+	lost_errors: [dynamic]Lost_Error, // reported if there are no errors
 	can_be_unused: [dynamic]^Entity, // the local variables and imports, reported if they are never used
 
 	universe:   ^Scope,          // the built-in names
@@ -826,6 +828,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		scopes    = make(map[^ast.Package]^Scope, allocator),
 		imports   = make(map[File_Name]^Entity, allocator),
 		can_be_unused = make([dynamic]^Entity, allocator),
+		lost_errors = make([dynamic]Lost_Error, allocator),
 		slice_changes = make([dynamic]Slice_Change, allocator),
 		pointers  = make(map[^Type]^Type, allocator),
 		refs      = make(map[^Type]^Type, allocator),
@@ -940,6 +943,9 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	}
 	// Only in a program without errors, where every use has been seen.
 	if len(errors) == 0 {
+		for lost in c.lost_errors {
+			warnf(&c, lost.pos, "the `Error` in `%s` is replaced before it is read", lost.name)
+		}
 		for e in c.can_be_unused {
 			if !e.used {
 				warnf(&c, e.pos, "`%s` is imported but never used" if e.kind == .Package else "`%s` is declared but never read", e.name)
@@ -2297,9 +2303,7 @@ check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	}
 	enter_proc(c, d)
 	clear(&c.slice_changes)
-	for stmt in d.body.stmts {
-		check_statement(c, stmt)
-	}
+	check_statements(c, d.body.stmts[:])
 	// Only now is every value the variables get known.
 	for change in c.slice_changes {
 		if change.var.not_made {
@@ -2497,6 +2501,7 @@ check_return :: proc(c: ^Checker, s: ^ast.Return_Stmt) {
 			// A bare `return` returns the named results, which must not be
 			// hidden by other variables here (Go's rule).
 			for e in named {
+				e.reads += 1
 				if e.name != "_" && lookup(c.scope, e.name) != e {
 					errorf(c, s.pos, "a bare `return` returns the results by name, and the result `%s` is hidden here", e.name)
 					return
@@ -2818,10 +2823,60 @@ check_branch :: proc(c: ^Checker, s: ^ast.Branch_Stmt) {
 check_block :: proc(c: ^Checker, b: ^ast.Block) {
 	saved := c.scope
 	c.scope = new_scope(c, saved)
-	for stmt in b.stmts {
-		check_statement(c, stmt)
-	}
+	check_statements(c, b.stmts[:])
 	c.scope = saved
+}
+
+// check_statements checks the statements of a block. It also notes each `Error` that a
+// call put in a variable and that the next value replaces before anything reads it. It
+// looks only at the statements of one block, so it never follows a branch or a loop.
+check_statements :: proc(c: ^Checker, stmts: []ast.Stmt) {
+	Unread :: struct {
+		reads, writes: int, // the variable's, when it got the error
+	}
+	unread := make(map[^Entity]Unread, c.allocator)
+	for stmt in stmts {
+		check_statement(c, stmt)
+
+		targets := make([dynamic]ast.Expr, c.allocator)
+		values: []ast.Expr
+		#partial switch s in stmt {
+		case ^ast.Var_Decl:
+			for name in s.names {
+				append(&targets, name)
+			}
+			values = s.values[:]
+		case ^ast.Assign_Stmt:
+			append(&targets, ..s.targets[:])
+			values = s.values[:]
+		}
+		for target, i in targets {
+			name, is_name := target.(^ast.Ident)
+			if !is_name || len(values) == 0 {
+				continue
+			}
+			e := c.info.defs[name]
+			if e == nil {
+				e = c.info.uses[name]
+			}
+			if e == nil || e.kind != .Variable || e.global || e.type != c.info.error {
+				continue
+			}
+			if before, found := unread[e]; found && e.reads == before.reads && e.writes == before.writes + 1 {
+				append(&c.lost_errors, Lost_Error{name.pos, name.name})
+			}
+			delete_key(&unread, e)
+			if _, is_call := values[i if len(values) > 1 else 0].(^ast.Call_Expr); is_call {
+				unread[e] = {e.reads, e.writes}
+			}
+		}
+	}
+}
+
+// A Lost_Error is where a variable with an `Error` nobody read gets another value.
+Lost_Error :: struct {
+	pos:  lexer.Pos,
+	name: string,
 }
 
 // check_if checks an `if` chain: each condition must be a `bool`. A setup
@@ -3048,6 +3103,7 @@ check_local_decl :: proc(c: ^Checker, d: ^ast.Var_Decl) {
 		}
 		if existing, found := c.scope.names[name.name]; found && may_reuse {
 			c.info.defs[name] = existing
+			existing.writes += 1
 			if check_changeable(c, name, existing, ":=") && counts_match {
 				note_slice(c, existing, values[i])
 				assign_to(c, values[i], value_types[i], existing.type)
@@ -3890,6 +3946,7 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 // use_variable records the use of a variable that is assigned, and returns
 // its type.
 use_variable :: proc(c: ^Checker, name: ast.Expr, e: ^Entity) -> ^Type {
+	e.writes += 1
 	use_global(c, e)
 	if e.type != t_invalid {
 		c.info.types[expr_key(name)] = e.type
@@ -5798,6 +5855,7 @@ check_name :: proc(c: ^Checker, name: ast.Expr, entity: ^Entity) -> ^Type {
 	switch entity.kind {
 	case .Variable:
 		entity.used = true
+		entity.reads += 1
 		use_global(c, entity)
 		if entity.global && in_func(c) && !check_func_reads(c, name, entity) {
 			return t_invalid
