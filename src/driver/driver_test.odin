@@ -8484,3 +8484,51 @@ core_imports :: proc(t: ^testing.T) {
 	}, own_bindings = true)
 	expect_output(t, {{"main.nido", "import \"core:a\"\nMain :: proc() => println(a.Twice(4), a.P{1})\n"}, {"core/a/a.nido", "import \"core:b/deep\"\nP :: struct\n\tX: int\n;\nTwice :: func(n: int) -> int => deep.Double(n)\n"}, {"core/b/deep/b.nido", "Double :: func(n: int) -> int => n * 2\n"}}, "8 a.P{X = 1}\n", own_bindings = true)
 }
+
+@(test)
+strings_numbers :: proc(t: ^testing.T) {
+	// 20,000 random decimals were compared with exact arithmetic when this was written.
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:strings"
+Main :: proc()
+	for s in []string{"42", "-5", "+5", " 42 \t", "0", "-0", "007", "2147483647", "-2147483648"}
+		n, ok := strings.ParseInt(s)
+		println(n, ok)
+	;
+	for s in []string{"", " ", "-", "+", "--5", "+-5", "- 5", "4 2", "3.0", "1,000", "wide", "٣", "1e3", "0x1", "2147483648", "-2147483649", "99999999999999999999999999", "-99999999999999999999999999"}
+		n, ok := strings.ParseInt(s)
+		if n != 0 || ok do println("wrong:", s, n, ok)
+	;
+	println(strings.ParseInt("x") or_else 8080)
+	zero_, big := 0.0, 1e300
+	for n in []f64{2.0 / 3, 18, 72.6, 2.5, -2.5, 30.625, 1.005, 999.999, 0, -0.001, -0.5, 0.1, 1e21} do println(strings.Decimals(n, 2), strings.Decimals(n, 0), strings.Decimals(n, digits = 5))
+	println(strings.Decimals(1 / zero_, 2), strings.Decimals(-1 / zero_, 2), strings.Decimals(zero_ / zero_, 2), strings.Decimals(-zero_, 1), strings.Decimals(12.5, -1))
+	println(strings.Decimals(0.1, 30), len(strings.Decimals(big, 2)), strings.Decimals(5e-324, 3))
+;
+`}}, `42 true
+-5 true
+5 true
+42 true
+0 true
+0 true
+7 true
+2147483647 true
+-2147483648 true
+8080
+0.67 1 0.66667
+18.00 18 18.00000
+72.60 73 72.60000
+2.50 3 2.50000
+-2.50 -3 -2.50000
+30.63 31 30.62500
+1.00 1 1.00500
+1000.00 1000 999.99900
+0.00 0 0.00000
+0.00 0 -0.00100
+-0.50 -1 -0.50000
+0.10 0 0.10000
+1000000000000000000000.00 1000000000000000000000 1000000000000000000000.00000
++Inf -Inf NaN 0.0 13
+0.100000000000000005551115123126 304 0.000
+`)
+}

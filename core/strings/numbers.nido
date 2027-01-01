@@ -1,0 +1,83 @@
+// Numbers as text, and back. Both are the same on every computer, whatever its language.
+
+// ParseInt reads a whole number, such as `42`, `-5` or `+5`, with or without spaces
+// around it. If `s` isn't one that fits in an `int`, it gives 0 and false.
+ParseInt :: func(s: string) -> (n: int, ok: bool)
+	digits := Trim(s)
+	negative := StartsWith(digits, "-")
+	if negative || StartsWith(digits, "+") do digits = digits[1:]
+	if digits == "" do return 0, false
+	value: i64
+	for r in digits
+		if r < '0' || r > '9' do return 0, false
+		value = value * 10 + i64(r - '0')
+		if value > 2147483648 do return 0, false
+	;
+	if negative do value = -value
+	if value > 2147483647 do return 0, false
+	return int(value), true
+;
+
+// Decimals writes `n` with that many digits after the point, `18.00` for 18 and 2. What
+// is left out is rounded, and a half goes away from zero: 2.5 becomes `3`. A negative
+// `digits` counts as 0.
+Decimals :: func(n: f64, digits: int) -> string
+	size := n < 0 ? -n : n
+	if size - size != 0 do return $"{n}" // infinite, or not a number
+
+	// A decimal is a whole number that was doubled or halved some number of times.
+	doubled, halved := 0, 0
+	for size >= 9007199254740992
+		size /= 2
+		doubled += 1
+	;
+	for f64(i64(size)) != size
+		size *= 2
+		halved += 1
+	;
+
+	// All of its digits, the last one first. Halving is the same as multiplying by 5 and
+	// moving the point one place.
+	all: [*]int
+	rest := i64(size)
+	for rest > 0
+		append(&all, int(rest % 10))
+		rest /= 10
+	;
+	for _ in 0..<doubled do all = times(all[:], 2)
+	for _ in 0..<halved do all = times(all[:], 5)
+	for len(all) <= halved do append(&all, 0)
+
+	after_point := max(digits, 0)
+	left_out := max(halved - after_point, 0)
+	up := left_out > 0 && all[left_out - 1] >= 5
+	text := ""
+	for _ in halved..<after_point do text += "0"
+	only_zeros := true
+	for i in left_out..<len(all)
+		digit := all[i] + (up ? 1 : 0)
+		up = digit == 10
+		if up do digit = 0
+		if digit != 0 do only_zeros = false
+		if i == halved && after_point > 0 do text = "." + text
+		text = string('0' + digit) + text
+	;
+	if up
+		text = "1" + text
+		only_zeros = false
+	;
+	return n < 0 && !only_zeros ? "-" + text : text
+;
+
+// times multiplies a number by one digit. The digits are in a list, the last one first.
+times :: func(digits: []int, by: int) -> [*]int
+	result: [*]int
+	carry := 0
+	for d in digits
+		product := d * by + carry
+		append(&result, product % 10)
+		carry = product / 10
+	;
+	if carry > 0 do append(&result, carry)
+	return result
+;

@@ -958,7 +958,7 @@ Things that work, but not as well as they could. None is urgent; each is worth a
 
 **.NET**
 
-- **There is no ready way to turn text into a number in a `func`.** `System.Int32.TryParse` is a `proc`, and its answer depends on the computer's language: `"-5"` isn't a number on one set to Persian. `core:strings` (milestone 9c) will have one written in Nido, which a loop over the text's characters makes easy; decimals are harder, since rounding them exactly takes more than a loop.
+- **There is no ready way to read a decimal.** `strings.ParseInt` reads whole numbers, in a `func` too, but nothing in Nido's library reads `1.50` yet (planned for milestone 11c). Rounding it exactly takes more than a loop.
 
 **Strings and messages**
 
