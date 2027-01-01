@@ -115,8 +115,19 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 		}
 		strings.write_byte(b, ')')
 	case ^Class_Decl:
+		// (class Console (Color static readonly Color))
 		strings.write_string(b, "(class ")
 		strings.write_string(b, d.name.name)
+		for p in d.properties {
+			strings.write_string(b, " (")
+			strings.write_string(b, p.name.name)
+			strings.write_string(b, " static " if p.is_static else " ")
+			if p.is_readonly {
+				strings.write_string(b, "readonly ")
+			}
+			write_expr(b, p.type)
+			strings.write_byte(b, ')')
+		}
 		strings.write_byte(b, ')')
 	case ^Group_Decl:
 		// (static proc Console.Write {one two})

@@ -1168,7 +1168,7 @@ has_call :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 	case ^ast.Unary_Expr:    return has_call(e, n.operand)
 	case ^ast.Binary_Expr:   return has_call(e, n.left) || has_call(e, n.right)
 	case ^ast.Or_Else_Expr:  return has_call(e, n.expr) || has_call(e, n.fallback)
-	case ^ast.Selector_Expr: return has_call(e, n.expr)
+	case ^ast.Selector_Expr: return e.info.properties[n] != nil || has_call(e, n.expr)
 	case ^ast.Index_Expr:    return has_call(e, n.expr) || has_call(e, n.index)
 	case ^ast.Slice_Expr:    return has_call(e, n.expr) || has_call(e, n.low) || has_call(e, n.high)
 	case ^ast.Deref_Expr:    return has_call(e, n.expr)
@@ -1199,9 +1199,20 @@ write_compound :: proc(e: ^Emitter, s: ^ast.Assign_Stmt) {
 	}
 	#partial switch n in s.targets[0] {
 	case ^ast.Selector_Expr:
+		t := checker.type_of(e.info, n)
+		if p := e.info.properties[n]; p != nil {
+			// The object is used twice, and worked out once.
+			if !p.is_static {
+				write_expr(e, n.expr)
+				op(e, "dup", +1)
+			}
+			write_property(e, p, .Get)
+			write_compound_op(e, kind, t, value)
+			write_property(e, p, .Set)
+			return
+		}
 		// The struct's address is used twice: to read the field, then to
 		// store the result.
-		t := checker.type_of(e.info, n)
 		write_struct_address(e, n.expr)
 		op(e, "dup", +1)
 		opf(e, 0, "ldfld %s", field_ref(e, n))
@@ -1243,6 +1254,12 @@ store_begin :: proc(e: ^Emitter, target: Target) {
 			write_variable_address(e, t)
 		}
 	case ^ast.Selector_Expr:
+		if p := e.info.properties[t]; p != nil {
+			if !p.is_static {
+				write_expr(e, t.expr)
+			}
+			return
+		}
 		write_struct_address(e, t.expr)
 	case ^ast.Deref_Expr:
 		write_address(e, t)
@@ -1268,6 +1285,10 @@ store_end :: proc(e: ^Emitter, target: Target) {
 			write_store(e, t)
 		}
 	case ^ast.Selector_Expr:
+		if p := e.info.properties[t]; p != nil {
+			write_property(e, p, .Set)
+			return
+		}
 		write_store_field(e, struct_of(e, t), field_of(e, t))
 	case ^ast.Deref_Expr:
 		opf(e, -2, "stobj %s", il_type(e, checker.type_of(e.info, t)))
@@ -1860,6 +1881,23 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	case:
 		panic("emitter: a call the checker didn't resolve")
 	}
+}
+
+// write_property reads a .NET property, or assigns it the value on the stack. For an
+// object's, the object is beneath.
+write_property :: proc(e: ^Emitter, p: ^checker.Property, way: enum u8 {Get, Set}) {
+	class := p.class
+	ty := il_type(e, p.type)
+	how := "call" if p.is_static else "callvirt instance"
+	object := 0 if p.is_static else 1
+	if way == .Get {
+		opf(e, 1 - object, "%s %s %s::'get_%s'()", how, ty, dotnet_type(e, class.class_decl.foreign_block, class), p.name)
+		return
+	}
+	if p.type.kind == .String {
+		call_helper(e, .Str) // .NET never gets a hidden null
+	}
+	opf(e, -1 - object, "%s void %s::'set_%s'(%s)", how, dotnet_type(e, class.class_decl.foreign_block, class), p.name, ty)
 }
 
 // dotnet_type is a .NET type's full name in IL: `[System.Runtime]System.'Random'`.
@@ -2575,6 +2613,13 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		write_joined_text(e, n)
 
 	case ^ast.Selector_Expr:
+		if p := e.info.properties[n]; p != nil {
+			if !p.is_static {
+				write_expr(e, n.expr)
+			}
+			write_property(e, p, .Get)
+			return
+		}
 		// A field is read through its struct's address when it has one, so
 		// the struct isn't copied first; otherwise from the value itself.
 		if is_reference(e, n.expr) || addressable(e, n.expr) {
@@ -2747,7 +2792,7 @@ addressable :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 	}
 	#partial switch n in expr {
 	case ^ast.Selector_Expr:
-		return is_reference(e, n.expr) || addressable(e, n.expr)
+		return e.info.properties[n] == nil && (is_reference(e, n.expr) || addressable(e, n.expr))
 	case ^ast.Index_Expr:
 		return checker.type_of(e.info, n.expr).kind != .String
 	case ^ast.Deref_Expr:

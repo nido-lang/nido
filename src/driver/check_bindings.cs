@@ -11,6 +11,7 @@
 //	static   <assembly>  <type>  <name>  <result>  <parameter> …
 //	method   <assembly>  <type>  <name>  <result>  <parameter> …
 //	new      <assembly>  <type>  <name>  <result>  <parameter> …
+//	property <assembly>  <type>  <name>  <its type>  static|object  readonly|assigned
 //
 // Types have .NET's full names, `System.Int32&` for a `&i32`. A result can be `void`,
 // or `System.String?` for a string that can be missing. It prints a line for each
@@ -72,6 +73,22 @@ static string? Problem(string[] parts)
 				_ => Convert.ToString(value, CultureInfo.InvariantCulture) == parts[4],
 			};
 			return same ? null : string.Create(CultureInfo.InvariantCulture, $"it is {value}, not {parts[4]}");
+		}
+
+		case "property":
+		{
+			var isStatic = parts[5] == "static";
+			if (type.GetProperty(parts[3], isStatic ? Static : BindingFlags.Public | BindingFlags.Instance) is not { } property)
+				return $"there is no such {(isStatic ? "static " : "")}property";
+			if (property.PropertyType.FullName != parts[4])
+				return $"its type is {property.PropertyType.FullName}, not {parts[4]}";
+			if (property.GetGetMethod() == null)
+				return "it can't be read";
+			// An `init` property can be set only while its object is made.
+			var canSet = property.GetSetMethod() is { } setter && setter.ReturnParameter.GetRequiredCustomModifiers().Length == 0;
+			if (canSet != (parts[6] != "readonly"))
+				return canSet ? "it isn't read-only" : "it is read-only";
+			return null;
 		}
 
 		case "new":

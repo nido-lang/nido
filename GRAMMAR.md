@@ -289,7 +289,8 @@ Results      = Type | "(" Type { "," Type } [ "," ] ")"
              | "(" ParamGroup { "," ParamGroup } [ "," ] ")" .
 Signature    = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
 ForeignDecl  = "foreign" string_lit NL { ( ClassDecl | EnumDecl | MemberDecl | GroupDecl | ConstantDecl ) NL } ";" .
-ClassDecl    = identifier "::" "class" [ NL ] ";" .
+ClassDecl    = identifier "::" "class" ( ";" | NL { PropertyGroup NL } ";" ) .
+PropertyGroup = identifier { "," identifier } ":" [ "static" ] [ "readonly" ] Type .
 GroupDecl    = identifier "." identifier "::" [ "static" ] ( "proc" | "func" ) "{" identifier { "," identifier } [ "," ] "}" .
 ConstantDecl = identifier "." identifier "::" Expr .
 MemberDecl   = identifier "." identifier "::" [ "static" | "new" ] ( "proc" | "func" ) [ Signature ] [ "->" Results ] [ "=" string_lit ] .
@@ -410,7 +411,6 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 8b, .NET's own objects** (classes, instance members and `new` are done): properties in `foreign` blocks, and the `readonly` modifier. The forms are in NIDO_DESIGN.md, ".NET bindings".
 - **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup), `x.(T)`, variadic parameters (`..args`), default values (`limit: int = 0`) and named arguments (`limit = 2`).
 - **Milestone 9b, errors:** `or_return`, `or_else` after a call, `try` and `defer`, and `u8"…"` strings.
 - **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`) in ordinary code.

@@ -534,7 +534,7 @@ parse_type_name :: proc(p: ^Parser) -> ast.Expr {
 }
 
 // ForeignDecl = "foreign" string_lit NL { ( ClassDecl | EnumDecl | MemberDecl | GroupDecl | ConstantDecl ) NL } ";" .
-// ClassDecl   = identifier "::" "class" [ NL ] ";" .
+// ClassDecl   = identifier "::" "class" ( ";" | NL { PropertyGroup NL } ";" ) .
 // Returns nil after reporting an error in the header. A broken declaration is
 // reported and skipped, and the rest of the block still parses.
 parse_foreign_decl :: proc(p: ^Parser) -> ^ast.Foreign_Decl {
@@ -590,8 +590,16 @@ parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 		}
 		d := new_node(p, ast.Class_Decl)
 		d.pos, d.name, d.foreign_block = pos, name, block
+		d.properties = make([dynamic]^ast.Property, p.allocator)
 		if p.tok.kind != .Semicolon { // `Math :: class ;` has nothing in it
 			expect_line_end(p, "`class`")
+		}
+		for p.tok.kind != .Semicolon && p.tok.kind != .EOF {
+			if parse_property_group(p, d) {
+				expect_line_end(p, "the property", in_block = true)
+			} else {
+				skip_statement(p)
+			}
 		}
 		if p.tok.kind != .Semicolon {
 			error_here(p, fmt.aprintf("expected `;` to close the class `%s` from line %d, got %s", name.name, pos.line, describe(p, p.tok), allocator = p.allocator))
@@ -663,6 +671,53 @@ parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 		d.foreign_name = parse_basic_lit(p)
 	}
 	return d
+}
+
+// PropertyGroup = identifier { "," identifier } ":" [ "static" ] [ "readonly" ] Type .
+// Adds one property per name to `d`. Returns false after reporting an error.
+parse_property_group :: proc(p: ^Parser, d: ^ast.Class_Decl) -> bool {
+	first := len(d.properties)
+	for {
+		if p.tok.kind != .Ident {
+			error_here(p, fmt.aprintf("expected the name of a property, got %s", describe(p, p.tok), allocator = p.allocator))
+			return false
+		}
+		property := new_node(p, ast.Property)
+		property.name = parse_ident(p)
+		append(&d.properties, property)
+		if p.tok.kind != .Comma {
+			break
+		}
+		next(p) // ,
+	}
+	group := d.properties[first:]
+	bad :: proc(d: ^ast.Class_Decl, first: int) -> bool {
+		resize(&d.properties, first)
+		return false
+	}
+	if !expect(p, .Colon, fmt.aprintf("`,` or `:` after `%s`", group[len(group) - 1].name.name, allocator = p.allocator)) {
+		return bad(d, first)
+	}
+	is_static := p.tok.kind == .Static
+	if is_static {
+		next(p)
+	}
+	is_readonly := p.tok.kind == .Readonly
+	if is_readonly {
+		next(p)
+	}
+	if p.tok.kind == .Static && is_readonly {
+		error_here(p, "expected `static` before `readonly`")
+		return bad(d, first)
+	}
+	type := parse_type(p)
+	if type == nil {
+		return bad(d, first)
+	}
+	for property in group {
+		property.type, property.is_static, property.is_readonly = type, is_static, is_readonly
+	}
+	return true
 }
 
 // parse_group parses the rest of a procedure group, from `proc` or `func`. Newlines

@@ -75,7 +75,8 @@ Type :: struct {
 	fields_state: enum u8 {Unknown, Working_Out, Known}, // see know_fields, and know_values for an enum
 
 	class_decl: ^ast.Class_Decl, // a .NET class's; nil for the members of a built-in type
-	constants: map[string]^Entity, // a .NET class's
+	properties: [dynamic]Property, // a .NET class's
+	constants: map[string]^Entity, // and its constants
 	groups:    map[string]^Group,  // and its procedure groups
 
 	values:    [dynamic]Enum_Value, // an enum's, in order
@@ -86,6 +87,24 @@ Enum_Value :: struct {
 	name:   string,
 	pos:    lexer.Pos,
 	number: i128,
+}
+
+// A Property of a .NET class: used like a field, but reading and assigning it call .NET.
+Property :: struct {
+	name:                   string,
+	pos:                    lexer.Pos,
+	type:                   ^Type,
+	class:                  ^Type, // the class it is a property of
+	is_static, is_readonly: bool,
+}
+
+find_property :: proc(t: ^Type, name: string) -> ^Property {
+	for &p in t.properties {
+		if p.name == name {
+			return &p
+		}
+	}
+	return nil
 }
 
 // A Group is several procs under one name. A call picks the one its arguments fit
@@ -572,11 +591,13 @@ Info :: struct {
 	named_results: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's named results, which are also among its locals
 	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
 	loop_vars: map[^ast.For_Stmt]^Entity,         // each `for … in` loop's variable
+	properties: map[^ast.Selector_Expr]^Property, // the .NET property that `b.Length` is
 	loop_indexes: map[^ast.For_Stmt]^Entity,      // the position `i` of each `for x, i in …` loop, or the value for a map
 	packages: map[int]^ast.Package,              // each file's package, by the file's number
 	structs: [dynamic]^Type,                     // every struct type, by package, in the order declared, distinct structs last
 	distincts: [dynamic]^Type,                   // every distinct number and string type
 	enums: [dynamic]^Type,                       // every enum, by package, in the order declared
+	classes: [dynamic]^Type, // the .NET classes that bindings declare
 	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
 	group_names: map[^ast.Proc_Decl]string, // the .NET name of a proc in a binding that gets it from its group
 	globals: [dynamic]^Entity,                   // every global variable, by package, in the order declared
@@ -743,10 +764,12 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	info.branches = make(map[^ast.Branch_Stmt]^ast.For_Stmt, allocator)
 	info.loop_vars = make(map[^ast.For_Stmt]^Entity, allocator)
 	info.loop_indexes = make(map[^ast.For_Stmt]^Entity, allocator)
+	info.properties = make(map[^ast.Selector_Expr]^Property, allocator)
 	info.packages = make(map[int]^ast.Package, allocator)
 	info.structs = make([dynamic]^Type, allocator)
 	info.distincts = make([dynamic]^Type, allocator)
 	info.enums = make([dynamic]^Type, allocator)
+	info.classes = make([dynamic]^Type, allocator)
 	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
 	info.group_names = make(map[^ast.Proc_Decl]string, allocator)
 	info.globals = make([dynamic]^Entity, allocator)
@@ -925,6 +948,11 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 		}
 	}
 	c.methods_known = true
+	for decl in decls {
+		if d, is_class := decl.(^ast.Class_Decl); is_class {
+			know_properties(c, d)
+		}
+	}
 	for made in c.keys {
 		check_key_type(c, made.type, made.pos)
 	}
@@ -1156,6 +1184,7 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 		case ^ast.Class_Decl:
 			t := new_class(c, d.name.name, d.pos)
 			t.class_decl = d
+			append(&c.info.classes, t)
 			e := new_entity(c, .Type, d.name.name, d.pos, t)
 			e.pkg = c.pkg
 			declare(c, c.package_scope, e)
@@ -1230,6 +1259,7 @@ new_class :: proc(c: ^Checker, name: string, pos: lexer.Pos) -> ^Type {
 	t.methods = make([dynamic]^ast.Proc_Decl, c.allocator)
 	t.constants = make(map[string]^Entity, c.allocator)
 	t.groups = make(map[string]^Group, c.allocator)
+	t.properties = make([dynamic]Property, c.allocator)
 	return t
 }
 
@@ -1285,6 +1315,27 @@ collect_member :: proc(c: ^Checker, receiver, name: ^ast.Ident, d: ast.Decl) {
 		e.pkg = c.pkg
 		c.info.defs[name] = e
 		t.constants[name.name] = e
+	}
+}
+
+// know_properties works out the properties of a .NET class.
+know_properties :: proc(c: ^Checker, d: ^ast.Class_Decl) {
+	e := c.package_scope.names[d.name.name]
+	if e == nil || e.type == nil || e.type.class_decl != d {
+		return // declared twice, which was reported
+	}
+	t := e.type
+	type: ^Type
+	for p, i in d.properties {
+		if i == 0 || p.type != d.properties[i - 1].type {
+			type = resolve_type(c, p.type)
+		}
+		name := p.name.name
+		if find_property(t, name) != nil || find_method(t, name) != nil || t.groups[name] != nil || t.constants[name] != nil {
+			errorf(c, p.name.pos, "`%s.%s` is already declared", t.name, name)
+			continue
+		}
+		append(&t.properties, Property{name, p.name.pos, type, t, p.is_static, p.is_readonly})
 	}
 }
 
@@ -3078,7 +3129,12 @@ has_only_statics :: proc(t: ^Type) -> bool {
 			return false
 		}
 	}
-	return len(t.methods) > 0
+	for p in t.properties {
+		if !p.is_static {
+			return false
+		}
+	}
+	return len(t.methods) + len(t.properties) > 0
 }
 
 // report_class reports the use of a .NET class as the type of a value without a `^`.
@@ -3480,6 +3536,13 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 				break
 			}
 			tt = check_value(c, n)
+			if p := c.info.properties[n]; tt != t_invalid && p != nil {
+				if p.is_readonly {
+					errorf(c, n.pos, "`%s` can't be assigned: it is a read-only property", selector_text(c, n))
+					continue
+				}
+				break
+			}
 			if tt == t_invalid || !check_part_changeable(c, n, n.expr, a.op.text) {
 				continue
 			}
@@ -4175,7 +4238,7 @@ has_call :: proc(c: ^Checker, e: ast.Expr) -> bool {
 	}
 	#partial switch n in e {
 	case ^ast.Ident, ^ast.Basic_Lit: return false
-	case ^ast.Selector_Expr: return has_call(c, n.expr)
+	case ^ast.Selector_Expr: return c.info.properties[n] != nil || has_call(c, n.expr)
 	case ^ast.Index_Expr:    return has_call(c, n.expr) || has_call(c, n.index)
 	case ^ast.Deref_Expr:    return has_call(c, n.expr)
 	case ^ast.Unary_Expr:    return has_call(c, n.operand)
@@ -4490,6 +4553,9 @@ check_dotnet_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		return check_group_call(c, call, callee, group, selector_text(c, callee) if on_type else strings.concatenate({class.name, ".", name.name}, c.allocator))
 	}
 	switch {
+	case m == nil && find_property(class, name.name) != nil:
+		errorf(c, name.pos, "expected a proc to call, got the property `%s.%s`", class.name, name.name)
+		return false
 	case m == nil:
 		errorf(c, name.pos, "`%s` has no member `%s`", class.name, name.name)
 		return false
@@ -4825,6 +4891,10 @@ check_referable :: proc(c: ^Checker, x: ast.Expr) -> bool {
 	case ^ast.Selector_Expr, ^ast.Index_Expr:
 		pos := ast.expr_pos(x)
 		sel, is_sel := x.(^ast.Selector_Expr)
+		if is_sel && c.info.properties[sel] != nil {
+			errorf(c, pos, "`%s` can't be passed by reference: it is a property", selector_text(c, x))
+			return false
+		}
 		switch why, root := why_unchangeable(c, sel.expr if is_sel else x); why {
 		case .Changeable, .In_Func, .In_Slice:
 			return true
@@ -5585,10 +5655,31 @@ describe_key :: proc(c: ^Checker, e: ast.Expr, value: Constant, t: ^Type) -> str
 	return describe_constant(c, e, value)
 }
 
+// check_property checks the use of a .NET property, `b.Length` or
+// `System.Console.ForegroundColor`, and returns its type.
+check_property :: proc(c: ^Checker, n: ^ast.Selector_Expr, p: ^Property, class: ^Type, on_type: bool) -> ^Type {
+	switch {
+	case p.is_static && !on_type:
+		errorf(c, n.field.pos, "`%s` belongs to the type `%s`, not to its values", p.name, class.name)
+	case !p.is_static && on_type:
+		errorf(c, ast.expr_pos(n.expr), "expected a `^%s` before `.%s`, got the type `%s`", class.name, p.name, class.name)
+	case in_func(c):
+		// Both reading and assigning it run .NET code.
+		errorf(c, n.pos, "`%s.%s` is a .NET property, and a `func` can't use one", class.name, p.name)
+	case:
+		c.info.properties[n] = p
+		return p.type
+	}
+	return t_invalid
+}
+
 // check_field checks `x.Name`, a field of a struct value, and returns its
 // type.
 check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 	if class := named_class(c, n.expr); class != nil {
+		if p := find_property(class, n.field.name); p != nil {
+			return check_property(c, n, p, class, on_type = true)
+		}
 		if m := find_method(class, n.field.name); m != nil && !is_private_here(c, m.name.name, m.pos) {
 			errorf(c, n.pos, "expected a value, got the proc `%s`", proc_name(c, m))
 		} else if class.groups[n.field.name] != nil {
@@ -5611,6 +5702,9 @@ check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 	}
 	if t.kind != .Struct {
 		if t.kind == .Pointer && t.elem.kind == .Class {
+			if p := find_property(t.elem, n.field.name); p != nil {
+				return check_property(c, n, p, t.elem, on_type = false)
+			}
 			errorf(c, n.field.pos, "`%s` has no member `%s`" if find_method(t.elem, n.field.name) == nil && t.elem.groups[n.field.name] == nil else "expected a value, got the proc `%s.%s`", t.elem.name, n.field.name)
 			return t_invalid
 		}

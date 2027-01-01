@@ -1,7 +1,9 @@
 // .NET's `System.Console`: reading and writing text in the terminal.
 
 foreign "System.Console"
-	Console :: class ;
+	Console :: class
+		ForegroundColor, BackgroundColor: static ConsoleColor
+	;
 
 	// The next line typed in, without its line break, and false at the end of the input.
 	Console.ReadLine   :: static proc() -> (string, bool)

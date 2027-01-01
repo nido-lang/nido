@@ -6215,6 +6215,14 @@ describe_member :: proc(b: ^strings.Builder, info: ^checker.Info, pkg: ^ast.Pack
 	switch d in decl {
 	case ^ast.Class_Decl:
 		fmt.sbprintf(b, "class\t%s\t%s.%s\n", assembly, pkg.namespace, d.name.name)
+		for t in info.classes {
+			if t.class_decl != d {
+				continue
+			}
+			for p in t.properties {
+				fmt.sbprintf(b, "property\t%s\t%s.%s\t%s\t%s\t%s\t%s\n", assembly, pkg.namespace, d.name.name, p.name, type_name(info, p.type), "static" if p.is_static else "object", "readonly" if p.is_readonly else "assigned")
+			}
+		}
 	case ^ast.Enum_Decl:
 		for t in info.enums {
 			if t.enum_decl != d {
@@ -6291,6 +6299,17 @@ foreign "System.Consol"
 	Path.GetFileName :: static func(path: string) -> string
 	Path.Combine :: static func(a, b: string) -> (string, bool)
 	TextReader :: class ;
+	StringWriter :: class
+		NewLine: readonly string
+		Encoding: string
+		Nope: i32
+		FormatProvider: static i32
+	;
+	FileStream :: class
+		Length, Position: i64
+		CanRead: bool
+		Name: readonly string
+	;
 	TextReader.New      :: new proc() -> ^TextReader
 	TextReader.ReadLine :: proc() -> string
 	TextReader.Peek     :: proc() -> i32
@@ -6319,6 +6338,12 @@ System.TypeCode: it has no Objekt=1
 System.Console: there is no assembly System.Consol
 System.IO.Path.GetFileName: its result is System.String?, not System.String
 System.IO.Path.Combine: its result is System.String, not System.String?
+System.IO.StringWriter.NewLine: it isn't read-only
+System.IO.StringWriter.Encoding: its type is System.Text.Encoding, not System.String
+System.IO.StringWriter.Nope: there is no such property
+System.IO.StringWriter.FormatProvider: there is no such static property
+System.IO.FileStream.Length: it is read-only
+System.IO.FileStream.CanRead: it is read-only
 System.IO.TextReader.New: an abstract class can't be made
 System.IO.TextReader.ReadLine: its result is System.String?, not System.String
 System.IO.TextReader.Synchronized: there is no such method
@@ -6521,4 +6546,186 @@ Main :: proc()
 	}, own_bindings = true)
 	_, stderr, code, ok := run_files(t, {{"main.nido", "import \"dotnet:System\"\nMain :: proc()\n\tr: ^System.Random\n\tr.Next()\n;\n"}})
 	testing.expectf(t, !ok || code == 2 && strings.contains(stderr, "NullReferenceException"), "exit code %d, stderr: %s", code, stderr)
+}
+
+@(test)
+build_and_run_dotnet_properties :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "dotnet:System.Text"
+import "dotnet:System.IO"
+
+Doc :: struct
+	b: ^Text.StringBuilder
+	n: i32
+;
+made := 0
+make_text :: proc() -> ^Text.StringBuilder
+	made += 1
+	return Text.StringBuilder.New("hello world")
+;
+Main :: proc()
+	b := make_text()
+	println(b.Length, b.MaxCapacity, b.Length == 11)
+	b.Length = 5
+	println(b.ToString())
+	b.Length -= 1
+	b.Append("p").Length += 0
+	println(b.ToString(), b.Length * 2)
+	d := Doc{b, 3}
+	d.b.Length, d.n = d.n, d.b.Length
+	println(d.b.ToString(), d.n, d)
+	make_text().Length += 2
+	println(make_text().Length, made)
+	list := [*]^Text.StringBuilder{b, make_text()}
+	list[1].Length = list[0].Length
+	println(list[1].ToString(), max(list[1].Length, 2), $"{b.Length}")
+	m := map[string]^Text.StringBuilder{"a" = b}
+	m["a"].Length += m["a"].Length
+	println(b.Length, len(b.ToString()))
+
+	w := IO.StringWriter.New()
+	unset: [1]string
+	w.NewLine = unset[0]
+	w.WriteLine("a")
+	w.NewLine += "|"
+	w.WriteLine("b")
+	println(w.NewLine, len(w.NewLine), w.GetStringBuilder().Length)
+	s := w.NewLine
+	for _ in 0..<w.GetStringBuilder().Length do s += "."
+	println(s)
+	p := new Doc{b = b}
+	p.b.Length = 1
+	println(p.b.Length)
+	if b.Length > 0 && b.Length < 5 do println("short")
+;
+`}, {"dotnet/System.Text/t.nido", `foreign "System.Runtime"
+	StringBuilder :: class
+		Length, Capacity: i32
+		MaxCapacity: readonly i32
+	;
+	StringBuilder.New      :: new proc(value: string) -> ^StringBuilder
+	StringBuilder.ToString :: proc() -> string
+	StringBuilder.Append   :: proc(value: string) -> ^StringBuilder
+;
+`}, {"dotnet/System.IO/i.nido", `import "dotnet:System.Text"
+foreign "System.Runtime"
+	StringWriter :: class
+		NewLine: string
+	;
+	StringWriter.New              :: new proc() -> ^StringWriter
+	StringWriter.WriteLine        :: proc(value: string)
+	StringWriter.GetStringBuilder :: proc() -> ^Text.StringBuilder
+;
+`}}, `11 2147483647 true
+hello
+hellp 10
+hel 5 Doc{b = Text.StringBuilder{...}, n = 5}
+11 3
+hel 3 3
+6 6
+| 1 3
+|...
+1
+short
+`, own_bindings = true)
+
+	expect_problems(t, {{"main.nido", `import "dotnet:System"
+import "dotnet:System.Text"
+set :: proc(n: &i32)
+	n = 5
+;
+f :: func(b: ^Text.StringBuilder) -> int
+	b.Length = 2
+	System.Console.ForegroundColor = .Red
+	return b.Length
+;
+Main :: proc()
+	b := Text.StringBuilder.New("x")
+	b.MaxCapacity = 5
+	b.MaxCapacity += 5
+	b.Length = "x"
+	set(&b.Length)
+	b.Lenght = 5
+	Text.StringBuilder.Length = 5
+	println(Text.StringBuilder.Length)
+	b.ForegroundColor = .Red
+	System.Console.ForegroundColor = .Purple
+	System.Console.ForegroundColor = 5
+	b.Length()
+	c := b.Length.x
+	r: i64 = b.Length
+	System.Console.ForegroundColor += 1
+	set(&System.Console.ForegroundColor)
+	b.Append = 5
+	w: ^Text.Info
+;
+`}, {"dotnet/System.Text/t.nido", `foreign "System.Runtime"
+	StringBuilder :: class
+		Length, Capacity: i32
+		MaxCapacity: readonly i32
+	;
+	StringBuilder.New      :: new proc(value: string) -> ^StringBuilder
+	StringBuilder.ToString :: proc() -> string
+	StringBuilder.Append   :: proc(value: string) -> ^StringBuilder
+;
+foreign "System.Runtime"
+	Info :: class
+		Name: static string
+	;
+;
+`}, {"dotnet/System/c.nido", `foreign "System.Console"
+	Console :: class
+		ForegroundColor: static ConsoleColor
+	;
+	ConsoleColor :: enum
+		Black
+		Red = 12
+	;
+;
+`}}, {
+		"/main.nido:7:2: error: `Text.StringBuilder.Length` is a .NET property, and a `func` can't use one",
+		"/main.nido:8:2: error: `System.Console.ForegroundColor` is a .NET property, and a `func` can't use one",
+		"/main.nido:9:9: error: `Text.StringBuilder.Length` is a .NET property, and a `func` can't use one",
+		"/main.nido:13:2: error: `b.MaxCapacity` can't be assigned: it is a read-only property",
+		"/main.nido:14:2: error: `b.MaxCapacity` can't be assigned: it is a read-only property",
+		"/main.nido:15:13: error: expected an `int`, got a `string`",
+		"/main.nido:16:7: error: `b.Length` can't be passed by reference: it is a property",
+		"/main.nido:17:4: error: `Text.StringBuilder` has no member `Lenght`",
+		"/main.nido:18:2: error: expected a `^Text.StringBuilder` before `.Length`, got the type `Text.StringBuilder`",
+		"/main.nido:19:10: error: expected a `^Text.StringBuilder` before `.Length`, got the type `Text.StringBuilder`",
+		"/main.nido:20:4: error: `Text.StringBuilder` has no member `ForegroundColor`",
+		"/main.nido:21:36: error: `System.ConsoleColor` has no value `Purple`",
+		"/main.nido:22:35: error: expected a `System.ConsoleColor`, got an `int`",
+		"/main.nido:23:4: error: expected a proc to call, got the property `Text.StringBuilder.Length`",
+		"/main.nido:24:7: error: expected a struct before `.x`, got an `int`",
+		"/main.nido:25:11: error: expected an `i64`, got an `int`",
+		"/main.nido:26:2: error: expected a number on the left of `+=`, got a `System.ConsoleColor`",
+		"/main.nido:27:7: error: `System.Console.ForegroundColor` can't be passed by reference: it is a property",
+		"/main.nido:28:4: error: expected a value, got the proc `Text.StringBuilder.Append`",
+		"/main.nido:29:6: error: `Text.Info` is a .NET class with only static members, so it has no values",
+	}, own_bindings = true)
+
+	// .NET leaves colors out when the output isn't a terminal.
+	expect_output(t, {{"main.nido", `import "dotnet:System"
+Main :: proc()
+	before := System.Console.ForegroundColor
+	System.Console.ForegroundColor, System.Console.BackgroundColor = .Green, .Black
+	println("green")
+	System.Console.ForegroundColor = before
+	System.Console.ResetColor()
+;
+`}}, "green\n")
+	expect_problems(t, {{"main.nido", "import \"dotnet:X\"\nMain :: proc()\n\tX.A.New()\n;\n"}, {"dotnet/X/x.nido", `foreign "Y"
+	A :: class
+		One, One: i32
+		New: i32
+		Two: Nope
+	;
+	A.New :: new proc() -> ^A
+;
+`}}, {
+		"/dotnet/X/x.nido:3:8: error: `X.A.One` is already declared",
+		"/dotnet/X/x.nido:4:3: error: `X.A.New` is already declared",
+		"/dotnet/X/x.nido:5:8: error: `Nope` is not declared",
+	}, own_bindings = true)
 }

@@ -70,12 +70,22 @@ Foreign_Decl :: struct {
 	end:      Pos, // the closing `;`
 }
 
-// Name :: class, then `;`: a .NET class, in a `foreign` block.
+// Name :: class, then one group of properties per line, then `;`: a .NET class, in a
+// `foreign` block.
 Class_Decl :: struct {
 	foreign_block: ^Foreign_Decl,
 	pos:  Pos, // the name
 	name: ^Ident,
+	properties: [dynamic]^Property,
 	end:  Pos, // the closing `;`
+}
+
+// `Length: i32`, or `Title: static readonly string`. Grouped names become one each.
+Property :: struct {
+	name:        ^Ident,
+	type:        Expr,
+	is_static:   bool, // it belongs to the type, not to its values
+	is_readonly: bool, // it can't be assigned
 }
 
 // Type.Name :: static proc{one, two}: several procs under one name, of which a call
