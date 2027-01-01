@@ -64,11 +64,11 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 8b | **.NET bindings: .NET's own objects:** classes, `New` constructors, instance members and properties; the rest of `System` | A number-guessing program (done) |
 | 9a | Interfaces, type switches, type checks (`s.(^Circle)`) (see "Milestone 9a: interfaces") | Shapes behind an interface (done) |
 | 9b | **Errors** as values: `error`, `or_return`, `or_else` for a second `bool`, .NET calls that give an `error`; a `System.IO` binding for reading and writing text files | A config file parser (see "Milestone 9b: errors") (done) |
-| 9c | **`core:text`,** the first package of Nido's own library: splitting, trimming, finding, replacing and joining text, reading whole numbers, and writing a decimal with a chosen number of digits, all `func`s; and **default values and named arguments** (`Split(line, limit = 2)`) | Settled when the milestone starts |
+| 9c | **`core:strings`,** the first package of Nido's own library: splitting, trimming, finding, replacing and joining text, reading whole numbers, and writing a decimal with a chosen number of digits, all `func`s; and **default values and named arguments** (`Split(line, limit = 2)`) | A sales report (see "Milestone 9c: `core:strings`") |
 | 10 | Proc values, closures and procedure groups; passing a proc to .NET as a delegate, wrapped in the crash catch-all, and .NET members in bindings that take one | Sorting with a callback |
 | 11a | **Generic procs** (NIDO_DESIGN.md, "Generics"): `proc(items: []$T)`, compiled to .NET's own generic methods; settling how a proc requires `==` or `<` of its `T` | Settled when the milestone starts |
 | 11b | **Generic types** (NIDO_DESIGN.md, "Generics"): structs that take types, such as `Stack($T)`, with methods, compiled to .NET's own generic types; the exact syntax is settled when the milestone starts | Settled when the milestone starts |
-| 11c | **The standard library:** the `core:` packages after `core:text` (9c), such as sorting, math and sets, written in Nido, over bindings where they need .NET; raw bytes, with .NET arrays in bindings and `u8"…"` strings; which packages and what they hold is settled when the milestone starts | Settled when the milestone starts |
+| 11c | **The standard library:** the `core:` packages after `core:strings` (9c), such as sorting, math and sets, written in Nido, over bindings where they need .NET; raw bytes, with .NET arrays in bindings and `u8"…"` strings; which packages and what they hold is settled when the milestone starts | Settled when the milestone starts |
 | 11d | **Libraries from GitHub** (NIDO_DESIGN.md, "Libraries"): `github:` imports, a library's own root, `nido.deps`, and `nido get` with its rules for choosing versions | A small game using two libraries that share a third |
 | 12 | **`defer`** (Go's rules), unless something needs it sooner, such as reading a file piece by piece; and **concurrency** (NIDO_DESIGN.md, "Open questions"): `core:task`, with groups that wait for their tasks, and locks; settling what happens when a task fails, whether a group that is never waited for is an error, and channels | Counting primes with the range split across tasks |
 
@@ -86,7 +86,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 - **Plan review after milestone 8a** (finished 2026-12-31). Every .NET member is a `proc`, except plain arithmetic in the bindings that ship with Nido (NIDO_DESIGN.md, "Procedures and methods"). Letting a `func` call `Int32.TryParse` with its own variable was turned down: its answer depends on the computer's language, and the standard library can read a number in Nido. Milestone 8b keeps only what Nido's own library is likely to use: classes, constructors, methods and properties. Moving it after the generics was considered, and it stays next.
 - **Plan review after milestone 8** (finished 2026-12-31). Milestone 9a was split: interfaces stay, and default values, named arguments, variadic parameters and options for values in strings are 9c, since none of them needs interfaces. Errors (9b) come before those, because an error is an interface and the first thing that really wants nicer calls is the standard library (11c). Interfaces stay implicit, as in Go; .NET objects don't fit them for now. A small fix comes before 9a: a .NET class can have an alias, `Console as System.Console`, as a .NET enum already could.
 - **Plan review after milestone 9a** (finished 2027-01-01). Milestone 9b keeps errors, and a binding for reading and writing text files, which its config file parser needs. `core:files`, a wrapper that only renamed .NET's calls, was dropped, and `try` with it: a binding gives an `error` itself. Nido's library holds what Nido does better itself: work on its own lists and maps, text and numbers that a `func` can use and that don't depend on the computer's language. Nothing is wrapped only to rename it. Errors stay values, where C# throws exceptions, but an `error` can't be dropped silently. While designing 9b, one fix came before it: a reference takes only `nil`, never `zero`. `defer` moved to 9c, since reading a whole file leaves nothing open to clean up, and raw bytes, .NET arrays and `u8"…"` strings to the standard library (11c).
-- **Plan review after milestone 9b** (finished 2027-01-01). Milestone 9c becomes `core:text`, with default values and named arguments, which its calls are the first to want: 29 of the config example's 71 lines were helpers for text and numbers, as C# has ready to use. Text and whole numbers need neither proc values nor generics, which the rest of the library waits for (11c). `defer` moves from 9c to 12, since nothing in Nido stays open yet; locks will need it. Options for values in strings (`{price:.2}`) were dropped: how a number is written is a library's job, done by a `func` in `core:text` (Tausy's decision). Variadic parameters and `any` became possible future features: `sum({1, 2, 3})` works without them, and `println`, which would have needed both, is built in. A small fix comes before 9c: `println` shows the message of an error from .NET (NIDO_DESIGN.md, "Printing").
+- **Plan review after milestone 9b** (finished 2027-01-01). Milestone 9c becomes `core:strings`, with default values and named arguments, which its calls are the first to want: 29 of the config example's 71 lines were helpers for text and numbers, as C# has ready to use. Text and whole numbers need neither proc values nor generics, which the rest of the library waits for (11c). `defer` moves from 9c to 12, since nothing in Nido stays open yet; locks will need it. Options for values in strings (`{price:.2}`) were dropped: how a number is written is a library's job, done by a `func` in `core:strings` (Tausy's decision). Variadic parameters and `any` became possible future features: `sum({1, 2, 3})` works without them, and `println`, which would have needed both, is built in. A small fix comes before 9c: `println` shows the message of an error from .NET (NIDO_DESIGN.md, "Printing").
 - **Milestones 8a and 8b work around one later feature:** a .NET call that throws was a panic until bindings could give an `error`, in 9b.
 - **A short metadata experiment came right after milestone 2** (done 2026-12-21): reading .NET's reference assemblies from Odin, through a C# helper like the planned one, to find problems in the riskiest piece while they are cheap to fix. Its code was throwaway; its findings are in "Findings from the metadata experiment".
 
@@ -1233,6 +1233,82 @@ missing.txt can't be read
 3. .NET errors: bindings that give an `error`, the `System.IO` binding for text files, and `System.Environment.Exit`; `try` stops being a keyword
 4. The example and the docs
 
+### Milestone 9c: `core:strings` (planned)
+
+**The package is `core:strings`,** as in Odin and Go (agreed 2027-01-01). It was to be `core:text`, but a variable hides a package of the same name, and `text` is what people call a variable that holds some: `text.Trim(text)` can't work.
+
+**Target program:** a small sales report. It splits, trims and joins text, reads whole numbers, writes decimals, and has a parameter with a default value that one call gives by name. The config example will use the package too.
+
+```odin
+import "core:strings"
+
+SALES :: "apples, 12, 150\npears, 7, 80\nplums, many, 45"
+
+// money writes an amount in cents as a price.
+money :: func(cents: int, sign: string = "$") -> string => sign + strings.Decimals(f64(cents) / 100, 2)
+
+Main :: proc()
+	total := 0
+	sold: [*]string
+	for line in strings.Lines(SALES)
+		parts := strings.Split(line, ",")
+		name := strings.Trim(parts[0])
+		count, ok := strings.ParseInt(parts[1])
+		if !ok
+			println($"{name}: {parts[1]} isn't a number")
+			again
+		;
+		price, _ := strings.ParseInt(parts[2])
+		println($"{name}: {money(count * price)}")
+		append(&sold, name)
+		total += count * price
+	;
+	println("sold:", strings.Join(sold[:], " and "))
+	println("total:", money(total, sign = "USD "))
+;
+```
+
+It must print:
+
+```
+apples: $18.00
+pears: $5.60
+plums:  many isn't a number
+sold: apples and pears
+total: USD 23.60
+```
+
+**What the package holds** (agreed 2027-01-01), all `func`s. The names are mostly C#'s:
+
+| | |
+| --- | --- |
+| `Lines(s)` | a list with each line |
+| `Split(s, by, limit = 0)` | a list of the parts between each `by`; with a limit, at most that many, and the last holds the rest |
+| `Join(parts, by)` | the parts as one string, with `by` between them |
+| `Trim(s)` | without the spaces at both ends |
+| `Replace(s, old, with)` | with every `old` replaced |
+| `Contains(s, part)`, `StartsWith(s, part)`, `EndsWith(s, part)` | a `bool` |
+| `Find(s, part)` | the position of the first `part`, and whether there is one, so `or_else` works on it; C#'s `IndexOf` gives `-1`, which is easy to forget to check |
+| `ParseInt(s)` | a whole number, and whether it was one (see below) |
+| `Decimals(n, digits)` | a decimal as text, with that many digits after the point |
+
+Left out: a `Cut` that splits in two, since `Split` with `limit = 2` does it, and reading decimals (11c).
+
+**`ParseInt :: func(s: string) -> (n: int, ok: bool)`** (agreed 2027-01-01). A `bool` and not an `error`, since all there is to say is that it isn't a number, and `or_else` works with it. `-5` and `+5` are numbers, and spaces around one are skipped, as in C#, since text from files and keyboards is full of them. Empty text, `4 2`, `3.0`, `1,000` and a number too big for an `int` are not, and give 0 and `false`. The answer doesn't depend on the computer's language.
+
+**All of it is plain Nido, with no .NET** (agreed 2027-01-01), so each one can be a `func` without a new exception (NIDO_DESIGN.md, "Overview"). `Decimals` is exact: a decimal is a whole number divided by 2 some number of times, so its digits come from multiplying by 5 and moving the point. A half is rounded away from zero, as in school: `2.5` gives `3`, and `30.625` with two digits `30.63`, where .NET gives `30.62`. A number that rounds to 0 has no minus sign. Upper and lower case are left out, since they need a large table of letters, and a version for only A to Z would silently get `É` wrong. Nido's versions are slower than .NET's, which only matters for very large texts, and their insides can change later.
+
+**Default values and named arguments** work as in NIDO_DESIGN.md, "Procedures and methods".
+
+**Not in scope:** upper and lower case; reading decimals (11c); default values in procedure groups (10); variadic parameters and options for values in strings.
+
+**Build order,** one commit each, tests first:
+
+1. Default values and named arguments
+2. `core:` imports, and the functions of `core:strings` that take text apart, put it together and look inside it
+3. `ParseInt` and `Decimals`
+4. The example, the config example with `core:strings`, and the docs
+
 ### Findings from the metadata experiment
 
 From the throwaway experiment of 2026-12-21. A C# program using `System.Reflection.Metadata` dumped the public API of .NET 10's reference assemblies to text, and an Odin program loaded and indexed the dump. Bindings replaced reading metadata on 2026-12-27, so the speed findings no longer matter; the rest helps when writing bindings.
@@ -1353,7 +1429,7 @@ Changes to the generated code that would make it faster or smaller without chang
 
 - **The checker records its results in side tables** (decided 2026-12-21). It returns tables mapping each AST node to its type and each name to the declaration it refers to, the way Go's `go/types` does, rather than filling in fields on the nodes, as Odin's compiler does. The `ast` package then stays a plain description of the source and never depends on the checker's type definitions; the checker depends on `ast`, never the reverse. A node the checker hasn't typed, for example after an error, has no entry rather than an empty field. The cost is a table lookup where the emitter needs a type.
 
-- **Decimals switch to exponent form following .NET's rule, not Go's** (decided 2026-12-21). `println` writes values up to about 10¹⁵ in full (`1000000`, `123456789012345`) and only very large or small ones as `1e+20` or `1e-05`; Go already switches at a million (`1e+06`). .NET's rule is more readable for everyday values and needs no extra code. Matching Go exactly needs a formatter of Nido's own, and a program that wants a certain form asks `core:text` for it (9c).
+- **Decimals switch to exponent form following .NET's rule, not Go's** (decided 2026-12-21). `println` writes values up to about 10¹⁵ in full (`1000000`, `123456789012345`) and only very large or small ones as `1e+20` or `1e-05`; Go already switches at a million (`1e+06`). .NET's rule is more readable for everyday values and needs no extra code. Matching Go exactly needs a formatter of Nido's own, and a program that wants a certain form asks `core:strings` for it (9c).
 
 ## Open decisions
 
