@@ -62,7 +62,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 7d | Maps and loops over them, with enums and structs as keys too; maps are values, copied when stored and shared through `new`, as lists are; `or_else` for a missing key (see "Milestone 7d: maps") | Word count (done) |
 | 8a | **.NET bindings: calling .NET** (parts 5 and 6; see "Milestones 8a and 8b: .NET bindings"): `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, static members, constants, .NET enums, procedure groups for overloads, `&` for `ref` and `out`; most of the first binding, `System`, and a test that checks bindings against .NET | The average of numbers typed in (done) |
 | 8b | **.NET bindings: .NET's own objects:** classes, `New` constructors, instance members and properties; the rest of `System` | A number-guessing program (done) |
-| 9a | Interfaces, type switches, type checks (`s.(^Circle)`) (see "Milestone 9a: interfaces") | Shapes behind an interface |
+| 9a | Interfaces, type switches, type checks (`s.(^Circle)`) (see "Milestone 9a: interfaces") | Shapes behind an interface (done) |
 | 9b | Errors as values, `or_return`, `or_else` for errors, `try`, `defer` (Go's rules), `Main :: proc() -> Error`; a small `core:` package for reading and writing files, over a `System.IO` binding, with .NET arrays for bytes, and `u8"…"` strings for raw bytes | A config file parser |
 | 9c | **Nicer calls and text:** default values and named arguments (`Split(line, limit = 2)`), variadic parameters (`..args`), options for values in strings (`{price:.2}`), and whether `any` is needed (revisit when decimals switch to exponent form; see "Decisions") | Settled when the milestone starts |
 | 10 | Proc values, closures and procedure groups; passing a proc to .NET as a delegate, wrapped in the crash catch-all, and .NET members in bindings that take one | Sorting with a callback |
@@ -1049,11 +1049,11 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 
 The check against .NET learns the new declarations in the same steps. What `System` doesn't use is tested with a small `StringBuilder` binding that only the tests have.
 
-### Milestone 9a: interfaces (planned)
+### Milestone 9a: interfaces (done)
 
-Agreed 2026-12-31; the language decisions are in NIDO_DESIGN.md, "Interfaces" and "Printing".
+Agreed 2026-12-31 and finished 2027-01-01; the program is [examples/shapes](examples/shapes/main.nido). The language decisions are in NIDO_DESIGN.md, "Interfaces" and "Printing".
 
-**Target program** (`examples/shapes/main.nido`):
+**Target program,** now `examples/shapes`. Enums, `nil`, other packages and going from one interface to another aren't in it, and get their own tests:
 
 ```odin
 Shape :: interface

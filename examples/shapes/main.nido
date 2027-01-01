@@ -1,0 +1,44 @@
+Shape :: interface
+	Name  :: func -> string
+	Area  :: func -> f64
+	Scale :: proc(by: f64)
+;
+
+Circle :: struct
+	radius: f64
+;
+Circle.Name  :: func -> string => "circle"
+Circle.Area  :: func -> f64 => 3.14 * self.radius * self.radius
+Circle.Scale :: proc(by: f64)
+	self.radius *= by
+;
+
+Rectangle :: struct
+	width, height: f64
+;
+Rectangle.Name  :: func -> string => "rectangle"
+Rectangle.Area  :: func -> f64 => self.width * self.height
+Rectangle.Scale :: proc(by: f64)
+	self.width *= by
+	self.height *= by
+;
+
+biggest :: func(shapes: [*]Shape) -> Shape
+	best := shapes[0]
+	for s in shapes do if s.Area() > best.Area() do best = s
+	return best
+;
+
+Main :: proc()
+	shapes := [*]Shape{new Circle{1}, new Rectangle{2, 3}, new Circle{2}}
+	for s in shapes do println(s.Name(), s.Area())
+	println("biggest:", biggest(shapes).Area())
+
+	for s in shapes
+		s.Scale(2)
+		switch shape in s
+		case ^Circle do println("a circle with radius", shape.radius)
+		case else do println("something else:", s.Name())
+		;
+	;
+;

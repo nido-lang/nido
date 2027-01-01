@@ -1,0 +1,7 @@
+circle 3.14
+rectangle 6
+circle 12.56
+biggest: 12.56
+a circle with radius 2
+something else: rectangle
+a circle with radius 4
