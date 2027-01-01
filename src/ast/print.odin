@@ -153,6 +153,15 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 			strings.write_byte(b, ')')
 		}
 		strings.write_byte(b, ')')
+	case ^Interface_Decl:
+		// (interface Shape (func Area (result f64)))
+		strings.write_string(b, "(interface ")
+		strings.write_string(b, d.name.name)
+		for m in d.methods {
+			strings.write_byte(b, ' ')
+			write_decl(b, m)
+		}
+		strings.write_byte(b, ')')
 	case ^Enum_Decl:
 		// (enum Color : u8 (Red) (Green 5))
 		strings.write_string(b, "(enum ")

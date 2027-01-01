@@ -1164,3 +1164,15 @@ foreign_blocks :: proc(t: ^testing.T) {
 	expect_message(t, "foreign \"A\"\n\tB.C :: static proc() = D\n;", 2, 25, "expected a .NET name in quotes after `=`, got `D`")
 	expect_message(t, "foreign \"A\"\n\tB.C :: static proc()\n", 3, 1, "expected `;` to close the `foreign` block from line 1, got the end of the file")
 }
+
+@(test)
+interfaces :: proc(t: ^testing.T) {
+	expect_ast(t, "Shape :: interface\n\tArea :: func -> f64\n\n\tMove :: proc(x, y: int, p: &Pos)\n\tSize :: func() -> (w: int, h: int)\n;", "(file (interface Shape (func Shape.Area (result f64)) (proc Shape.Move (params (x int) (y int) (p (& Pos)))) (func Shape.Size (results (w int) (h int)))))")
+	expect_ast(t, "Empty :: interface\n;", "(file (interface Empty))")
+	expect_message(t, "Shape :: interface ;", 1, 20, "expected a new line after `interface`, got `;`")
+	expect_message(t, "Shape :: interface\n\tarea: f64\n;", 2, 6, "expected `::` after `area`, got `:`")
+	expect_message(t, "Shape :: interface\n\tArea :: f64\n;", 2, 10, "expected `proc` or `func` after `Area ::`, got `f64`")
+	expect_message(t, "Shape :: interface\n\tArea :: func() => 5\n;", 2, 17, "expected a new line after the method, got `=>`")
+	expect_message(t, "Shape :: interface\n\t5\n;", 2, 2, "expected the name of a method, got `5`")
+	expect_message(t, "Shape :: interface\n\tArea :: func() -> f64\n", 3, 1, "expected `;` to close the interface `Shape` from line 1, got the end of the file")
+}

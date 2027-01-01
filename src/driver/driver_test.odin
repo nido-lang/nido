@@ -6254,7 +6254,7 @@ describe_member :: proc(b: ^strings.Builder, info: ^checker.Info, pkg: ^ast.Pack
 		}
 		strings.write_byte(b, '\n')
 	case ^ast.Group_Decl: // its members are declared on their own
-	case ^ast.Struct_Decl, ^ast.Alias_Decl, ^ast.Foreign_Decl:
+	case ^ast.Struct_Decl, ^ast.Alias_Decl, ^ast.Foreign_Decl, ^ast.Interface_Decl:
 		fmt.sbprintf(b, "unknown\t%s\t%s\n", assembly, pkg.namespace)
 	}
 }
@@ -6821,4 +6821,355 @@ Main :: proc()
 	expect_problems(t, {{"main.nido", "R as System.Random\nMain :: proc()\n\tr := R.New(1)\n\tprintln(R.X, r)\n;\n"}}, {
 		"/main.nido:1:6: error: `System` is not declared",
 	})
+}
+
+@(test)
+build_and_run_interfaces :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `Shape :: interface
+	Name  :: func -> string
+	Area  :: func -> f64
+	Scale :: proc(by: f64)
+;
+Named :: interface
+	Name :: func -> string
+;
+Circle :: struct
+	radius: f64
+;
+Circle.Name  :: func -> string => "circle"
+Circle.Area  :: func -> f64 => 3.14 * self.radius * self.radius
+Circle.Scale :: proc(by: f64)
+	self.radius *= by
+;
+Rectangle :: struct
+	width, height: f64
+;
+Rectangle.Name  :: func -> string => "rectangle"
+Rectangle.Area  :: func -> f64 => self.width * self.height
+Rectangle.Scale :: proc(by: f64)
+	self.width *= by
+	self.height *= by
+;
+Dog :: struct
+	name: string
+	toys: [*]string
+;
+Dog.Name :: func -> string => $"{self.name} with {len(self.toys)}"
+Puppy as distinct Dog
+Puppy.Name :: func -> string => "puppy"
+Scene :: struct
+	shape: Shape
+	title: Named
+	all: map[string]Shape
+;
+biggest :: func(shapes: [*]Shape) -> Shape
+	best := shapes[0]
+	for s in shapes do if s.Area() > best.Area() do best = s
+	return best
+;
+pick :: func(round: bool) -> Shape => round ? new Circle{5} : nil
+make :: func() -> Shape => new Rectangle{1, 1}
+both :: proc() -> (^Circle, Dog)
+	return new Circle{7}, Dog{name = "two"}
+;
+greet :: proc(n: Named) => println("hi", n.Name())
+top: Shape = new Circle{9}
+unset: Shape
+Main :: proc()
+	shapes := [*]Shape{new Circle{1}, new Rectangle{2, 3}, new Circle{2}}
+	for s in shapes do println(s.Name(), s.Area())
+	println("biggest:", biggest(shapes).Area())
+	for s in shapes do s.Scale(2)
+	for s in shapes do println(s)
+	println(shapes, len(shapes))
+
+	c := new Circle{1}
+	s: Shape = c
+	s.Scale(3)
+	println(c.radius, s, s == nil, unset == nil, unset)
+	t := s
+	println(t == s, t == shapes[0], t != nil)
+	s = new Rectangle{1, 2}
+	s = nil
+	println(s, pick(true), pick(false), make(), top)
+
+	d := Dog{name = "rex"}
+	n: Named = d
+	append(&d.toys, "ball")
+	d.name = "changed"
+	println(n.Name(), d.Name(), n)
+	greet(d)
+	greet(c)
+	greet(Dog{name = "lit"})
+	greet(Puppy(d))
+	n = c
+	println(n.Name())
+	n = zero
+
+	scene := Scene{shape = c, title = d}
+	scene.all["a"] = c
+	scene.all["b"] = new Rectangle{3, 3}
+	scene.all["a"].Scale(2)
+	println(scene, c.radius)
+	scene.shape.Scale(0.5)
+	scene2 := scene
+	scene2.shape.Scale(10)
+	println(scene.shape, scene2.shape == scene.shape, $"{scene.shape}", scene == scene2)
+	append(&shapes, new Circle{4})
+	append(&shapes, c)
+	shapes[0] = c
+	println(shapes[0].Area(), shapes[3].Name())
+	arr: [2]Shape
+	arr[1] = c
+	println(arr)
+	s, n = both()
+	println(s, n.Name())
+	p := new Scene{}
+	p.shape = s
+	println(p.shape.Name(), p)
+	fallback := scene.all["zz"] or_else new Circle{8}
+	println(fallback)
+	count := 1
+	taker: taker = new Counter{}
+	total, big := taker.Take(&count, "abc", [3]int{1, 2, 3})
+	taker.Take(&count, "de", [3]int{})
+	println(count, total, big, taker)
+;
+taker :: interface
+	Take :: proc(n: &int, s: string, more: [3]int) -> (sum: int, big: bool)
+	size :: func -> int
+;
+Counter :: struct
+	calls: int
+;
+Counter.Take :: proc(n: &int, text: string, others: [3]int) -> (int, bool)
+	self.calls += self.size()
+	n += len(text)
+	return n + others[2], n > 3
+;
+Counter.size :: func => 1
+`}}, `circle 3.14
+rectangle 6
+circle 12.56
+biggest: 12.56
+Circle{radius = 2}
+Rectangle{width = 4, height = 6}
+Circle{radius = 4}
+[Circle{...}, Rectangle{...}, Circle{...}] 3
+3 Circle{radius = 3} false true nil
+true false true
+nil Circle{radius = 5} nil Rectangle{width = 1, height = 1} Circle{radius = 9}
+rex with 0 changed with 1 Dog{name = "rex", toys = []}
+hi changed with 1
+hi circle
+hi lit with 0
+hi puppy
+circle
+Scene{shape = Circle{...}, title = Dog{...}, all = {"a" = Circle{...}, "b" = Rectangle{...}}} 6
+Circle{radius = 30} true Circle{radius = 30} true
+2826 circle
+[nil, Circle{...}]
+Circle{radius = 7} two with 0
+circle ^Scene{shape = Circle{...}, title = nil, all = {}}
+Circle{radius = 8}
+6 7 true Counter{calls = 2}
+`)
+	// In another package, with a method that only its own types can have.
+	GEO :: `Shape :: interface
+	Area :: func -> f64
+;
+Sealed :: interface
+	Area :: func -> f64
+	secret :: func -> int
+;
+Dot :: struct
+	n: int
+;
+Dot.Area :: func -> f64 => 0
+Dot.secret :: func -> int => 4
+Measure :: func(s: Shape) -> f64 => s.Area()
+Unit :: func() -> Shape => Dot{1}
+Open :: func() -> Sealed => new Dot{2}
+Describe :: proc(s: Shape) -> string => $"<{s}>"
+`
+	expect_output(t, {{"main.nido", `import "geo"
+Circle :: struct
+	r: f64
+;
+Circle.Area :: func -> f64 => self.r * FACTOR
+Mine :: struct
+	r: f64
+;
+Mine.Area :: func -> f64 => 1
+Mine.secret :: func -> int => 1
+FACTOR :: compute()
+compute :: proc() -> f64 => 2
+first := geo.Measure(new Circle{5})
+Main :: proc()
+	println(first)
+	s: geo.Shape = Circle{1}
+	println(s, geo.Unit(), geo.Describe(s))
+	o := geo.Open()
+	println(o, o.Area())
+;
+`}, {"geo/g.nido", GEO}}, `10
+Circle{r = 1} geo.Dot{n = 1} <Circle{r = 1}>
+geo.Dot{n = 2} 0
+`)
+	expect_problems(t, {{"main.nido", `import "geo"
+Circle :: struct
+	r: f64
+;
+Circle.Area :: func -> f64 => self.r * FACTOR
+Mine :: struct
+	r: f64
+;
+Mine.Area :: func -> f64 => 1
+Mine.secret :: func -> int => 1
+FACTOR :: compute()
+compute :: proc() -> f64 => 2
+first := geo.Measure(new Circle{5})
+Main :: proc()
+	println(first)
+	s: geo.Shape = Circle{1}
+	println(s, geo.Unit(), geo.Describe(s))
+	o: geo.Sealed = new Mine{}
+	println(o.secret())
+	o = geo.Open()
+	println(o, o.Area())
+;
+`}, {"geo/g.nido", GEO}}, {
+		"/main.nido:18:18: error: expected a `geo.Sealed`, got a `^Mine`: `secret` is private to the package `geo`",
+	})
+	expect_problems(t, {{"main.nido", `Shape :: interface
+	Area  :: func -> f64
+	Scale :: proc(by: f64)
+;
+Sized :: interface
+	Area :: func -> f64
+;
+Taker :: interface
+	Take :: proc(n: &int, s: string) -> (int, bool)
+;
+Empty :: interface
+;
+Twice :: interface
+	A :: func -> int
+	A :: proc()
+;
+Circle :: struct
+	r: f64
+;
+Circle.Area  :: func -> f64 => self.r
+Circle.Scale :: proc(by: f64) => grow(self.r)
+Square :: struct
+	r: f64
+;
+Square.Area :: func -> int => 1
+Square.Take :: proc(n: int, s: string) -> (int, bool)
+	return 1, true
+;
+Loud :: struct
+	r: f64
+;
+Loud.Area :: proc() -> f64 => self.r
+Level :: enum
+	Low
+;
+grow :: proc(r: f64) => println(r)
+total :: func(s: Shape) -> f64
+	s.Scale(2)
+	return s.Area()
+;
+named :: func(a: any) -> int => 1
+keyed: map[Shape]int
+Shape.More :: proc()
+;
+Main :: proc()
+	a: Shape = Circle{1}
+	b: Shape = new Square{1}
+	c: Sized = Square{1}
+	d: Sized = new Loud{1}
+	e: Taker = new Square{}
+	f: Shape = 5
+	g: Shape = Level.Low
+	h: Shape = {1}
+	i: Shape = new {1}
+	j: Shape = new Circle{}
+	j.Nope()
+	j.r = 5
+	k := j.Area
+	j.Scale()
+	j.Scale("x")
+	l: ^Shape
+	m := Shape{}
+	n: Circle = j
+	o: ^Circle = j
+	p: Sized = j
+	q := j < j
+	r: Shape = nil
+	s := nil == j
+	t := [*]Shape{Circle{1}}
+	j = Circle{2}
+	u := Shape
+	j.Area()
+	switch j
+	case 5 do println(1)
+	;
+	v := j == 5
+	for x in j do println(x)
+	w: Shape = new [*]int{1}
+;
+`}}, {
+		"/main.nido:11:1: error: the interface `Empty` has no methods",
+		"/main.nido:15:2: error: `Twice.A` is already declared",
+		"/main.nido:38:2: error: `Shape.Scale` is a `proc`, and a `func` can only call `func`s",
+		"/main.nido:41:18: error: `any` is not supported in this version of Nido",
+		"/main.nido:42:12: error: a `Shape` as the key of a map is not supported in this version of Nido",
+		"/main.nido:43:1: error: expected a struct type before `.More`, got the type `Shape`",
+		"/main.nido:46:13: error: expected a `Shape`, got a `Circle`: `Scale` is a `proc`, so only a `^Circle` fits",
+		"/main.nido:47:13: error: expected a `Shape`, got a `^Square`: its `Area` is a `func() -> int`, not a `func() -> f64`",
+		"/main.nido:48:13: error: expected a `Sized`, got a `Square`: its `Area` is a `func() -> int`, not a `func() -> f64`",
+		"/main.nido:49:13: error: expected a `Sized`, got a `^Loud`: its `Area` is a `proc`, not a `func`",
+		"/main.nido:50:13: error: expected a `Taker`, got a `^Square`: its `Take` is a `proc(int, string) -> (int, bool)`, not a `proc(&int, string) -> (int, bool)`",
+		"/main.nido:51:13: error: expected a `Shape`, got an `int`",
+		"/main.nido:52:13: error: expected a `Shape`, got a `Level`",
+		"/main.nido:53:13: error: expected a `Shape`, got a `{…}` literal",
+		"/main.nido:54:13: error: expected a `Shape`, got `new {…}`",
+		"/main.nido:56:4: error: `Shape` has no method `Nope`",
+		"/main.nido:57:2: error: expected a struct before `.r`, got a `Shape`",
+		"/main.nido:58:9: error: expected a value, got the method `Shape.Area`",
+		"/main.nido:59:10: error: expected 1 argument to `Shape.Scale`, got none",
+		"/main.nido:60:10: error: expected an `f64`, got a `string`",
+		"/main.nido:61:6: error: expected a struct, list, fixed array or map type after `^`, got the type `Shape`",
+		"/main.nido:62:7: error: expected a struct, slice, list, fixed array or map type before `{`, got the type `Shape`",
+		"/main.nido:63:14: error: expected a `Circle`, got a `Shape`",
+		"/main.nido:64:15: error: expected a `^Circle`, got a `Shape`",
+		"/main.nido:65:13: error: expected a `Sized`, got a `Shape`",
+		"/main.nido:66:7: error: expected a number on the left of `<`, got a `Shape`",
+		"/main.nido:69:16: error: expected a `Shape`, got a `Circle`: `Scale` is a `proc`, so only a `^Circle` fits",
+		"/main.nido:70:6: error: expected a `Shape`, got a `Circle`: `Scale` is a `proc`, so only a `^Circle` fits",
+		"/main.nido:71:7: error: expected a value, got the type `Shape`",
+		"/main.nido:72:2: error: `Shape.Area` is a `func`, so its result must be used",
+		"/main.nido:73:9: error: expected a number, a string, a rune, a `bool` or an enum after `switch`, got a `Shape`",
+		"/main.nido:76:12: error: expected a `Shape` on the right of `==`, got an `int`",
+		"/main.nido:77:11: error: expected a range, a string, a slice, a list, a fixed array, a map or the name of an enum after `in`, got a `Shape`",
+		"/main.nido:78:13: error: expected a `Shape`, got a `^[*]int`",
+	})
+	// The methods a call may reach count when the globals are put in order.
+	expect_problems(t, {{"main.nido", `S :: interface
+	Get :: func -> int
+;
+A :: struct
+;
+A.Get :: func -> int => X
+call :: func(s: S) -> int => s.Get()
+X :: call(A{})
+Main :: proc() => println(X)
+`}}, {
+		"/main.nido:8:1: error: initialization cycle: `X` -> `call` -> `S.Get` -> `A.Get` -> `X`",
+	})
+	_, stderr, code, ok := run_files(t, {{"main.nido", "S :: interface\n\tGo :: proc()\n;\nMain :: proc()\n\ts: S\n\ts.Go()\n;\n"}})
+	testing.expectf(t, !ok || code == 2 && strings.contains(stderr, "NullReferenceException"), "exit code %d, stderr: %s", code, stderr)
 }

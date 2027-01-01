@@ -44,6 +44,7 @@ Decl :: union {
 	^Foreign_Decl,
 	^Class_Decl,
 	^Group_Decl,
+	^Interface_Decl,
 }
 
 // decl_pos is where a declaration starts.
@@ -57,6 +58,7 @@ decl_pos :: proc(decl: Decl) -> Pos {
 	case ^Foreign_Decl: return d.pos
 	case ^Class_Decl:   return d.pos
 	case ^Group_Decl:   return d.pos
+	case ^Interface_Decl: return d.pos
 	}
 	return {}
 }
@@ -116,6 +118,14 @@ Struct_Decl :: struct {
 	end:    Pos, // the closing `;`
 }
 
+// Name :: interface, then one method per line, without a body, then `;`
+Interface_Decl :: struct {
+	pos:     Pos, // the name
+	name:    ^Ident,
+	methods: [dynamic]^Proc_Decl,
+	end:     Pos, // the closing `;`
+}
+
 // Name :: enum [type], then one value per line, then `;`
 Enum_Decl :: struct {
 	pos:    Pos, // the name
@@ -152,7 +162,9 @@ Proc_Decl :: struct {
 	body:   ^Block, // nil for an `=>` body
 	arrow:  Expr,   // the expression after `=>`; nil for a block body
 
-	// A member of a .NET type, which has no body: `static proc() = "WriteLine"`.
+	in_interface: ^Interface_Decl, // for a method of an interface, which has no body
+
+	// A member of a .NET type, which has no body either: `static proc() = "WriteLine"`.
 	foreign_block: ^Foreign_Decl, // the block it is in; nil for a proc of Nido's
 	is_static:     bool,          // it belongs to the type, not to its values
 	is_new:        bool,          // a constructor

@@ -211,7 +211,7 @@ parse_source_file :: proc(p: ^Parser) -> ^ast.File {
 
 // --- Declarations -----------------------------------------------------------
 
-// TopLevelDecl = ProcDecl | StructDecl | EnumDecl | AliasDecl | VarDecl | ForeignDecl .
+// TopLevelDecl = ProcDecl | StructDecl | EnumDecl | InterfaceDecl | AliasDecl | VarDecl | ForeignDecl .
 // Returns nil after reporting an error.
 parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 	#partial switch p.tok.kind {
@@ -262,6 +262,12 @@ parse_top_level_decl :: proc(p: ^Parser) -> ast.Decl {
 			}
 			if peek_kind(p, 2) == .Struct {
 				if d := parse_struct_decl(p); d != nil {
+					return d
+				}
+				return nil
+			}
+			if peek_kind(p, 2) == .Interface {
+				if d := parse_interface_decl(p); d != nil {
 					return d
 				}
 				return nil
@@ -899,6 +905,60 @@ parse_struct_decl :: proc(p: ^Parser) -> ^ast.Struct_Decl {
 	d.end = p.tok.pos
 	next(p) // ;
 	return d
+}
+
+// InterfaceDecl = identifier "::" "interface" NL { MethodHeader NL } ";" .
+// MethodHeader  = identifier "::" ( "proc" | "func" ) [ Signature ] [ "->" Results ] .
+// Returns nil after reporting an error in the header. A broken method is reported
+// and skipped, and the rest of the interface still parses.
+parse_interface_decl :: proc(p: ^Parser) -> ^ast.Interface_Decl {
+	d := new_node(p, ast.Interface_Decl)
+	d.pos = p.tok.pos
+	d.name = parse_ident(p)
+	next(p) // ::
+	next(p) // interface
+	if p.tok.kind != .Newline {
+		error_here(p, fmt.aprintf("expected a new line after `interface`, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	d.methods = make([dynamic]^ast.Proc_Decl, p.allocator)
+	skip_newlines(p)
+	for p.tok.kind != .Semicolon && p.tok.kind != .EOF {
+		if m := parse_method_header(p, d); m != nil {
+			append(&d.methods, m)
+			expect_line_end(p, "the method", in_block = true)
+		} else {
+			skip_statement(p)
+		}
+	}
+	if p.tok.kind != .Semicolon {
+		error_here(p, fmt.aprintf("expected `;` to close the interface `%s` from line %d, got %s", d.name.name, d.pos.line, describe(p, p.tok), allocator = p.allocator))
+		return d
+	}
+	d.end = p.tok.pos
+	next(p) // ;
+	return d
+}
+
+parse_method_header :: proc(p: ^Parser, d: ^ast.Interface_Decl) -> ^ast.Proc_Decl {
+	if p.tok.kind != .Ident {
+		error_here(p, fmt.aprintf("expected the name of a method, got %s", describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	m := new_node(p, ast.Proc_Decl)
+	m.pos, m.in_interface, m.receiver = p.tok.pos, d, d.name
+	m.name = parse_ident(p)
+	if !expect(p, .Double_Colon, fmt.aprintf("`::` after `%s`", m.name.name, allocator = p.allocator)) {
+		return nil
+	}
+	if p.tok.kind != .Proc && p.tok.kind != .Func {
+		error_here(p, fmt.aprintf("expected `proc` or `func` after `%s ::`, got %s", m.name.name, describe(p, p.tok), allocator = p.allocator))
+		return nil
+	}
+	if parse_signature(p, m) == .Failed {
+		return nil
+	}
+	return m
 }
 
 // EnumDecl  = identifier "::" "enum" [ Type ] NL { EnumValue NL } ";" .

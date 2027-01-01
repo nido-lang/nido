@@ -41,6 +41,7 @@ Type_Kind :: enum u8 {
 	Zero, // `zero` before its surroundings give it a type; it has none of its own
 	Tuple, // the results of a proc with several, such as `(int, string)`
 	Struct,
+	Interface, // what has certain methods; its value is a box, or nil
 	Class,   // a .NET class, whose values are always a `^T`
 	Pointer, // `^T`, a reference to a `T` in a box on the heap
 	Slice,   // `[]T`, a view of some elements
@@ -74,6 +75,7 @@ Type :: struct {
 	cyclic:  bool,
 	fields_state: enum u8 {Unknown, Working_Out, Known}, // see know_fields, and know_values for an enum
 
+	interface_decl: ^ast.Interface_Decl,
 	class_decl: ^ast.Class_Decl, // a .NET class's; nil for the members of a built-in type
 	properties: [dynamic]Property, // a .NET class's
 	constants: map[string]^Entity, // and its constants
@@ -500,6 +502,8 @@ resolve_name :: proc(c: ^Checker, e: ast.Expr) -> (entity: ^Entity, is_name: boo
 			c.info.uses[n] = entity
 		case n.name == "self":
 			error_at(c, n.pos, "`self` can only be used inside a method")
+		case n.name == "any":
+			error_at(c, n.pos, "`any` is not supported in this version of Nido")
 		case:
 			errorf(c, n.pos, "`%s` is not declared", n.name)
 		}
@@ -606,6 +610,12 @@ Info :: struct {
 	structs: [dynamic]^Type,                     // every struct type, by package, in the order declared, distinct structs last
 	distincts: [dynamic]^Type,                   // every distinct number and string type
 	enums: [dynamic]^Type,                       // every enum, by package, in the order declared
+	interfaces: [dynamic]^Type, // every interface
+	// The interfaces that a struct's `^T` fits, in the whole program.
+	implements: map[^Type][dynamic]^Type,
+	// For a value that goes into an interface, whose type is then the interface: the
+	// type it has itself.
+	boxed: map[rawptr]^Type,
 	classes: [dynamic]^Type, // the .NET classes that bindings declare
 	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
 	group_names: map[^ast.Proc_Decl]string, // the .NET name of a proc in a binding that gets it from its group
@@ -779,6 +789,9 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	info.distincts = make([dynamic]^Type, allocator)
 	info.enums = make([dynamic]^Type, allocator)
 	info.classes = make([dynamic]^Type, allocator)
+	info.interfaces = make([dynamic]^Type, allocator)
+	info.implements = make(map[^Type][dynamic]^Type, allocator)
+	info.boxed = make(map[rawptr]^Type, allocator)
 	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
 	info.group_names = make(map[^ast.Proc_Decl]string, allocator)
 	info.globals = make([dynamic]^Entity, allocator)
@@ -876,6 +889,18 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 			}
 		}
 	}
+	if len(errors) == 0 {
+		for s in info.structs {
+			for i in info.interfaces {
+				if why_not_fits(&c, s, i, by_reference = true) == "" {
+					if s not_in info.implements {
+						info.implements[s] = make([dynamic]^Type, allocator)
+					}
+					append(&info.implements[s], i)
+				}
+			}
+		}
+	}
 	// Only in a program without errors, where every use has been seen.
 	if len(errors) == 0 {
 		for e in c.can_be_unused {
@@ -897,7 +922,7 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 	clear(&c.global_decls)
 	clear(&c.distinct_structs)
 	c.methods_known = false
-	first_struct, first_distinct, first_enum := len(info.structs), len(info.distincts), len(info.enums)
+	first_struct, first_distinct, first_enum, first_interface := len(info.structs), len(info.distincts), len(info.enums), len(info.interfaces)
 
 	decls := make([dynamic]ast.Decl, c.allocator)
 	for file in pkg.files {
@@ -976,6 +1001,11 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 			check_group(c, d)
 		}
 	}
+	for t in info.interfaces[first_interface:] {
+		for m in t.methods {
+			know_signature(c, m)
+		}
+	}
 	if pkg.path == "" {
 		check_main(c)
 	}
@@ -999,7 +1029,7 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 	order_globals(c)
 
 	if pkg.path != "" {
-		name_with_package(c, info.structs[first_struct:], info.distincts[first_distinct:], info.enums[first_enum:])
+		name_with_package(c, info.structs[first_struct:], info.distincts[first_distinct:], info.enums[first_enum:], info.interfaces[first_interface:])
 	}
 }
 
@@ -1025,9 +1055,9 @@ check_main :: proc(c: ^Checker) {
 // name_with_package puts the package's name before its types' names, now that
 // it is checked and only other packages' messages will show them:
 // `combat.Player`. The types made from them are named again to match.
-name_with_package :: proc(c: ^Checker, structs, distincts, enums: []^Type) {
+name_with_package :: proc(c: ^Checker, structs, distincts, enums, interfaces: []^Type) {
 	name := package_name(c, c.pkg)
-	for list in ([][]^Type{structs, distincts, enums}) {
+	for list in ([][]^Type{structs, distincts, enums, interfaces}) {
 		for t in list {
 			t.name = strings.concatenate({name, ".", t.declared}, c.allocator)
 		}
@@ -1210,6 +1240,31 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 			e.pkg = c.pkg
 			if declare(c, c.package_scope, e) {
 				append(&c.info.structs, t)
+				check_compiled_name(c, e)
+			}
+		case ^ast.Interface_Decl:
+			t := new(Type, c.allocator)
+			t.kind = .Interface
+			t.name = d.name.name
+			t.declared = t.name
+			t.pos = d.pos
+			t.interface_decl = d
+			t.methods = make([dynamic]^ast.Proc_Decl, c.allocator)
+			for m in d.methods {
+				if find_method(t, m.name.name) != nil {
+					errorf(c, m.name.pos, "`%s.%s` is already declared", t.name, m.name.name)
+					continue
+				}
+				append(&t.methods, m)
+				c.info.receivers[m] = t
+			}
+			if len(d.methods) == 0 {
+				errorf(c, d.pos, "the interface `%s` has no methods", t.name)
+			}
+			e := new_entity(c, .Type, d.name.name, d.pos, t)
+			e.pkg = c.pkg
+			if declare(c, c.package_scope, e) {
+				append(&c.info.interfaces, t)
 				check_compiled_name(c, e)
 			}
 		case ^ast.Enum_Decl:
@@ -1871,7 +1926,8 @@ add_use :: proc(c: ^Checker, use: Node_Use) {
 	case ^ast.Proc_Decl: pos = n.pos
 	case ^ast.Var_Decl:  pos = n.pos
 	}
-	if package_of(c.info, pos) != c.pkg {
+	m, is_proc := use.node.(^ast.Proc_Decl)
+	if package_of(c.info, pos) != c.pkg && !(is_proc && m.in_interface != nil) {
 		return
 	}
 	user: Node
@@ -1902,10 +1958,10 @@ check_func_reads :: proc(c: ^Checker, name: ast.Expr, e: ^Entity) -> bool {
 	return true
 }
 
-// holds_reference reports whether a type is a `^T`, or a struct with one in
+// holds_reference reports whether a type is a `^T` or an interface, or a struct with one in
 // it at any depth.
 holds_reference :: proc(t: ^Type) -> bool {
-	return contains(t, {.Pointer, .Slice})
+	return contains(t, {.Pointer, .Slice, .Interface})
 }
 
 // order_globals works out the order to set the globals up in, so each one
@@ -1921,6 +1977,21 @@ order_globals :: proc(c: ^Checker) {
 		entity: ^Entity, // the global
 	}
 	State :: enum u8 {Unvisited, Visiting, Done}
+
+	// A call through an interface may reach the method of any type that fits it.
+	for i in c.info.interfaces {
+		for s in c.info.structs {
+			if package_of(c.info, s.pos) != c.pkg || why_not_fits(c, s, i, by_reference = true) != "" {
+				continue
+			}
+			for m in i.methods {
+				if m not_in c.node_uses {
+					c.node_uses[m] = make([dynamic]Node_Use, c.allocator)
+				}
+				append(&c.node_uses[m], Node_Use{node = find_method(s, m.name.name)})
+			}
+		}
+	}
 
 	// Every global is searched for on its own, through the procs: what one
 	// search has seen says nothing about another when procs call each other.
@@ -3196,6 +3267,9 @@ check_key_type :: proc(c: ^Checker, t: ^Type, pos: lexer.Pos) -> bool {
 		return false
 	case !c.methods_known:
 		append(&c.keys, Type_Made{t, pos})
+	case contains(t, {.Interface}):
+		errorf(c, pos, "%s as the key of a map is not supported in this version of Nido", a_type(c, t))
+		return false
 	case contains(t, {.Slice}):
 		errorf(c, pos, "%s can't be the key of a map: %s", a_type(c, t), describe_slice_inside(c, t))
 		return false
@@ -3318,7 +3392,7 @@ size_of :: proc(t: ^Type) -> (size, align: int) {
 	#partial switch t.kind {
 	case .Bool:             return 1, 1
 	case .Rune:             return 4, 4
-	case .String, .Pointer, .Map: return 8, 8
+	case .String, .Pointer, .Map, .Interface: return 8, 8
 	case .Slice, .List:     return 16, 8
 	case .Array:
 		size, align = size_of(t.elem)
@@ -3455,10 +3529,109 @@ assign_to :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 		return target
 	}
 	if !identical(vt, target) {
+		if target.kind == .Interface {
+			return assign_to_interface(c, e, vt, target)
+		}
 		errorf(c, ast.expr_pos(e), "expected %s, got %s", a_type(c, target), a_type(c, vt))
 		return t_invalid
 	}
 	return target
+}
+
+// assign_to_interface checks that a value of type `vt` fits an interface, and notes
+// that it goes into one.
+assign_to_interface :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
+	by_reference := vt.kind == .Pointer
+	s := vt.elem if by_reference else vt
+	if s.kind != .Struct {
+		errorf(c, ast.expr_pos(e), "expected %s, got %s", a_type(c, target), a_type(c, vt))
+		return t_invalid
+	}
+	if why := why_not_fits(c, s, target, by_reference); why != "" {
+		errorf(c, ast.expr_pos(e), "expected %s, got %s: %s", a_type(c, target), a_type(c, vt), why)
+		return t_invalid
+	}
+	key := expr_key(e)
+	if t := c.info.types[key]; t != nil && t.kind == .Tuple {
+		return target // one of several results, which the emitter takes apart
+	}
+	c.info.boxed[key] = vt
+	c.info.types[key] = target
+	return target
+}
+
+// why_not_fits says why a struct doesn't fit an interface: the first method that
+// isn't as it must be. It is "" for one that fits. A plain struct goes in as a copy,
+// so it fits only if no method can change it.
+why_not_fits :: proc(c: ^Checker, s, i: ^Type, by_reference: bool) -> string {
+	pkg := package_of(c.info, i.pos)
+	for wanted in i.methods {
+		name := wanted.name.name
+		m := find_method(s, name)
+		if m == nil {
+			return fmt.aprintf("it has no method `%s`", name, allocator = c.allocator)
+		}
+		if !is_public(name) && package_of(c.info, m.pos) != pkg {
+			return fmt.aprintf("`%s` is private to the package `%s`", name, package_name(c, pkg), allocator = c.allocator)
+		}
+		if wanted.is_func && !m.is_func {
+			return fmt.aprintf("its `%s` is a `proc`, not a `func`", name, allocator = c.allocator)
+		}
+		if !same_signature(c, m, wanted) {
+			return fmt.aprintf("its `%s` is a `%s`, not a `%s`", name, signature_text(c, m), signature_text(c, wanted), allocator = c.allocator)
+		}
+	}
+	if !by_reference {
+		for wanted in i.methods {
+			if !wanted.is_func {
+				return fmt.aprintf("`%s` is a `proc`, so only a `^%s` fits", wanted.name.name, s.name, allocator = c.allocator)
+			}
+		}
+	}
+	return ""
+}
+
+// signature_of returns a method's parameters and result, which may not be worked out
+// yet in its own package.
+signature_of :: proc(c: ^Checker, m: ^ast.Proc_Decl) -> (params: [dynamic]^Entity, result: ^Type) {
+	if package_of(c.info, m.pos) == c.pkg {
+		know_signature(c, m)
+	}
+	return c.info.params[m], result_of(c, m)
+}
+
+same_signature :: proc(c: ^Checker, a, b: ^ast.Proc_Decl) -> bool {
+	a_params, a_result := signature_of(c, a)
+	b_params, b_result := signature_of(c, b)
+	if len(a_params) != len(b_params) || (a_result == nil) != (b_result == nil) {
+		return false
+	}
+	for p, i in a_params {
+		if p.by_ref != b_params[i].by_ref || !identical(p.type, b_params[i].type) {
+			return false
+		}
+	}
+	return a_result == nil || identical(a_result, b_result)
+}
+
+// signature_text writes a method's type: `func(f64) -> string`.
+signature_text :: proc(c: ^Checker, m: ^ast.Proc_Decl) -> string {
+	params, result := signature_of(c, m)
+	b := strings.builder_make(c.allocator)
+	strings.write_string(&b, "func(" if m.is_func else "proc(")
+	for p, i in params {
+		if i > 0 {
+			strings.write_string(&b, ", ")
+		}
+		strings.write_string(&b, "&" if p.by_ref else "")
+		strings.write_string(&b, p.type.name)
+	}
+	strings.write_byte(&b, ')')
+	if result != nil {
+		strings.write_string(&b, " -> ")
+		strings.write_string(&b, result.name)
+	}
+	return strings.to_string(b)
 }
 
 // fits_string_constant reports whether a value is a string constant that
@@ -4490,6 +4663,9 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 	if t.kind == .Pointer && t.elem.kind == .Struct {
 		t = t.elem // a method is called through a reference
 	}
+	if t.kind == .Interface {
+		return check_interface_call(c, call, callee, t)
+	}
 	name := callee.field.name
 	if t.kind != .Struct && t.kind != .Enum && t.original == nil {
 		errorf(c, ast.expr_pos(callee.expr), "expected a struct before `.%s`, got %s", name, a_type(c, t))
@@ -4536,6 +4712,26 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 			errorf(c, callee.pos, "the `proc` method `%s` can only be called on a variable", name)
 			return false
 		}
+	}
+	c.info.calls[call] = m
+	add_use(c, {node = m})
+	return check_arguments(c, call, m)
+}
+
+// check_interface_call checks `shape.Area()`, a call to whichever type is inside.
+check_interface_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr, t: ^Type) -> bool {
+	name := callee.field
+	m := find_method(t, name.name)
+	switch {
+	case m == nil:
+		errorf(c, name.pos, "`%s` has no method `%s`", t.name, name.name)
+		return false
+	case is_private_here(c, name.name, m.pos):
+		report_private(c, name.pos, name.name, package_of(c.info, m.pos))
+		return false
+	case in_func(c) && !m.is_func:
+		errorf(c, callee.pos, "`%s` is a `proc`, and a `func` can only call `func`s", proc_name(c, m))
+		return false
 	}
 	c.info.calls[call] = m
 	add_use(c, {node = m})
@@ -5122,7 +5318,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 		case to.kind == .Zero || is_untyped(to):
 			error_at(c, ast.expr_pos(e), NIL_HAS_NO_TYPE)
 			return t_invalid
-		case to.kind != .Pointer:
+		case to.kind != .Pointer && to.kind != .Interface:
 			errorf(c, ast.expr_pos(e), "expected %s%s, got `nil`", a_type(c, to), place)
 			return t_invalid
 		}
@@ -5136,7 +5332,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 	case .Zero:
 		report_no_type(c, e)
 		return t_invalid
-	case .Struct, .Pointer, .Slice, .List, .Array, .Map:
+	case .Struct, .Pointer, .Slice, .List, .Array, .Map, .Interface:
 		// Not a constant: the emitter makes a zeroed value, or a null
 		// reference.
 		c.info.types[key] = to
@@ -5729,6 +5925,10 @@ check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 				return check_property(c, n, p, t.elem, on_type = false)
 			}
 			errorf(c, n.field.pos, "`%s` has no member `%s`" if find_method(t.elem, n.field.name) == nil && t.elem.groups[n.field.name] == nil else "expected a value, got the proc `%s.%s`", t.elem.name, n.field.name)
+			return t_invalid
+		}
+		if t.kind == .Interface && find_method(t, n.field.name) != nil {
+			errorf(c, n.field.pos, "expected a value, got the method `%s.%s`", t.name, n.field.name)
 			return t_invalid
 		}
 		errorf(c, ast.expr_pos(n.expr), "expected a struct before `.%s`, got %s", n.field.name, a_type(c, t))

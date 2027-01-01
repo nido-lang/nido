@@ -283,11 +283,13 @@ The optional identifier is an alias (`import netutils "net/utils"`). The string 
 ### Declarations
 
 ```
-TopLevelDecl = ProcDecl | StructDecl | EnumDecl | AliasDecl | VarDecl | ForeignDecl .
+TopLevelDecl = ProcDecl | StructDecl | EnumDecl | InterfaceDecl | AliasDecl | VarDecl | ForeignDecl .
 ProcDecl     = [ identifier "." ] identifier "::" ( "proc" | "func" ) [ Signature ] [ "->" Results ] ( Block | "=>" Expr ) .
 Results      = Type | "(" Type { "," Type } [ "," ] ")"
              | "(" ParamGroup { "," ParamGroup } [ "," ] ")" .
 Signature    = "(" [ ParamGroup { "," ParamGroup } [ "," ] ] ")" .
+InterfaceDecl = identifier "::" "interface" NL { MethodHeader NL } ";" .
+MethodHeader = identifier "::" ( "proc" | "func" ) [ Signature ] [ "->" Results ] .
 ForeignDecl  = "foreign" string_lit NL { ( ClassDecl | EnumDecl | MemberDecl | GroupDecl | ConstantDecl ) NL } ";" .
 ClassDecl    = identifier "::" "class" ( ";" | NL { PropertyGroup NL } ";" ) .
 PropertyGroup = identifier { "," identifier } ":" [ "static" ] [ "readonly" ] Type .
@@ -411,7 +413,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup) and `x.(T)`.
+- **Milestone 9a, interfaces** (declaring them is done): type switches (`switch v in x`, also with a setup) and `x.(T)`.
 - **Milestone 9b, errors:** `or_return`, `or_else` after a call, `try` and `defer`, and `u8"…"` strings.
 - **Milestone 9c, nicer calls and text:** variadic parameters (`..args`), default values (`limit: int = 0`), named arguments (`limit = 2`) and options for values in strings (`{price:.2}`).
 - **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`) in ordinary code.

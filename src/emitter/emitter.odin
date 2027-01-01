@@ -173,6 +173,12 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 				strings.write_byte(&e.b, '\n')
 			}
 		}
+		for t in info.interfaces {
+			if checker.package_of(info, t.pos) == pkg {
+				write_interface(&e, t)
+				strings.write_byte(&e.b, '\n')
+			}
+		}
 		for t in info.enums {
 			if checker.package_of(info, t.pos) == pkg {
 				write_enum(&e, t)
@@ -469,6 +475,43 @@ global_ref :: proc(e: ^Emitter, g: ^checker.Entity) -> string {
 	return fmt.aprintf("%s %s::'%s'", il_type(e, g.type), class_name(e, g.pkg), g.name, allocator = e.allocator)
 }
 
+// write_interface writes an interface as one of .NET's.
+write_interface :: proc(e: ^Emitter, t: ^checker.Type) {
+	fmt.sbprintf(&e.b, ".class interface %s abstract auto ansi %s\n{{\n", "public" if is_public(t.declared) else "private", type_name(e, t))
+	for m in t.methods {
+		result := e.info.results[m]
+		fmt.sbprintf(&e.b, "  .method public hidebysig newslot abstract virtual instance %s '%s'(", il_type(e, result) if result != nil else "void", m.name.name)
+		for param, i in e.info.params[m] {
+			fmt.sbprintf(&e.b, "%s%s '%s'", ", " if i > 0 else "", param_type(e, param), param.name)
+		}
+		strings.write_string(&e.b, ") cil managed\n  {\n  }\n")
+	}
+	strings.write_string(&e.b, "}\n")
+}
+
+// interface_method names an interface's method, as a call does:
+// `float64 'Hello'.'Shape'::'Area'()`.
+interface_method :: proc(e: ^Emitter, m: ^ast.Proc_Decl) -> string {
+	b := strings.builder_make(e.allocator)
+	result := e.info.results[m]
+	fmt.sbprintf(&b, "%s %s::'%s'(", il_type(e, result) if result != nil else "void", type_name(e, e.info.receivers[m]), m.name.name)
+	for param, i in e.info.params[m] {
+		fmt.sbprintf(&b, "%s%s", ", " if i > 0 else "", param_type(e, param))
+	}
+	strings.write_byte(&b, ')')
+	return strings.to_string(b)
+}
+
+// write_into_interface puts the value on the stack, of type `from`, into an interface:
+// a `^T` is its box already, and a plain struct is copied to a new one.
+write_into_interface :: proc(e: ^Emitter, from, to: ^checker.Type) {
+	if from.kind == .Pointer {
+		opf(e, 0, "castclass %s", type_name(e, to))
+	} else {
+		opf(e, 0, "box %s", il_type(e, from))
+	}
+}
+
 // write_struct writes a struct as a .NET value type in its package's
 // namespace: `Date` in the root of the program `Bank` is `Bank.Date`. Public names are
 // `public`, and the rest are internal to the assembly. A struct with no
@@ -476,7 +519,12 @@ global_ref :: proc(e: ^Emitter, g: ^checker.Entity) -> string {
 write_struct :: proc(e: ^Emitter, t: ^checker.Type) {
 	fmt.sbprintf(&e.b, ".class %s sequential ansi sealed beforefieldinit ", "public" if is_public(t.declared) else "private")
 	strings.write_string(&e.b, type_name(e, t))
-	strings.write_string(&e.b, "\n  extends [System.Runtime]System.ValueType\n{\n")
+	strings.write_string(&e.b, "\n  extends [System.Runtime]System.ValueType\n")
+	fits := e.info.implements[t] // a copy: looping over a missing key would crash
+	for i, n in fits {
+		fmt.sbprintf(&e.b, "%s%s", "  implements " if n == 0 else ", ", type_name(e, i))
+	}
+	strings.write_string(&e.b, "\n{\n" if len(fits) > 0 else "{\n")
 	if len(t.fields) == 0 {
 		strings.write_string(&e.b, "  .pack 0\n  .size 1\n")
 	}
@@ -634,6 +682,19 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	result := e.info.results[d]
 	receiver := e.info.receivers[d]
 	of_enum := receiver != nil && receiver.kind == .Enum
+	// A method that an interface needs is found through it, by the `.override` below.
+	overrides := strings.builder_make(e.allocator)
+	if receiver != nil {
+		fits := e.info.implements[receiver]
+		for i in fits {
+			if checker.find_method(i, name) != nil {
+				fmt.sbprintf(&overrides, "    .override %s::'%s'\n", type_name(e, i), name)
+			}
+		}
+	}
+	if strings.builder_len(overrides) > 0 {
+		strings.write_string(&e.b, " hidebysig newslot virtual final")
+	}
 	strings.write_string(&e.b, " instance " if receiver != nil && !of_enum else " static ")
 	strings.write_string(&e.b, il_type(e, result) if result != nil else "void")
 	strings.write_byte(&e.b, ' ')
@@ -653,6 +714,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 		write_name(e, param.name)
 	}
 	strings.write_string(&e.b, ") cil managed\n  {\n")
+	strings.write_string(&e.b, strings.to_string(overrides))
 	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
 	all_locals := make([dynamic]Temp, e.allocator)
 	for local in locals {
@@ -780,6 +842,7 @@ il_kind_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	case .Map:
 		e.maps = true
 		return fmt.aprintf("class '__Map'<%s, %s>", key_il(e, t), il_type(e, t.elem), allocator = e.allocator)
+	case .Interface: return fmt.aprintf("class %s", type_name(e, t), allocator = e.allocator)
 	case .Pointer:
 		if t.elem.kind == .Class {
 			return fmt.aprintf("class %s", dotnet_type(e, t.elem.class_decl.foreign_block, t.elem), allocator = e.allocator)
@@ -1245,6 +1308,17 @@ target_of :: proc(e: ^Emitter, target: ast.Expr) -> Target {
 	return nil // `_`
 }
 
+// target_type is the type of the place an assignment stores to.
+target_type :: proc(e: ^Emitter, target: Target) -> ^checker.Type {
+	switch t in target {
+	case ^checker.Entity:    return t.type
+	case ^ast.Selector_Expr: return checker.type_of(e.info, t)
+	case ^ast.Deref_Expr:    return checker.type_of(e.info, t)
+	case ^ast.Index_Expr:    return checker.type_of(e.info, t)
+	}
+	return nil
+}
+
 // store_begin pushes what a store needs beneath the value: for a field, the
 // address of its struct, and for `p^` the address inside the box.
 store_begin :: proc(e: ^Emitter, target: Target) {
@@ -1509,6 +1583,9 @@ write_unpack :: proc(e: ^Emitter, d: ^ast.Proc_Decl, t: ^checker.Type, targets: 
 			part, index = tuple_rest(e, part), index - MAX_TUPLE
 		}
 		opf(e, 0, "ldfld !%d %s::Item%d", index, tuple_type(e, part), index + 1)
+		if to := target_type(e, target); to.kind == .Interface && to != t.elems[i] {
+			write_into_interface(e, t.elems[i], to)
+		}
 		store_end(e, target)
 	}
 }
@@ -1815,6 +1892,13 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	case ^ast.Proc_Decl:
 		if target.foreign_block != nil {
 			write_foreign_call(e, call, target)
+			return
+		}
+		if target.in_interface != nil {
+			write_expr(e, call.callee.(^ast.Selector_Expr).expr)
+			write_args(e, call)
+			params, result := e.info.params[target], e.info.results[target]
+			opf(e, (1 if result != nil else 0) - len(params) - 1, "callvirt instance %s", interface_method(e, target))
 			return
 		}
 		if target.receiver != nil {
@@ -2352,6 +2436,15 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 			write_all(e, t)
 		}
 		opf(e, 0, "call %s", generated_name(e, {.Text, slice_type(e, t.elem)}))
+	case .Interface:
+		if !inside {
+			for s in e.info.structs {
+				if fits(e, s, t) {
+					e.texts[s] = true
+				}
+			}
+		}
+		opf(e, 0, "call %s", generated_name(e, {.Short_Text if inside else .Text, t}))
 	case .Array, .Map:
 		e.texts[t] = true
 		opf(e, 0, "call %s", generated_name(e, {.Text, t}))
@@ -2452,6 +2545,14 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		opf(e, +1, "ldloc %d", temp)
 		return
 	}
+	if from := e.info.boxed[checker.expr_key(expr)]; from != nil && t.kind == .Interface {
+		// Written as the type it has itself, and then put in the interface.
+		e.info.types[checker.expr_key(expr)] = from
+		write_owned(e, expr)
+		e.info.types[checker.expr_key(expr)] = t
+		write_into_interface(e, from, t)
+		return
+	}
 	if value, is_constant := checker.value_of(e.info, expr); is_constant {
 		write_constant(e, value, t)
 		return
@@ -2474,7 +2575,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 	#partial switch n in expr {
 	case ^ast.Basic_Lit:
 		// `zero` or `nil` for a `^T` is a null reference, and so is an empty map.
-		if t.kind == .Pointer || t.kind == .Map {
+		if t.kind == .Pointer || t.kind == .Map || t.kind == .Interface {
 			op(e, "ldnull", +1)
 			return
 		}
@@ -3335,7 +3436,7 @@ write_zero :: proc(e: ^Emitter, t: ^checker.Type) {
 	case .Enum:                write_zero(e, t.elem)
 	case .F32:                 op(e, "ldc.r4 0.0", +1)
 	case .F64:                 op(e, "ldc.r8 0.0", +1)
-	case .String, .Pointer, .Map: op(e, "ldnull", +1)
+	case .String, .Pointer, .Map, .Interface: op(e, "ldnull", +1)
 	case .Rune:
 		op(e, "ldc.i4 0", +1)
 		op(e, NEW_RUNE, 0)
@@ -4739,6 +4840,7 @@ MAP :: `.class private auto ansi sealed beforefieldinit '__Map'<K, V>
 Generated :: struct {
 	kind: enum u8 {
 		Copy, Equal, Text, Ref_Text,
+		Short_Text, // an interface's inside another value: only the type of what it holds
 		Value_Of, // `m[k]`: the address of a key's value
 		Look_Up,  // `a, ok := m[k]`
 		Hash,     // a number for a key, the same for all that are equal
@@ -4764,6 +4866,8 @@ generated_name :: proc(e: ^Emitter, g: Generated) -> string {
 	#partial switch g.kind {
 	case .Text:
 		return fmt.aprintf("string '%s'::'__text_%d'(%s)", e.name, index, ty, allocator = e.allocator)
+	case .Short_Text:
+		return fmt.aprintf("string '%s'::'__short_text_%d'(%s)", e.name, index, ty, allocator = e.allocator)
 	case .Ref_Text:
 		return fmt.aprintf("string '%s'::'__text_ref_%d'(object)", e.name, index, allocator = e.allocator)
 	case .Value_Of:
@@ -4929,6 +5033,36 @@ end_each_place :: proc(e: ^Emitter, t: ^checker.Type, loop: Place_Loop) {
 	op(e, "ldarg 0", +1)
 	opf(e, 0, "ldfld int32 %s::'used'", il_type(e, t))
 	opf(e, -2, "blt L%d", loop.again)
+}
+
+// fits reports whether a struct's `^T` fits an interface.
+fits :: proc(e: ^Emitter, s, i: ^checker.Type) -> bool {
+	all := e.info.implements[s]
+	return slice.contains(all[:], i)
+}
+
+// write_interface_text writes the body of an interface's printing method: what is
+// inside, found by trying each type that fits, or only its type if `short`.
+write_interface_text :: proc(e: ^Emitter, t: ^checker.Type, short: bool) {
+	for s in e.info.structs {
+		if !fits(e, s, t) {
+			continue
+		}
+		next := new_label(e)
+		op(e, "ldarg 0", +1)
+		opf(e, 0, "isinst %s", il_type(e, s))
+		opf(e, -1, "brfalse L%d", next)
+		if short {
+			opf(e, +1, "ldstr %s", il_string_literal(strings.concatenate({printed_name(e, s), "{...}"}, e.allocator), e.allocator))
+		} else {
+			op(e, "ldarg 0", +1)
+			opf(e, 0, "unbox.any %s", il_type(e, s))
+			write_text(e, s)
+		}
+		op(e, "ret", -1)
+		write_label(e, next)
+	}
+	op(e, `ldstr "nil"`, +1)
 }
 
 // write_map_text writes the body of a map's printing method:
@@ -5306,6 +5440,8 @@ write_generated :: proc(e: ^Emitter) {
 		e.last = ""
 		locals := ""
 		switch {
+		case (g.kind == .Text || g.kind == .Short_Text) && g.type.kind == .Interface:
+			write_interface_text(e, g.type, short = g.kind == .Short_Text)
 		case g.kind == .Text && g.type.kind == .Map:
 			locals = "int32, class [System.Runtime]System.Text.StringBuilder, string"
 			write_map_text(e, g.type)
@@ -5547,6 +5683,8 @@ write_generated :: proc(e: ^Emitter) {
 		#partial switch g.kind {
 		case .Text:
 			fmt.sbprintf(&e.b, "  .method assembly static string '__text_%d'(%s v) cil managed\n  {{\n", i, ty)
+		case .Short_Text:
+			fmt.sbprintf(&e.b, "  .method assembly static string '__short_text_%d'(%s v) cil managed\n  {{\n", i, ty)
 		case .Ref_Text:
 			fmt.sbprintf(&e.b, "  .method assembly static string '__text_ref_%d'(object v) cil managed\n  {{\n", i)
 		case .Value_Of:
