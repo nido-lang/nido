@@ -2374,7 +2374,7 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 		opf(e, 0, "br L%d", done)
 		write_label(e, some)
 		e.stack -= 1 // this path arrives without the "nil"
-		short := "new [...]" if has_elements(t.elem) else "new {...}" if t.elem.kind == .Map else fmt.aprintf("%s%s{{...}}", "" if t.elem.kind == .Class else "new ", printed_name(e, t.elem), allocator = e.allocator)
+		short := "^[...]" if has_elements(t.elem) else "^{...}" if t.elem.kind == .Map else fmt.aprintf("^%s{{...}}", printed_name(e, t.elem), allocator = e.allocator)
 		opf(e, +1, "ldstr %s", il_string_literal(short, e.allocator))
 		write_label(e, done)
 	}
@@ -2433,12 +2433,12 @@ write_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 }
 
 // write_ref_text_method writes the printing method for a `^T`: `nil`, or
-// `new ` and the struct it points at, `new Player{Name = "Sam", …}`.
+// `^` and the struct it points at, `^Player{Name = "Sam", …}`.
 write_ref_text_method :: proc(e: ^Emitter, t: ^checker.Type) {
 	ty := il_type(e, t)
 	fmt.sbprintf(&e.b, "  .method assembly static string '__text_ref_%s'(object v) cil managed\n  {{\n    .maxstack 8\n", t.declared)
 	strings.write_string(&e.b, "    ldarg.0\n    brtrue L0\n    ldstr \"nil\"\n    ret\n")
-	fmt.sbprintf(&e.b, "  L0:\n    ldstr \"new \"\n    ldarg.0\n    unbox.any %s\n    call string %s\n", ty, text_name(e, t))
+	fmt.sbprintf(&e.b, "  L0:\n    ldstr \"^\"\n    ldarg.0\n    unbox.any %s\n    call string %s\n", ty, text_name(e, t))
 	strings.write_string(&e.b, "    call string [System.Runtime]System.String::Concat(string, string)\n    ret\n  }\n")
 }
 
@@ -5378,7 +5378,7 @@ write_generated :: proc(e: ^Emitter) {
 			op(e, `ldstr "nil"`, +1)
 			op(e, "ret", -1)
 			write_label(e, some)
-			op(e, `ldstr "new "`, +1)
+			op(e, `ldstr "^"`, +1)
 			op(e, "ldarg 0", +1)
 			if g.type.kind == .Map {
 				opf(e, 0, "unbox.any %s", held_il(e, ty))

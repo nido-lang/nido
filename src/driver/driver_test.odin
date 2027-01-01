@@ -1352,11 +1352,11 @@ Main :: proc()
 	if !ok {
 		return
 	}
-	want := `new Player{Name = "A \"the first\"", pos = Pos{X = 0, Y = 0}, target = nil}
+	want := `^Player{Name = "A \"the first\"", pos = Pos{X = 0, Y = 0}, target = nil}
 nil nil
-new Player{Name = "A \"the first\"", pos = Pos{X = 0, Y = 0}, target = new Player{...}}
-Player{Name = "B", pos = Pos{X = 1, Y = 2}, target = new Player{...}}
-count: 3 new Player{Name = "B", pos = Pos{X = 1, Y = 2}, target = new Player{...}}
+^Player{Name = "A \"the first\"", pos = Pos{X = 0, Y = 0}, target = ^Player{...}}
+Player{Name = "B", pos = Pos{X = 1, Y = 2}, target = ^Player{...}}
+count: 3 ^Player{Name = "B", pos = Pos{X = 1, Y = 2}, target = ^Player{...}}
 `
 	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
 	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
@@ -1716,10 +1716,10 @@ Line :: struct
 Bag{name = "", items = [], marks = []} Bag{name = "b", items = ["x"], marks = ['y']}
 [Bag{name = "c", items = ["x", "y"], marks = []}]
 [geo.Pos{X = 1, Y = 2}] geo.Line{Points = []}
-new [4, 5]
-[4, 5] [new [...], nil]
+^[4, 5]
+[4, 5] [^[...], nil]
 nil
-[new Bag{...}, nil] new Owner{bag = new Bag{...}, shared = new [...], bags = [Bag{name = "", items = [], marks = []}]}
+[^Bag{...}, nil] ^Owner{bag = ^Bag{...}, shared = ^[...], bags = [Bag{name = "", items = [], marks = []}]}
 Tree{id = 1, kids = [Tree{id = 2, kids = [Tree{id = 3, kids = []}]}, Tree{id = 4, kids = []}]}
 [Node{id = 1, kids = [Node{id = 2, kids = []}]}, Node{id = 2, kids = []}]
 [Node{id = 1, kids = [Node{id = 2, kids = [...]}]}, Node{id = 2, kids = [...]}]
@@ -1964,7 +1964,7 @@ show :: proc => println(count)
 		return
 	}
 	testing.expectf(t, code == 0, "exit code %d", code)
-	want := `1 5 100 50 new Player{Name = "Boss", hp = 100} Pos{X = 0, Y = 0} 3 2 102 8 8
+	want := `1 5 100 50 ^Player{Name = "Boss", hp = 100} Pos{X = 0, Y = 0} 3 2 102 8 8
 3 7 Pos{X = 8, Y = 3} false 99 1.5 10 Sam! true 53
 Pos{X = 1, Y = 2} 3 2
 3
@@ -2174,7 +2174,7 @@ Main :: proc()
 	if !ok {
 		return
 	}
-	want := "Pos{X = 11, Y = 22} 33\nBox{pos = Pos{X = 7, Y = 7}, n = 100}\nnew Box{pos = Pos{X = 4, Y = 5}, n = 3}\n2 1\nPos{X = 18, Y = 23} 0 41\nPos{X = 23, Y = 18}\nPos{X = 0, Y = 0}\n"
+	want := "Pos{X = 11, Y = 22} 33\nBox{pos = Pos{X = 7, Y = 7}, n = 100}\n^Box{pos = Pos{X = 4, Y = 5}, n = 3}\n2 1\nPos{X = 18, Y = 23} 0 41\nPos{X = 23, Y = 18}\nPos{X = 0, Y = 0}\n"
 	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
 	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
 }
@@ -2203,7 +2203,7 @@ Main :: proc()
 	if !ok {
 		return
 	}
-	want := "new Player{Name = \"A\", hp = 0, target = new Player{...}} new Player{Name = \"\", hp = 5, target = nil} false 5 Player{Name = \"\", hp = 0, target = nil}\n"
+	want := "^Player{Name = \"A\", hp = 0, target = ^Player{...}} ^Player{Name = \"\", hp = 5, target = nil} false 5 Player{Name = \"\", hp = 0, target = nil}\n"
 	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
 	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
 }
@@ -2241,7 +2241,7 @@ Main :: proc()
 	if !ok {
 		return
 	}
-	want := "7 12 24 2\nPos{X = 1, Y = 2} true new Pos{X = 3, Y = 0} 3\n"
+	want := "7 12 24 2\nPos{X = 1, Y = 2} true ^Pos{X = 3, Y = 0} 3\n"
 	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
 	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
 }
@@ -2321,7 +2321,7 @@ Main :: proc()
 		"500 1000 10\n" +
 		"Sam! true false Sam!! true Sam!\n" +
 		"Mine{Name = \"A\", hp = 8, tag = \"x\"} Player{Name = \"A\", hp = 8, tag = \"x\"} 8 false true\n" +
-		"new Mine{Name = \"R\", hp = 2, tag = \"\"} 503 3\n"
+		"^Mine{Name = \"R\", hp = 2, tag = \"\"} 503 3\n"
 	testing.expectf(t, code == 0, "exit code %d, stderr: %s", code, stderr)
 	testing.expectf(t, stdout == want, "output\n--- got ---\n%s--- want ---\n%s", stdout, want)
 }
@@ -2498,10 +2498,10 @@ Fixed :: Burn{1, 2}
 `},
 	}, `init effects
 combat 1 11
-new combat.Player{Name = "Sam", Burn = effects.Burn{Dmg = 5, left = 3}, last = nil, Heat = 1.5} new combat.Player{Name = "", Burn = effects.Burn{Dmg = 0, left = 0}, last = nil, Heat = 0} true combat.Player{Name = "", Burn = effects.Burn{Dmg = 0, left = 0}, last = nil, Heat = 0}
+^combat.Player{Name = "Sam", Burn = effects.Burn{Dmg = 5, left = 3}, last = nil, Heat = 1.5} ^combat.Player{Name = "", Burn = effects.Burn{Dmg = 0, left = 0}, last = nil, Heat = 0} true combat.Player{Name = "", Burn = effects.Burn{Dmg = 0, left = 0}, last = nil, Heat = 0}
 combat.Player{Name = "x", Burn = effects.Burn{Dmg = 10, left = -1}, last = nil, Heat = 0} 2 16 14 12 2.5 5 2.5 12
-effects.Burn{Dmg = 2, left = 3} new effects.Burn{Dmg = 2, left = 0} effects.Burn{Dmg = 2, left = 0} 3 6 false true
-Player{P = combat.Player{Name = "Sam", Burn = effects.Burn{Dmg = 5, left = 3}, last = nil, Heat = 1.5}, R = new combat.Player{...}} utils.T{N = 1} utils.T{N = 2} combat.Player{Name = "F", Burn = effects.Burn{Dmg = 0, left = 0}, last = nil, Heat = 0}
+effects.Burn{Dmg = 2, left = 3} ^effects.Burn{Dmg = 2, left = 0} effects.Burn{Dmg = 2, left = 0} 3 6 false true
+Player{P = combat.Player{Name = "Sam", Burn = effects.Burn{Dmg = 5, left = 3}, last = nil, Heat = 1.5}, R = ^combat.Player{...}} utils.T{N = 1} utils.T{N = 2} combat.Player{Name = "F", Burn = effects.Burn{Dmg = 0, left = 0}, last = nil, Heat = 0}
 true effects.Wet{Dmg = 1, left = 0}
 5
 `)
@@ -2770,11 +2770,11 @@ Show :: proc(p: c.Player)
 ;
 `},
 	}, `combat.Player{Name = "Sam", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3} Hero{Name = "Sam", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3}
-ui combat.Player{Name = "Sam", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3} new combat.Pos{X = 1, Y = 2} combat.Empty{}
+ui combat.Player{Name = "Sam", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3} ^combat.Pos{X = 1, Y = 2} combat.Empty{}
 Max! false true true 50
 Champ{Name = "Max", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3} Boss{Name = "Sam", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3} 5 true
-Team{A = Hero{Name = "Max", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3}, P = combat.Pos{X = 1, Y = 2}, E = combat.Empty{}, R = new combat.Player{...}, Q = new Hero{...}} new combat.Player{Name = "R", hp = 0, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 0} new Hero{Name = "Q", hp = 0, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 0} combat.Empty{} Team{A = Hero{Name = "", hp = 0, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 0}, P = combat.Pos{X = 0, Y = 0}, E = combat.Empty{}, R = nil, Q = nil}
-Place{X = 3, Y = 4} true new Place{X = 1, Y = 0}
+Team{A = Hero{Name = "Max", hp = 50, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 3}, P = combat.Pos{X = 1, Y = 2}, E = combat.Empty{}, R = ^combat.Player{...}, Q = ^Hero{...}} ^combat.Player{Name = "R", hp = 0, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 0} ^Hero{Name = "Q", hp = 0, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 0} combat.Empty{} Team{A = Hero{Name = "", hp = 0, pos = combat.Pos{X = 0, Y = 0}, boss = nil, lvl = 0}, P = combat.Pos{X = 0, Y = 0}, E = combat.Empty{}, R = nil, Q = nil}
+Place{X = 3, Y = 4} true ^Place{X = 1, Y = 0}
 nil
 `)
 }
@@ -2813,7 +2813,7 @@ Make :: func(n: int) -> Hit => {Dmg = n}
 ;
 Seven :: Burn{7, 1.5, "a\"b"}
 `},
-	}, `Crit{Dmg = 7, left = 1.5, tag = "a\"b"} combat.Hit{Dmg = 7, left = 1.5, tag = "a\"b"} 21 14 true new Crit{Dmg = 1, left = 0, tag = ""}
+	}, `Crit{Dmg = 7, left = 1.5, tag = "a\"b"} combat.Hit{Dmg = 7, left = 1.5, tag = "a\"b"} 21 14 true ^Crit{Dmg = 1, left = 0, tag = ""}
 Crit{Dmg = 5, left = 0, tag = ""} true xy q
 `)
 }
@@ -3088,7 +3088,7 @@ index
 1 42 7
 7 8
 Pos{X = 1, Y = 2} Pos{X = 7, Y = 0} Pos{X = 100, Y = 9} 7 110
-new Pos{X = 6, Y = 1} nil true
+^Pos{X = 6, Y = 1} nil true
 true true false 0 0 true
 true hi 0 4
 3 true
@@ -3649,8 +3649,8 @@ true 5 1 2 true
 2
 6 true true
 1 2
-Tree{kids = new [...], n = 3}
-new Tree{kids = nil, n = 4}
+Tree{kids = ^[...], n = 3}
+^Tree{kids = nil, n = 4}
 `)
 }
 
@@ -3819,11 +3819,11 @@ Main :: proc()
 [4, 5, 12] 10 9
 Board{cells = [['.', '.', '.'], ['y', '.', 'x'], ['.', '.', '.']], count = 0} false true true
 [Pos{X = 0, Y = 0}, Pos{X = 6, Y = 7}] [Pos{X = 3, Y = 0}, Pos{X = 6, Y = 7}] true
-new [Pos{X = 1, Y = 7}, Pos{X = 50, Y = 1}] true true 50 2
-new [Pos{X = 0, Y = 0}, Pos{X = 6, Y = 7}]
+^[Pos{X = 1, Y = 7}, Pos{X = 50, Y = 1}] true true 50 2
+^[Pos{X = 0, Y = 0}, Pos{X = 6, Y = 7}]
 0 Pos{X = 2, Y = 0}
 1 Pos{X = 2, Y = 7}
-nil new [0, 0] new ["a"]
+nil ^[0, 0] ^["a"]
 [1, 0, 5] [100, 0, 5] [1, 0, 5, 4]
 Week{hours = [0, 2.5]} ["Mon", "Tue"]
 2 1 2
@@ -3960,7 +3960,7 @@ In{items = [Slot{bag = [], n = 0}, Slot{bag = [In{items = [Slot{bag = [], n = 0}
 [8, 6] 61
 [1, 5] true [[8, 6]]
 r true
-new [[1], [2]] new [[1, 5], [2]]
+^[[1], [2]] ^[[1, 5], [2]]
 `)
 }
 
@@ -4186,7 +4186,7 @@ Tausy [] true  0
 {Tausy} {} "	é{{{}{{
 1 2 3: 3
 1 0.30000000000000004 Pos{X = 4, tag = "x"} [1, 2] in8c big
-["a", "b"]nTnew Pos{X = 0, tag = ""}true9
+["a", "b"]nT^Pos{X = 0, tag = ""}true9
 3 é 😀true! 3
 no line
 TausyTausy-10
@@ -4411,12 +4411,12 @@ Blue Red
 Blue
 Green Blue Ok Bad 2 2 -1 more
 Most 18446744073709551615 Least -5000000000 Most Least true false
-Car{color = .Blue, big = .Most, speed = 5} true new Car{color = .Red, big = .Zero, speed = 0}
+Car{color = .Blue, big = .Most, speed = 5} true ^Car{color = .Red, big = .Zero, speed = 0}
 Car{color = .Blue, big = .Zero, speed = 5} false
 Garage{cars = [Car{color = .Red, big = .Zero, speed = 0}, Car{color = .Blue, big = .Zero, speed = 0}], colors = [.Red, .Green]} [.Red, .Green, .Blue] false true
 0 Red
 1 Green
-[.Least, .Zero] new [.Red, .Blue]
+[.Least, .Zero] ^[.Red, .Blue]
 paint.Brush{Size = .Thin} Thick Thick true
 `)
 }
@@ -4512,7 +4512,7 @@ to Medium
 task High
 shared Medium
 list Medium
-Task{level = .High, name = "sweep"} new Task{level = .Medium, name = "mop"} [.Medium, .High]
+Task{level = .High, name = "sweep"} ^Task{level = .Medium, name = "mop"} [.Medium, .High]
 Low false
 Medium true
 High true
@@ -5023,7 +5023,7 @@ Main :: proc()
 ;
 `}}, `{NaN = 2} 1
 [{"x" = 1}, {}] [{"x" = 2}, {}] false
-new Box{m = {"q" = 5, "r" = 6}} 6
+^Box{m = {"q" = 5, "r" = 6}} 6
 {"a" = 9}
 {"b" = 8}
 [{"a" = 1, "z" = 0}, {"z" = 0}] [{"a" = 9}, {"b" = 8}]
@@ -5501,8 +5501,8 @@ Main :: proc()
 Spot{x = 1, y = 1} home
 1 true
 -1
--1 {Deep{name = "d", at = Pos{x = 0, y = 0}, coins = [.Penny, .Penny], tags = ["a"], owner = new Player{...}, score = 0, letter = '\x00', counts = {"x" = 1, "y" = 2}} = 1}
-Sam Kim nobody 3 {new Player{...} = "Sam", new Player{...} = "Kim", nil = "nobody"}
+-1 {Deep{name = "d", at = Pos{x = 0, y = 0}, coins = [.Penny, .Penny], tags = ["a"], owner = ^Player{...}, score = 0, letter = '\x00', counts = {"x" = 1, "y" = 2}} = 1}
+Sam Kim nobody 3 {^Player{...} = "Sam", ^Player{...} = "Kim", nil = "nobody"}
 Sam
 100 2
 {[1, 2] = "pair", [] = "none"} pair none ?
@@ -5513,18 +5513,18 @@ ab empty ? {{"a" = 1, "b" = 2} = "ab", {} = "empty"}
 1
 true true
 501 228000 -1
-new {"ann" = 30, "bob" = 25} true 25 2
-new {"ann" = 30, "bob" = 25, "shared" = 3, "filled" = 1} 59
-new {"ann" = 31, "shared" = 4, "filled" = 2}
+^{"ann" = 30, "bob" = 25} true 25 2
+^{"ann" = 30, "bob" = 25, "shared" = 3, "filled" = 1} 59
+^{"ann" = 31, "shared" = 4, "filled" = 2}
 31 true false
 3 4
-new {"new" = 1}
-new {} 0 true
-nil Bag{items = new {...}} Bag{items = nil} true
-new {"in bag" = 1}
-100 new {Pos{x = 1, y = 1} = new Player{...}}
+^{"new" = 1}
+^{} 0 true
+nil Bag{items = ^{...}} Bag{items = nil} true
+^{"in bag" = 1}
+100 ^{Pos{x = 1, y = 1} = ^Player{...}}
 1 0
-[new {...}, nil, new {...}] new {"in bag" = 1, "more" = 1, "again" = 1}
+[^{...}, nil, ^{...}] ^{"in bag" = 1, "more" = 1, "again" = 1}
 `)
 	expect_output(t, {{"main.nido", `Big :: struct
 	a: [65500]u8
@@ -5815,7 +5815,7 @@ Main :: proc()
 ;
 `}}, `true 42
 false 0
-true true true new Box{n = 7, row = [0, 0, 0]} [1, 8] {"a" = 9}
+true true true ^Box{n = 7, row = [0, 0, 0]} [1, 8] {"a" = 9}
 true [0, 0, 6]
 -5 true 2147483647 -2147483648 6.283185307179586 12.566370614359172 2.718281828459045
 4294967294 2147483647 3 2
@@ -6408,12 +6408,12 @@ Main :: proc()
 	println(r)
 ;
 `}}, `67 true true true
-Game{name = "dice", rng = System.Random{...}} System.Random{...} Game{name = "", rng = nil} nil System.Random{...} nil
+Game{name = "dice", rng = ^System.Random{...}} ^System.Random{...} Game{name = "", rng = nil} nil ^System.Random{...} nil
 true false true true true
 true true true
-[System.Random{...}, nil, System.Random{...}] r none ? 2 {System.Random{...} = "r", nil = "none"}
+[^System.Random{...}, nil, ^System.Random{...}] r none ? 2 {^System.Random{...} = "r", nil = "none"}
 67 true 67
-new Game{name = "heap", rng = System.Random{...}} true
+^Game{name = "heap", rng = ^System.Random{...}} true
 true
 1
 1
@@ -6523,7 +6523,7 @@ Main :: proc()
 	;
 	println([]^IO.StringReader{r, nil})
 ;
-`}, {"dotnet/System.Text/t.nido", TEXT}, {"dotnet/System.IO/i.nido", IO}}, "0,1,2,end Text.StringBuilder{...}\nonex 4\nonex two\n[IO.StringReader{...}, nil]\n", own_bindings = true)
+`}, {"dotnet/System.Text/t.nido", TEXT}, {"dotnet/System.IO/i.nido", IO}}, "0,1,2,end ^Text.StringBuilder{...}\nonex 4\nonex two\n[^IO.StringReader{...}, nil]\n", own_bindings = true)
 
 	expect_problems(t, {{"main.nido", "import \"dotnet:X\"\nMain :: proc()\n\tX.B.New()\n;\n"}, {"dotnet/X/x.nido", `foreign "Y"
 	A :: class ;
@@ -6618,7 +6618,7 @@ foreign "System.Runtime"
 `}}, `11 2147483647 true
 hello
 hellp 10
-hel 5 Doc{b = Text.StringBuilder{...}, n = 5}
+hel 5 Doc{b = ^Text.StringBuilder{...}, n = 5}
 11 3
 hel 3 3
 6 6
@@ -6769,7 +6769,7 @@ Out as System.Console
 Rng as System.Random
 Roll :: proc(r: ^Rng) -> i32 => r.Next(1, 7)
 `}}, `hi true
-5 true Dice{rng = System.Random{...}} true
+5 true Dice{rng = ^System.Random{...}} true
 true 12 2147483647 2
 12.566370614359172 6.283185307179586 3 3
 out
