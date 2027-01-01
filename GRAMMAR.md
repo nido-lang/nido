@@ -76,8 +76,8 @@ enum         fallthrough  false        for          foreign
 func         if           import       in           interface
 map          new          nil          or_else      or_return
 proc         readonly     return       self         static
-step         struct       switch       true         try
-typeid       union        where        zero
+step         struct       switch       true         typeid
+union        where        zero
 ```
 
 - `typeid`, `where` and the `$` token are reserved for writing generics later. `union` is reserved for tagged unions. `static` marks static members in .NET bindings; Nido code has no static methods.

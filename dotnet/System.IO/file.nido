@@ -1,0 +1,13 @@
+// .NET's `System.IO.File`: whole files at once.
+
+foreign "System.Runtime"
+	File :: class ;
+
+	// Text, as UTF-8. Writing makes the file, or replaces what is in it.
+	File.ReadAllText   :: static proc(path: string) -> (string, Error)
+	File.WriteAllText  :: static proc(path, contents: string) -> Error
+	File.AppendAllText :: static proc(path, contents: string) -> Error
+
+	File.Exists :: static proc(path: string) -> bool
+	File.Delete :: static proc(path: string) -> Error // no error if there is no such file
+;

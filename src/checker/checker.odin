@@ -930,9 +930,11 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		}
 	}
 	if len(errors) == 0 {
-		for s in types_with_methods(info, allocator) {
+		// `Error` too, for what holds a .NET exception.
+		all := slice.concatenate([][]^Type{types_with_methods(info, allocator), {info.error}}, allocator)
+		for s in all {
 			for i in info.interfaces {
-				if could_fit(&c, s, i) {
+				if s == info.error ? why_not_fits(&c, s, i, by_reference = true) == "" : could_fit(&c, s, i) {
 					if s not_in info.implements {
 						info.implements[s] = make([dynamic]^Type, allocator)
 					}
@@ -1493,6 +1495,11 @@ check_group :: proc(c: ^Checker, d: ^ast.Group_Decl) {
 		}
 		append(&group.members, m)
 	}
+}
+
+// can_fail reports whether a proc in a binding gives an `Error` for an exception.
+can_fail :: proc(info: ^Info, d: ^ast.Proc_Decl) -> bool {
+	return d.foreign_block != nil && info.results[d] != nil && last_result(info.results[d]) == info.error
 }
 
 // dotnet_name is what .NET calls a proc in a binding: the name it gives, its group's,
@@ -2241,6 +2248,15 @@ know_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 // check_signature works out a proc's parameter types, before any body is
 // checked, so a call can be checked wherever the proc is declared. Grouped
 // parameters share one type expression, which is resolved once.
+// check_constructor checks that a .NET constructor gives an object of its class.
+check_constructor :: proc(c: ^Checker, d: ^ast.Proc_Decl, result: ^Type) -> bool {
+	if !d.is_new || result == t_invalid || result == pointer_to(c, c.info.receivers[d]) {
+		return true
+	}
+	errorf(c, ast.expr_pos(d.results[0].type), "expected a `^%s` as the result of a constructor of `%s`, got %s", d.receiver.name, d.receiver.name, a_type(c, result))
+	return false
+}
+
 check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	params := make([dynamic]^Entity, c.allocator)
 	t: ^Type
@@ -2263,8 +2279,7 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	case 0:
 	case 1:
 		c.info.results[d] = resolve_type(c, d.results[0].type)
-		if class := c.info.receivers[d]; d.is_new && c.info.results[d] != t_invalid && c.info.results[d] != pointer_to(c, class) {
-			errorf(c, ast.expr_pos(d.results[0].type), "expected a `^%s` as the result of a constructor of `%s`, got %s", d.receiver.name, d.receiver.name, a_type(c, c.info.results[d]))
+		if !check_constructor(c, d, c.info.results[d]) {
 			c.info.results[d] = t_invalid
 		}
 	case:
@@ -2280,8 +2295,13 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 			ok = ok && elems[i] != t_invalid
 		}
 		c.info.results[d] = new_tuple(c, elems) if ok else t_invalid
-		if d.foreign_block != nil && ok && !(len(elems) == 2 && elems[0] == t_string && elems[1] == t_bool) {
-			error_at(c, ast.expr_pos(d.results[0].type), "a member of a .NET type has one result, or a `string` and a `bool`")
+		if d.foreign_block != nil && ok {
+			fails := len(elems) == 2 && elems[1] == c.info.error
+			if !fails && !(len(elems) == 2 && elems[0] == t_string && elems[1] == t_bool) {
+				error_at(c, ast.expr_pos(d.results[0].type), "a member of a .NET type has one result, after which an `Error` can come, or a `bool` after a `string`")
+			} else {
+				check_constructor(c, d, elems[0])
+			}
 		}
 	}
 }

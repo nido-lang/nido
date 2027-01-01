@@ -1,0 +1,8 @@
+// .NET's `System.Environment`.
+
+foreign "System.Runtime"
+	Environment :: class ;
+
+	// Ends the program at once. 0 tells whoever started it that all went well.
+	Environment.Exit :: static proc(exitCode: i32)
+;

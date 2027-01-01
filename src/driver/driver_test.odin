@@ -5767,7 +5767,7 @@ foreign "Y"
 		"/dotnet/X/x.nido:1:1: error: a .NET binding can only hold `foreign` blocks and imports of other bindings",
 		"/dotnet/X/x.nido:6:4: error: `X.A.low` is already declared",
 		"/dotnet/X/x.nido:7:2: error: `B` is not declared",
-		"/dotnet/X/x.nido:8:29: error: a member of a .NET type has one result, or a `string` and a `bool`",
+		"/dotnet/X/x.nido:8:29: error: a member of a .NET type has one result, after which an `Error` can come, or a `bool` after a `string`",
 		"/main.nido:3:6: error: `low` is private to the package `X`",
 	}, own_bindings = true)
 }
@@ -6245,7 +6245,12 @@ describe_member :: proc(b: ^strings.Builder, info: ^checker.Info, pkg: ^ast.Pack
 	case ^ast.Proc_Decl:
 		result := "void"
 		if r := info.results[d]; r != nil {
-			result = "System.String?" if r.kind == .Tuple else type_name(info, r)
+			switch {
+			case r == info.error:
+			case r.kind != .Tuple:             result = type_name(info, r)
+			case r.elems[1] == info.error:     result = type_name(info, r.elems[0])
+			case:                              result = "System.String?"
+			}
 		}
 		kind := "static" if d.is_static else "new" if d.is_new else "method"
 		fmt.sbprintf(b, "%s\t%s\t%s.%s\t%s\t%s", kind, assembly, pkg.namespace, d.receiver.name, checker.dotnet_name(info, d), result)
@@ -8067,4 +8072,185 @@ Main :: proc()
 		"/main.nido:28:7: error: expected a value that can be missing before `or_else`, got a `Shape`",
 		"/main.nido:29:2: error: only calls can be used as statements",
 	})
+}
+
+@(test)
+build_and_run_files :: proc(t: ^testing.T) {
+	// The program works in a folder of its own, through the path it reads.
+	defer free_all(context.temp_allocator)
+	dir, err := os.make_directory_temp("", "nido-files-*", context.temp_allocator)
+	if !testing.expect(t, err == nil, "make a folder") {
+		return
+	}
+	defer os.remove_all(dir)
+	path := strings.concatenate({dir, "/a.txt"}, context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "dotnet:System"
+import "dotnet:System.IO"
+Problem :: interface
+	Message :: func -> string
+;
+Holder :: struct
+	err: Error
+	n: int
+;
+copy :: proc(from, to: string) -> Error
+	text := IO.File.ReadAllText(from) or_return
+	IO.File.WriteAllText(to, text + "!") or_return
+	IO.File.AppendAllText(to, "\nmore 😀") or_return
+	return nil
+;
+Main :: proc()
+	path, _ := System.Console.ReadLine()
+	println(IO.File.WriteAllText(path, "hi"), IO.File.Exists(path))
+	println(copy(path, path))
+	text, err := IO.File.ReadAllText(path)
+	println(text, err, err == nil)
+	_ = IO.File.Delete(path)
+	println(IO.File.Exists(path), IO.File.Delete(path))
+	text, err = IO.File.ReadAllText(path)
+	println(text == "", err, len(err.Message()) > 20, copy(path, path) == nil)
+	p: Problem = err
+	println(p, p == err, [*]Error{err, nil}, Holder{err, 1})
+	unset: [1]string
+	text, err = IO.File.ReadAllText(unset[0])
+	println(1 + len(text), err)
+	switch e in err
+	case nil do println("fine")
+	case else do println("failed:", e)
+	;
+;
+`}}, `nil true
+nil
+hi!
+more 😀 nil true
+false nil
+true System.IO.FileNotFoundException{...} true false
+System.IO.FileNotFoundException{...} true [System.IO.FileNotFoundException{...}, nil] Holder{err = System.IO.FileNotFoundException{...}, n = 1}
+1 System.ArgumentException{...}
+failed: System.ArgumentException{...}
+`, input = strings.concatenate({path, "\n"}, context.temp_allocator))
+}
+
+@(test)
+exit_ends_the_program :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	stdout, stderr, code, ok := run_files(t, {{"main.nido", `import "dotnet:System"
+Main :: proc()
+	println("one")
+	System.Environment.Exit(3)
+	println("two")
+;
+`}})
+	if ok {
+		testing.expectf(t, code == 3 && stdout == "one\n" && stderr == "", "code %d, output %q, %q", code, stdout, stderr)
+	}
+}
+
+// Members that can fail: one that makes an object, those of an object, and a group.
+@(private = "file")
+READER :: `foreign "System.Runtime"
+	StringReader :: class ;
+	StringReader.New      :: new proc(s: string) -> (^StringReader, Error)
+	StringReader.ReadLine :: proc() -> (string, Error)
+	StringReader.Peek     :: proc() -> (i32, Error)
+	StringReader.Close    :: proc()
+;
+`
+
+@(private = "file")
+CONVERT :: `foreign "System.Runtime"
+	Convert :: class ;
+	Convert.ToInt32     :: static proc{toInt32Text, toInt32Base}
+	Convert.toInt32Text :: static proc(value: string) -> (i32, Error)
+	Convert.toInt32Base :: static proc(value: string, fromBase: i32) -> (i32, Error)
+;
+`
+
+@(test)
+errors_from_dotnet_members :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "dotnet:System"
+import "dotnet:System.IO"
+add :: proc(a: i32, s: string) -> (i32, Error)
+	n := System.Convert.ToInt32(s) or_return
+	return a + n, nil
+;
+Main :: proc()
+	r, err := IO.StringReader.New("one")
+	println(r == nil, err)
+	line, e2 := r.ReadLine()
+	println(line, e2)
+	line, e2 = r.ReadLine() // .NET gives null at the end
+	println(line == "", e2)
+	r.Close()
+	p, e3 := r.Peek()
+	println(p, e3)
+	try := 5 // a name as any other
+	println(try)
+	n, e := add(1, "41")
+	println(n, e)
+	n, e = add(1, "x")
+	println(n, e)
+	n, e = System.Convert.ToInt32("ff", 16)
+	println(n, e)
+;
+`}, {"dotnet/System/c.nido", CONVERT}, {"dotnet/System.IO/r.nido", READER}}, `false nil
+one nil
+true nil
+0 System.ObjectDisposedException{...}
+5
+42 nil
+0 System.FormatException{...}
+255 nil
+`, own_bindings = true)
+}
+
+@(test)
+panics_around_dotnet_errors :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	// An object that is `nil` is a mistake in the program, not an error.
+	_, stderr, code, ok := run_files(t, {{"main.nido", "import \"dotnet:System.IO\"\nMain :: proc()\n\tr: ^IO.StringReader\n\tline, err := r.ReadLine()\n\tprintln(line, err)\n;\n"}, {"dotnet/System.IO/r.nido", READER}}, own_bindings = true)
+	if ok {
+		testing.expectf(t, code == 2 && strings.contains(stderr, "System.NullReferenceException"), "code %d, %s", code, stderr)
+	}
+	_, stderr, code, ok = run_files(t, {{"main.nido", `import "dotnet:System"
+Bad :: struct
+	n: int
+;
+Bad.Message :: func -> string => "bad"
+Main :: proc()
+	_, err := System.Convert.ToInt32("x")
+	println(err.(^Bad))
+;
+`}, {"dotnet/System/c.nido", CONVERT}}, own_bindings = true)
+	if ok {
+		testing.expectf(t, code == 2 && strings.contains(stderr, "expected a `^Bad`, got a `System.FormatException`"), "code %d, %s", code, stderr)
+	}
+}
+
+@(test)
+problems_with_dotnet_errors :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_problems(t, {{"main.nido", `import "dotnet:System"
+import "dotnet:System.IO"
+f :: func(s: string) -> Error
+	IO.StringReader.New(s) or_return
+	return nil
+;
+Main :: proc()
+	IO.StringReader.New("a")
+	r := IO.StringReader.New("a")
+	r2, _ := IO.StringReader.New("a")
+	r2.ReadLine()
+	r2.Peek() or_return
+	n := System.Convert.ToInt32("1") or_else 2
+;
+`}, {"dotnet/System/c.nido", CONVERT}, {"dotnet/System.IO/r.nido", READER}}, {
+		"/main.nido:4:2: error: `IO.StringReader.New` is a `proc`, and a `func` can only call `func`s",
+		"/main.nido:8:2: error: the `Error` of `IO.StringReader.New` must be used",
+		"/main.nido:9:7: error: expected one value, got the 2 values of `IO.StringReader.New`",
+		"/main.nido:11:2: error: the `Error` of `r2.ReadLine` must be used",
+		"/main.nido:12:12: error: `or_return` needs an `Error` as the last result of `Main`",
+		"/main.nido:13:7: error: `or_else` would drop the `Error` of `System.Convert.ToInt32`",
+	}, own_bindings = true)
 }

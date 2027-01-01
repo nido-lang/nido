@@ -159,7 +159,7 @@ all_keywords :: proc(t: ^testing.T) {
 		{"interface", .Interface}, {"map", .Map}, {"new", .New}, {"nil", .Nil},
 		{"or_else", .Or_Else}, {"or_return", .Or_Return}, {"proc", .Proc}, {"readonly", .Readonly}, {"return", .Return},
 		{"self", .Self}, {"static", .Static}, {"step", .Step}, {"struct", .Struct},
-		{"switch", .Switch}, {"true", .True}, {"try", .Try}, {"typeid", .Typeid},
+		{"switch", .Switch}, {"true", .True}, {"typeid", .Typeid},
 		{"union", .Union}, {"where", .Where}, {"zero", .Zero},
 	}
 	for c in cases {

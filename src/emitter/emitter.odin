@@ -42,6 +42,7 @@ Emitter :: struct {
 	casts:   bool, // it uses a field with an untyped fixed array, so it needs CAST
 	printing: bool, // it prints a slice that can hold itself, so it needs PRINTING
 	generated:   [dynamic]Generated,
+	tries:       [dynamic]^ast.Proc_Decl, // the members of .NET types that are called and give an `Error`
 	slice_types: map[^checker.Type]^checker.Type, // slice_type's, by element type
 
 	// Values already worked out, by expression, and the hidden locals they
@@ -149,6 +150,7 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 		texts       = make(map[^checker.Type]bool, allocator),
 		ref_texts   = make(map[^checker.Type]bool, allocator),
 		to_enums    = make(map[^checker.Type]bool, allocator),
+		tries       = make([dynamic]^ast.Proc_Decl, allocator),
 		generated   = make([dynamic]Generated, allocator),
 		arrays      = make([dynamic]int, allocator),
 		slice_types = make(map[^checker.Type]^checker.Type, allocator),
@@ -260,6 +262,7 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 		e.b = text.class
 		if i == len(texts) - 1 {
 			write_generated(&e)
+			write_tries(&e)
 			for h in Helper {
 				if h in e.helpers {
 					write_helper(&e, h)
@@ -274,6 +277,9 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 		}
 		strings.write_string(&il_text, strings.to_string(text.types))
 		strings.write_string(&il_text, strings.to_string(e.b))
+	}
+	if len(e.tries) > 0 {
+		write_caught(&e, &il_text)
 	}
 	if e.slices {
 		strings.write_byte(&il_text, '\n')
@@ -2163,18 +2169,50 @@ write_foreign_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, d: ^ast.Proc_Decl)
 			write_expr(e, arg)
 		}
 	}
+	if checker.can_fail(e.info, d) {
+		// In a method of its own, since nothing else can be on the stack in a `.try`.
+		index, found := slice.linear_search(e.tries[:], d)
+		if !found {
+			index = len(e.tries)
+			append(&e.tries, d)
+		}
+		opf(e, 1 - len(params) - (1 if is_instance else 0), "call %s", try_method(e, d, index))
+		return
+	}
+	write_foreign_instruction(e, d)
+	if result := e.info.results[d]; result != nil && result.kind == .Tuple {
+		// A string, and whether there is one.
+		op(e, "dup", +1)
+		op(e, "ldnull", +1)
+		op(e, "cgt.un", -1)
+		write_new_tuple(e, result)
+	}
+}
+
+// foreign_result is what .NET's own method gives: the result without the `bool` or the
+// `Error` a binding adds, or nil if there is none.
+foreign_result :: proc(e: ^Emitter, d: ^ast.Proc_Decl) -> ^checker.Type {
 	result := e.info.results[d]
-	can_be_missing := result != nil && result.kind == .Tuple // a string, and whether there is one
+	switch {
+	case result == nil || result == e.info.error: return nil
+	case result.kind == .Tuple:                   return result.elems[0]
+	}
+	return result
+}
+
+// write_foreign_instruction writes the instruction that calls a member of a .NET type,
+// whose arguments are on the stack. `callvirt` on a nil object is a panic.
+write_foreign_instruction :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
+	params, result := e.info.params[d], foreign_result(e, d)
+	is_instance := !d.is_static && !d.is_new
 	b := strings.builder_make(e.allocator)
-	// `callvirt` on a nil object is a panic.
-	fmt.sbprintf(&b, "%s %s ", "newobj instance" if d.is_new else "callvirt instance" if is_instance else "call", "void" if result == nil || d.is_new else il_type(e, result.elems[0] if can_be_missing else result))
-	name := checker.dotnet_name(e.info, d, e.allocator)
+	fmt.sbprintf(&b, "%s %s ", "newobj instance" if d.is_new else "callvirt instance" if is_instance else "call", "void" if result == nil || d.is_new else il_type(e, result))
 	pkg := checker.package_of(e.info, d.pos)
 	fmt.sbprintf(&b, "[%s]%s.%s::", foreign_text(d.foreign_block.assembly, e.allocator), pkg.namespace, d.receiver.name)
 	if d.is_new {
 		strings.write_string(&b, ".ctor(")
 	} else {
-		fmt.sbprintf(&b, "'%s'(", name)
+		fmt.sbprintf(&b, "'%s'(", checker.dotnet_name(e.info, d, e.allocator))
 	}
 	for param, i in params {
 		if i > 0 {
@@ -2184,12 +2222,89 @@ write_foreign_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, d: ^ast.Proc_Decl)
 	}
 	strings.write_byte(&b, ')')
 	op(e, strings.to_string(b), (1 if result != nil else 0) - len(params) - (1 if is_instance else 0))
-	if can_be_missing {
-		op(e, "dup", +1)
-		op(e, "ldnull", +1)
-		op(e, "cgt.un", -1)
-		write_new_tuple(e, result)
+}
+
+// try_method names the method that calls a member of a .NET type and turns an exception
+// into an `Error`.
+try_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl, index: int) -> string {
+	return fmt.aprintf("%s '%s'::'__try_%d'(%s)", il_type(e, e.info.results[d]), e.name, index, try_params(e, d), allocator = e.allocator)
+}
+
+// try_params is the IL types of its parameters: the object, if it is called on one, and
+// then the member's own.
+try_params :: proc(e: ^Emitter, d: ^ast.Proc_Decl) -> string {
+	types := make([dynamic]string, e.allocator)
+	if !d.is_static && !d.is_new {
+		append(&types, fmt.aprintf("class %s", dotnet_type(e, d.foreign_block, e.info.receivers[d]), allocator = e.allocator))
 	}
+	for param in e.info.params[d] {
+		append(&types, param_type(e, param))
+	}
+	return strings.join(types[:], ", ", e.allocator)
+}
+
+// write_tries writes those methods, and the class that holds a caught exception.
+write_tries :: proc(e: ^Emitter) {
+	for d, i in e.tries {
+		e.body = strings.builder_make(e.allocator)
+		e.stack, e.max_stack, e.next_label = 0, 0, 0
+		e.last = ""
+		value, result := foreign_result(e, d), e.info.results[d]
+		is_instance := !d.is_static && !d.is_new
+		error := il_type(e, e.info.error)
+		if is_instance {
+			// A nil object is a mistake in the program, so it is a panic and not an error.
+			op(e, "ldarg 0", +1)
+			op(e, "callvirt instance class [System.Runtime]System.Type [System.Runtime]System.Object::GetType()", 0)
+			op(e, "pop", -1)
+		}
+		strings.write_string(&e.body, "    .try\n    {\n")
+		for arg in 0..<len(e.info.params[d]) + (1 if is_instance else 0) {
+			opf(e, +1, "ldarg %d", arg)
+		}
+		write_foreign_instruction(e, d)
+		if value != nil {
+			op(e, "stloc 1", -1)
+		}
+		op(e, "leave DONE", 0)
+		strings.write_string(&e.body, "    }\n    catch [System.Runtime]System.Exception\n    {\n")
+		e.stack = 1
+		op(e, "newobj instance void '__Caught'::.ctor(class [System.Runtime]System.Exception)", 0)
+		op(e, "stloc 0", -1)
+		op(e, "leave DONE", 0)
+		strings.write_string(&e.body, "    }\n  DONE:\n")
+		if value != nil {
+			op(e, "ldloc 1", +1)
+		}
+		op(e, "ldloc 0", +1)
+		if value != nil {
+			write_new_tuple(e, result)
+		}
+		op(e, "ret", -1)
+		fmt.sbprintf(&e.b, "  .method assembly static %s '__try_%d'(%s) cil managed\n  {{\n    .maxstack %d\n", il_type(e, result), i, try_params(e, d), max(8, e.max_stack))
+		fmt.sbprintf(&e.b, "    .locals init (%s%s%s)\n", error, ", " if value != nil else "", il_type(e, value) if value != nil else "")
+		strings.write_string(&e.b, strings.to_string(e.body))
+		strings.write_string(&e.b, "  }\n\n")
+	}
+}
+
+// write_caught writes the class that is the `Error` for a .NET exception. It fits every
+// interface that `Error` does.
+write_caught :: proc(e: ^Emitter, b: ^strings.Builder) {
+	EXCEPTION :: "class [System.Runtime]System.Exception"
+	strings.write_string(b, "\n.class private auto ansi sealed beforefieldinit '__Caught'\n  extends [System.Runtime]System.Object\n")
+	all := e.info.implements[e.info.error]
+	for i, n in all {
+		fmt.sbprintf(b, "%s%s", "  implements " if n == 0 else ", ", type_name(e, i))
+	}
+	strings.write_string(b, "\n{\n  .field assembly " + EXCEPTION + " 'exception'\n\n")
+	strings.write_string(b, "  .method assembly hidebysig specialname rtspecialname instance void .ctor(" + EXCEPTION + " e) cil managed\n  {\n    .maxstack 8\n")
+	strings.write_string(b, "    ldarg.0\n    call instance void [System.Runtime]System.Object::.ctor()\n    ldarg.0\n    ldarg.1\n    stfld " + EXCEPTION + " '__Caught'::'exception'\n    ret\n  }\n\n")
+	strings.write_string(b, "  .method public hidebysig newslot virtual final instance string 'Message'() cil managed\n  {\n")
+	for i in all {
+		fmt.sbprintf(b, "    .override %s::'Message'\n", type_name(e, i))
+	}
+	strings.write_string(b, "    .maxstack 8\n    ldarg.0\n    ldfld " + EXCEPTION + " '__Caught'::'exception'\n    callvirt instance string [System.Runtime]System.Exception::get_Message()\n    ret\n  }\n}\n")
 }
 
 // write_min_max writes a call to `min` or `max`: the first two values, then each
@@ -5267,6 +5382,24 @@ write_interface_text :: proc(e: ^Emitter, t: ^checker.Type, how: enum u8 {Whole,
 		opf(e, 0, "br L%d", done)
 		write_label(e, next)
 		e.stack -= 1 // this path arrives without a text
+	}
+	if len(e.tries) > 0 && fits(e, e.info.error, t) {
+		// A .NET exception, by its type.
+		next := new_label(e)
+		op(e, "ldarg 0", +1)
+		op(e, "isinst '__Caught'", 0)
+		opf(e, -1, "brfalse L%d", next)
+		opf(e, +1, "ldstr %s", "\"a `\"" if how == .Name else "\"\"")
+		op(e, "ldarg 0", +1)
+		op(e, "castclass '__Caught'", 0)
+		op(e, "ldfld class [System.Runtime]System.Exception '__Caught'::'exception'", 0)
+		op(e, "callvirt instance class [System.Runtime]System.Type [System.Runtime]System.Object::GetType()", 0)
+		op(e, "callvirt instance string [System.Runtime]System.Type::get_FullName()", 0)
+		opf(e, +1, "ldstr %s", "\"`\"" if how == .Name else "\"{...}\"")
+		op(e, "call string [System.Runtime]System.String::Concat(string, string, string)", -2)
+		opf(e, 0, "br L%d", done)
+		write_label(e, next)
+		e.stack -= 1
 	}
 	op(e, `ldstr "nil"` if how != .Name else "ldstr \"`nil`\"", +1)
 	write_label(e, done)

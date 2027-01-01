@@ -127,7 +127,6 @@ Token_Kind :: enum u8 {
 	Struct,
 	Switch,
 	True,
-	Try,
 	Typeid,
 	Union,
 	Where,
@@ -199,7 +198,6 @@ keyword_kind :: proc(s: string) -> (Token_Kind, bool) {
 	case "struct":      return .Struct, true
 	case "switch":      return .Switch, true
 	case "true":        return .True, true
-	case "try":         return .Try, true
 	case "typeid":      return .Typeid, true
 	case "union":       return .Union, true
 	case "where":       return .Where, true
