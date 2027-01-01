@@ -9,6 +9,8 @@
 //	enum     <assembly>  <type>  <number type>  <name>=<number> …
 //	constant <assembly>  <type>  <name>  <value>
 //	static   <assembly>  <type>  <name>  <result>  <parameter> …
+//	method   <assembly>  <type>  <name>  <result>  <parameter> …
+//	new      <assembly>  <type>  <name>  <result>  <parameter> …
 //
 // Types have .NET's full names, `System.Int32&` for a `&i32`. A result can be `void`,
 // or `System.String?` for a string that can be missing. It prints a line for each
@@ -72,11 +74,21 @@ static string? Problem(string[] parts)
 			return same ? null : string.Create(CultureInfo.InvariantCulture, $"it is {value}, not {parts[4]}");
 		}
 
-		case "static":
+		case "new":
 		{
-			var named = type.GetMethods(Static).Where(m => m.Name == parts[3]).ToList();
+			if (type.IsAbstract)
+				return "an abstract class can't be made";
+			var wanted = parts.Skip(5).ToList();
+			var found = type.GetConstructors().Any(m => m.GetParameters().Select(p => p.ParameterType.FullName).SequenceEqual(wanted));
+			return found ? null : $"no constructor takes ({string.Join(", ", wanted)})";
+		}
+
+		case "static":
+		case "method":
+		{
+			var named = type.GetMethods(parts[0] == "static" ? Static : BindingFlags.Public | BindingFlags.Instance).Where(m => m.Name == parts[3]).ToList();
 			if (named.Count == 0)
-				return "there is no such static method";
+				return $"there is no such {(parts[0] == "static" ? "static " : "")}method";
 			var wanted = parts.Skip(5).ToList();
 			var method = named.Find(m => m.GetParameters().Select(p => p.ParameterType.FullName).SequenceEqual(wanted));
 			if (method == null)

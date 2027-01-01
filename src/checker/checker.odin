@@ -41,7 +41,7 @@ Type_Kind :: enum u8 {
 	Zero, // `zero` before its surroundings give it a type; it has none of its own
 	Tuple, // the results of a proc with several, such as `(int, string)`
 	Struct,
-	Class,   // a .NET class, used so far only for its static members
+	Class,   // a .NET class, whose values are always a `^T`
 	Pointer, // `^T`, a reference to a `T` in a box on the heap
 	Slice,   // `[]T`, a view of some elements
 	List,    // `[*]T`, any number of elements, a value that owns them
@@ -74,6 +74,7 @@ Type :: struct {
 	cyclic:  bool,
 	fields_state: enum u8 {Unknown, Working_Out, Known}, // see know_fields, and know_values for an enum
 
+	class_decl: ^ast.Class_Decl, // a .NET class's; nil for the members of a built-in type
 	constants: map[string]^Entity, // a .NET class's
 	groups:    map[string]^Group,  // and its procedure groups
 
@@ -1153,7 +1154,9 @@ collect_top_level :: proc(c: ^Checker, decls: []ast.Decl) {
 		case ^ast.Group_Decl:
 			// Added to its .NET type later, as the other members are.
 		case ^ast.Class_Decl:
-			e := new_entity(c, .Type, d.name.name, d.pos, new_class(c, d.name.name, d.pos))
+			t := new_class(c, d.name.name, d.pos)
+			t.class_decl = d
+			e := new_entity(c, .Type, d.name.name, d.pos, t)
 			e.pkg = c.pkg
 			declare(c, c.package_scope, e)
 		case ^ast.Struct_Decl:
@@ -1298,6 +1301,10 @@ check_group :: proc(c: ^Checker, d: ^ast.Group_Decl) {
 		m := find_method(class, name.name)
 		if m == nil {
 			errorf(c, name.pos, "`%s` has no member `%s`", class.name, name.name)
+			continue
+		}
+		if is_static := m.is_static || m.is_new; is_static != d.is_static {
+			errorf(c, name.pos, "`%s.%s` is %s group, but `%s` is %sstatic", class.name, d.name.name, "a static" if d.is_static else "not a static", name.name, "" if is_static else "not ")
 			continue
 		}
 		if m.is_func != d.is_func {
@@ -2071,6 +2078,10 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	case 0:
 	case 1:
 		c.info.results[d] = resolve_type(c, d.results[0].type)
+		if class := c.info.receivers[d]; d.is_new && c.info.results[d] != t_invalid && c.info.results[d] != pointer_to(c, class) {
+			errorf(c, ast.expr_pos(d.results[0].type), "expected a `^%s` as the result of a constructor of `%s`, got %s", d.receiver.name, d.receiver.name, a_type(c, c.info.results[d]))
+			c.info.results[d] = t_invalid
+		}
 	case:
 		elems := make([]^Type, len(d.results), c.allocator)
 		ok := true
@@ -2976,6 +2987,13 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		return t_invalid
 	}
 	if ptr, is_ptr := e.(^ast.Pointer_Type); is_ptr {
+		if class := class_entity(c, ptr.elem); class != nil {
+			if has_only_statics(class) {
+				report_class(c, ptr.elem, class)
+				return t_invalid
+			}
+			return pointer_to(c, class)
+		}
 		elem := resolve_type(c, ptr.elem)
 		if elem == t_invalid {
 			return t_invalid
@@ -3041,9 +3059,35 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	return entity.type
 }
 
-// report_class reports the use of a .NET class for anything but its static members.
+// class_entity returns the .NET class that a type's name names, inside its binding too;
+// nil for anything else.
+class_entity :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
+	entity, _ := find_name(c, e)
+	if entity == nil || entity.kind != .Type || entity.type == nil || entity.type.kind != .Class {
+		return nil
+	}
+	resolve_name(c, e)
+	return entity.type
+}
+
+// has_only_statics reports whether a .NET class is like `System.Math`: nothing its
+// binding declares needs an object.
+has_only_statics :: proc(t: ^Type) -> bool {
+	for m in t.methods {
+		if !m.is_static {
+			return false
+		}
+	}
+	return len(t.methods) > 0
+}
+
+// report_class reports the use of a .NET class as the type of a value without a `^`.
 report_class :: proc(c: ^Checker, e: ast.Expr, t: ^Type) {
-	errorf(c, ast.expr_pos(e), "`%s` is a .NET class, and values of .NET classes are not supported in this version of Nido", t.name)
+	if has_only_statics(t) {
+		errorf(c, ast.expr_pos(e), "`%s` is a .NET class with only static members, so it has no values", t.name)
+		return
+	}
+	errorf(c, ast.expr_pos(e), "`%s` is a .NET class, so a value of it is always a `^%s`", t.name, t.name)
 }
 
 // report_no_package reports something other than a name where a type's name
@@ -4347,7 +4391,7 @@ slice_inside :: proc(c: ^Checker, t: ^Type) -> ^Type {
 // one.
 check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr) -> bool {
 	if class := named_class(c, callee.expr); class != nil {
-		return check_static_call(c, call, callee, class)
+		return check_dotnet_call(c, call, callee, class, on_type = true)
 	}
 	t := check_value(c, callee.expr)
 	if t == t_invalid {
@@ -4356,6 +4400,9 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 	if t == t_zero {
 		report_no_type(c, callee.expr)
 		return false
+	}
+	if t.kind == .Pointer && t.elem.kind == .Class {
+		return check_dotnet_call(c, call, callee, t.elem, on_type = false)
 	}
 	if t.kind == .Pointer && t.elem.kind == .Struct {
 		t = t.elem // a method is called through a reference
@@ -4422,13 +4469,25 @@ named_class :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	return class
 }
 
-// check_static_call checks a call to a static member of a .NET class:
-// `System.Console.ReadLine()`.
-check_static_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr, class: ^Type) -> bool {
+// check_dotnet_call checks a call to a member of a .NET class: a static one on the type,
+// `System.Console.ReadLine()`, or one of an object's, `r.Next()`.
+check_dotnet_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr, class: ^Type, on_type: bool) -> bool {
 	name := callee.field
 	m := find_method(class, name.name)
-	if group := class.groups[name.name]; group != nil {
-		return check_group_call(c, call, callee, group)
+	group := class.groups[name.name]
+	if group != nil || m != nil && !is_private_here(c, name.name, m.pos) {
+		is_static := group.decl.is_static if group != nil else m.is_static || m.is_new
+		switch {
+		case is_static && !on_type:
+			errorf(c, name.pos, "`%s` belongs to the type `%s`, not to its values", name.name, class.name)
+			return false
+		case !is_static && on_type:
+			errorf(c, ast.expr_pos(callee.expr), "expected a `^%s` before `.%s`, got the type `%s`", class.name, name.name, class.name)
+			return false
+		}
+	}
+	if group != nil {
+		return check_group_call(c, call, callee, group, selector_text(c, callee) if on_type else strings.concatenate({class.name, ".", name.name}, c.allocator))
 	}
 	switch {
 	case m == nil:
@@ -4455,8 +4514,7 @@ Fit :: enum u8 {
 
 // check_group_call checks a call to a procedure group, and records the member it
 // picks.
-check_group_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr, group: ^Group) -> bool {
-	name := selector_text(c, callee)
+check_group_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selector_Expr, group: ^Group, name: string) -> bool {
 	if in_func(c) && !group.decl.is_func {
 		errorf(c, callee.pos, "`%s` is a `proc`, and a `func` can only call `func`s", name)
 		return false
@@ -4614,7 +4672,7 @@ could_be :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> bool {
 	case ^ast.Dot_Name:
 		return to.kind == .Enum && know_values(c, to) && find_enum_value(to, n.name.name) != nil
 	case ^ast.New_Expr:
-		return to.kind == .Pointer
+		return to.kind == .Pointer && to.elem.kind != .Class
 	case ^ast.Composite_Lit:
 		return can_be_shared(to) || to.kind == .Slice
 	case ^ast.Ternary_Expr:
@@ -4957,7 +5015,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 			// It could only be a `new` of that type.
 			errorf(c, n.pos, "expected %s%s, got %s", a_type(c, to), place, a_type(c, pointer_to(c, to)))
 			return t_invalid
-		case to.kind != .Pointer:
+		case to.kind != .Pointer || to.elem.kind == .Class:
 			errorf(c, n.pos, "expected %s%s, got `new {{…}}`", a_type(c, to), place)
 			return t_invalid
 		}
@@ -5244,6 +5302,10 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		if t.kind != .Pointer {
 			errorf(c, ast.expr_pos(n.expr), "expected a reference before `^`, got %s", a_type(c, t))
+			return t_invalid
+		}
+		if t.elem.kind == .Class {
+			errorf(c, ast.expr_pos(n.expr), "`^` can't be used on %s: a .NET object can't be copied", a_type(c, t))
 			return t_invalid
 		}
 		return t.elem
@@ -5548,6 +5610,10 @@ check_field :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> ^Type {
 		t = t.elem // `.` reads through a reference
 	}
 	if t.kind != .Struct {
+		if t.kind == .Pointer && t.elem.kind == .Class {
+			errorf(c, n.field.pos, "`%s` has no member `%s`" if find_method(t.elem, n.field.name) == nil && t.elem.groups[n.field.name] == nil else "expected a value, got the proc `%s.%s`", t.elem.name, n.field.name)
+			return t_invalid
+		}
 		errorf(c, ast.expr_pos(n.expr), "expected a struct before `.%s`, got %s", n.field.name, a_type(c, t))
 		return t_invalid
 	}

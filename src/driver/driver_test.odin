@@ -5736,9 +5736,9 @@ Main :: proc()
 	a, b, c := System.Console.ReadLine()
 ;
 `}}, {
-		"/main.nido:2:6: error: `System.Console` is a .NET class, and values of .NET classes are not supported in this version of Nido",
-		"/main.nido:3:4: error: `System.Console` is a .NET class, and values of .NET classes are not supported in this version of Nido",
-		"/main.nido:4:5: error: `System.Math` is a .NET class, and values of .NET classes are not supported in this version of Nido",
+		"/main.nido:2:6: error: `System.Console` is a .NET class with only static members, so it has no values",
+		"/main.nido:3:4: error: `System.Console` is a .NET class with only static members, so it has no values",
+		"/main.nido:4:5: error: `System.Math` is a .NET class with only static members, so it has no values",
 		"/main.nido:6:2: error: `System.Console.Clear` is a `proc`, and a `func` can only call `func`s",
 		"/main.nido:10:10: error: expected one value, got the 2 values of `System.Console.ReadLine`",
 		"/main.nido:11:17: error: `System.Console` has no member `Nope`",
@@ -5748,8 +5748,8 @@ Main :: proc()
 		"/main.nido:15:2: error: `System.Math.Sqrt` is a `func`, so its result must be used",
 		"/main.nido:16:7: error: expected a value, got the proc `System.Math.Sqrt`",
 		"/main.nido:17:7: error: expected a value, got the type `System.Console`",
-		"/main.nido:18:11: error: `System.Console` is a .NET class, and values of .NET classes are not supported in this version of Nido",
-		"/main.nido:19:7: error: `System.Console` is a .NET class, and values of .NET classes are not supported in this version of Nido",
+		"/main.nido:18:11: error: `System.Console` is a .NET class with only static members, so it has no values",
+		"/main.nido:19:7: error: `System.Console` is a .NET class with only static members, so it has no values",
 		"/main.nido:20:19: error: `System.Math` has no member `Nope`",
 		"/main.nido:22:23: error: expected an `f64`, got an `int`",
 		"/main.nido:23:13: error: expected 3 values, got the 2 values of `System.Console.ReadLine`",
@@ -6204,6 +6204,10 @@ describe_member :: proc(b: ^strings.Builder, info: ^checker.Info, pkg: ^ast.Pack
 		case .String: return "System.String"
 		case .Rune:   return "System.Text.Rune"
 		case .Enum:   return strings.concatenate({checker.package_of(info, t.pos).namespace, ".", t.declared})
+		case .Pointer:
+			if t.elem.kind == .Class {
+				return strings.concatenate({checker.package_of(info, t.elem.pos).namespace, ".", t.elem.declared})
+			}
 		}
 		return t.name // which .NET won't find
 	}
@@ -6236,7 +6240,8 @@ describe_member :: proc(b: ^strings.Builder, info: ^checker.Info, pkg: ^ast.Pack
 		if r := info.results[d]; r != nil {
 			result = "System.String?" if r.kind == .Tuple else type_name(info, r)
 		}
-		fmt.sbprintf(b, "static\t%s\t%s.%s\t%s\t%s", assembly, pkg.namespace, d.receiver.name, checker.dotnet_name(info, d), result)
+		kind := "static" if d.is_static else "new" if d.is_new else "method"
+		fmt.sbprintf(b, "%s\t%s\t%s.%s\t%s\t%s", kind, assembly, pkg.namespace, d.receiver.name, checker.dotnet_name(info, d), result)
 		for param in info.params[d] {
 			fmt.sbprintf(b, "\t%s%s", type_name(info, param.type), "&" if param.by_ref else "")
 		}
@@ -6285,6 +6290,14 @@ foreign "System.Consol"
 	Path :: class ;
 	Path.GetFileName :: static func(path: string) -> string
 	Path.Combine :: static func(a, b: string) -> (string, bool)
+	TextReader :: class ;
+	TextReader.New      :: new proc() -> ^TextReader
+	TextReader.ReadLine :: proc() -> string
+	TextReader.Peek     :: proc() -> i32
+	TextReader.Synchronized :: proc(r: ^TextReader) -> ^TextReader
+	StringReader :: class ;
+	StringReader.New :: new proc(s: string, n: i32) -> ^StringReader
+	StringReader.Read :: static proc() -> i32
 ;
 `}})
 	defer os.remove_all(parent)
@@ -6306,6 +6319,11 @@ System.TypeCode: it has no Objekt=1
 System.Console: there is no assembly System.Consol
 System.IO.Path.GetFileName: its result is System.String?, not System.String
 System.IO.Path.Combine: its result is System.String, not System.String?
+System.IO.TextReader.New: an abstract class can't be made
+System.IO.TextReader.ReadLine: its result is System.String?, not System.String
+System.IO.TextReader.Synchronized: there is no such method
+System.IO.StringReader.New: no constructor takes (System.String, System.Int32)
+System.IO.StringReader.Read: there is no such static method
 `},
 	}) {
 		text := describe_bindings(t, one[0])
@@ -6319,4 +6337,188 @@ System.IO.Path.Combine: its result is System.String, not System.String?
 		want := fmt.tprintf("%schecked %d\n", one[1], strings.count(text, "\n"))
 		testing.expectf(t, state.exit_code == 0 && string(stdout) == want, "exit code %d\n--- got ---\n%s%s--- want ---\n%s", state.exit_code, string(stdout), string(stderr), want)
 	}
+}
+
+@(test)
+build_and_run_dotnet_objects :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "dotnet:System"
+
+Game :: struct
+	name: string
+	rng: ^System.Random
+;
+Dice :: struct
+	sides: i32
+	rng: ^System.Random
+;
+Dice.Roll :: proc() -> i32 => self.rng.Next(1, self.sides + 1)
+shared := System.Random.New(7)
+make_dice :: proc(seed: i32) -> ^System.Random => System.Random.New(seed)
+Main :: proc()
+	r := System.Random.New(42)
+	println(r.Next(1, 101), r.Next(10) < 10, r.Next() >= 0, r.NextDouble() < 1)
+	g := Game{name = "dice", rng = r}
+	h: Game
+	println(g, r, h, h.rng, $"{r} {h.rng}")
+	same := r
+	println(same == r, r == System.Random.New(42), g == g, h.rng == nil, r != nil)
+	d := Dice{6, make_dice(1)}
+	a, b := d.Roll(), d.Roll()
+	d.rng = System.Random.New(1)
+	println(a == d.Roll(), b == d.Roll(), a >= 1 && a <= 6)
+	list := [*]^System.Random{r, nil}
+	append(&list, shared)
+	m := map[^System.Random]string{r = "r", nil = "none"}
+	println(list, m[r], m[nil], m[shared] or_else "?", len(m), m)
+	by_name := map[string]^System.Random{"a" = System.Random.New(42)}
+	println(by_name["a"].Next(1, 101), list[0].Next(5) < 5, make_dice(42).Next(1, 101))
+	p := new Game{"heap", shared}
+	p.rng = list[1] == nil ? r : shared
+	println(p, p.rng == r)
+	fresh := System.Random.New()
+	println(fresh.Next(3) < 3)
+	for x in list do if x != nil do println(x.Next(1, 2))
+	r = nil
+	println(r == nil)
+	println(r)
+;
+`}}, `67 true true true
+Game{name = "dice", rng = System.Random{...}} System.Random{...} Game{name = "", rng = nil} nil System.Random{...} nil
+true false true true true
+true true true
+[System.Random{...}, nil, System.Random{...}] r none ? 2 {System.Random{...} = "r", nil = "none"}
+67 true 67
+new Game{name = "heap", rng = System.Random{...}} true
+true
+1
+1
+true
+nil
+`)
+
+	expect_problems(t, {{"main.nido", `import "dotnet:System"
+Game :: struct
+	rng: ^System.Random
+;
+a: System.Random
+f :: func(r: ^System.Random) -> i32
+	s := System.Random.New(1)
+	return r.Next()
+;
+Main :: proc()
+	r := System.Random.New(42)
+	b := new System.Random{}
+	c := r^
+	r.New(5)
+	System.Random.Next()
+	d := System.Random.NextDouble()
+	r.Nope()
+	e := r.Next
+	g := r.Nope
+	r.Next("a")
+	h: ^System.Random = {}
+	i: ^System.Random = new {}
+	j := System.Random.New("x")
+	k := System.Random.newSeeded(1)
+	r.nextAny()
+	l := new(System.Random)
+	m: ^System.Random = 5
+	n := r == g
+	o := r < r
+	r.Next = 5
+	q: ^^System.Random
+	println(r.Next(1, 2, 3))
+	t := Game{} == Game{}
+;
+`}}, {
+		"/main.nido:5:4: error: `System.Random` is a .NET class, so a value of it is always a `^System.Random`",
+		"/main.nido:7:7: error: `System.Random.New` is a `proc`, and a `func` can only call `func`s",
+		"/main.nido:8:9: error: `System.Random.Next` is a `proc`, and a `func` can only call `func`s",
+		"/main.nido:12:11: error: `System.Random` is a .NET class, so a value of it is always a `^System.Random`",
+		"/main.nido:13:7: error: `^` can't be used on a `^System.Random`: a .NET object can't be copied",
+		"/main.nido:14:4: error: `New` belongs to the type `System.Random`, not to its values",
+		"/main.nido:15:2: error: expected a `^System.Random` before `.Next`, got the type `System.Random`",
+		"/main.nido:16:7: error: expected a `^System.Random` before `.NextDouble`, got the type `System.Random`",
+		"/main.nido:17:4: error: `System.Random` has no member `Nope`",
+		"/main.nido:18:9: error: expected a value, got the proc `System.Random.Next`",
+		"/main.nido:19:9: error: `System.Random` has no member `Nope`",
+		"/main.nido:20:9: error: expected an `int` in a call to `System.Random.Next`, got a `string`",
+		"/main.nido:21:22: error: expected a `^System.Random`, got a `System.Random`",
+		"/main.nido:22:22: error: expected a `^System.Random`, got `new {…}`",
+		"/main.nido:23:25: error: expected an `int` in a call to `System.Random.New`, got a `string`",
+		"/main.nido:24:21: error: `newSeeded` is private to the package `System`",
+		"/main.nido:25:4: error: `nextAny` is private to the package `System`",
+		"/main.nido:26:11: error: `System.Random` is a .NET class, so a value of it is always a `^System.Random`",
+		"/main.nido:27:22: error: expected a `^System.Random`, got an `int`",
+		"/main.nido:29:7: error: expected a number on the left of `<`, got a `^System.Random`",
+		"/main.nido:30:4: error: expected a value, got the proc `System.Random.Next`",
+		"/main.nido:31:6: error: expected a struct, list, fixed array or map type after `^`, got the type `^System.Random`",
+		"/main.nido:32:17: error: expected 0, 1 or 2 arguments to `System.Random.Next`, got 3",
+	})
+
+	// Calls in a row, an object as an argument, and a string that can be missing.
+	TEXT :: `import "dotnet:System.IO"
+foreign "System.Runtime"
+	StringBuilder :: class ;
+	StringBuilder.New          :: static proc{newEmpty, newText}
+	StringBuilder.newEmpty     :: new proc() -> ^StringBuilder
+	StringBuilder.newText      :: new proc(value: string) -> ^StringBuilder
+	StringBuilder.Append       :: proc{appendString, appendI32, appendBuilder}
+	StringBuilder.appendString :: proc(value: string) -> ^StringBuilder
+	StringBuilder.appendI32    :: proc(value: i32) -> ^StringBuilder
+	StringBuilder.appendBuilder :: proc(value: ^StringBuilder) -> ^StringBuilder
+	StringBuilder.Clear        :: proc() -> ^StringBuilder
+	StringBuilder.ToString     :: proc() -> string
+;
+`
+	IO :: `foreign "System.Runtime"
+	StringReader :: class ;
+	StringReader.New      :: new proc(s: string) -> ^StringReader
+	StringReader.ReadLine :: proc() -> (string, bool)
+;
+`
+	expect_output(t, {{"main.nido", `import "dotnet:System.Text"
+import "dotnet:System.IO"
+
+build :: proc(b: ^Text.StringBuilder, n: int) -> ^Text.StringBuilder
+	for i in 0..<n do b.Append(i).Append(",")
+	return b
+;
+Main :: proc()
+	unset: [1]string
+	b := Text.StringBuilder.New(unset[0])
+	println(build(b, 3).Append(nil).Append(Text.StringBuilder.New("end")).ToString(), b)
+	b.Clear().Append("one").Append("").Append("x")
+	println(b.ToString(), len(b.ToString()))
+	r := IO.StringReader.New($"{b.ToString()} two")
+	for
+		line, ok := r.ReadLine()
+		if !ok do break
+		println(line)
+	;
+	println([]^IO.StringReader{r, nil})
+;
+`}, {"dotnet/System.Text/t.nido", TEXT}, {"dotnet/System.IO/i.nido", IO}}, "0,1,2,end Text.StringBuilder{...}\nonex 4\nonex two\n[IO.StringReader{...}, nil]\n", own_bindings = true)
+
+	expect_problems(t, {{"main.nido", "import \"dotnet:X\"\nMain :: proc()\n\tX.B.New()\n;\n"}, {"dotnet/X/x.nido", `foreign "Y"
+	A :: class ;
+	B :: class ;
+	A.New :: new proc() -> i32
+	B.New :: new proc() -> ^B
+	A.Go  :: proc{one, two}
+	A.one :: proc()
+	A.two :: static proc(x: i32)
+	B.Go  :: static proc{one}
+	B.one :: proc()
+	A.C   :: proc(a: A)
+;
+`}}, {
+		"/dotnet/X/x.nido:4:25: error: expected a `^A` as the result of a constructor of `A`, got an `int`",
+		"/dotnet/X/x.nido:6:21: error: `X.A.Go` is not a static group, but `two` is static",
+		"/dotnet/X/x.nido:9:23: error: `X.B.Go` is a static group, but `one` is not static",
+		"/dotnet/X/x.nido:11:19: error: `X.A` is a .NET class, so a value of it is always a `^X.A`",
+	}, own_bindings = true)
+	_, stderr, code, ok := run_files(t, {{"main.nido", "import \"dotnet:System\"\nMain :: proc()\n\tr: ^System.Random\n\tr.Next()\n;\n"}})
+	testing.expectf(t, !ok || code == 2 && strings.contains(stderr, "NullReferenceException"), "exit code %d, stderr: %s", code, stderr)
 }

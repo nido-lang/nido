@@ -395,7 +395,7 @@ class_at :: proc(e: ^Emitter, pos: lexer.Pos) -> string {
 // `'Game'.'Combat'.'Player'`, or `[System.Console]System.'ConsoleColor'`.
 type_name :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	if checker.is_dotnet_enum(t) {
-		return fmt.aprintf("[%s]%s.'%s'", foreign_text(t.enum_decl.foreign_block.assembly, e.allocator), checker.package_of(e.info, t.pos).namespace, t.declared, allocator = e.allocator)
+		return dotnet_type(e, t.enum_decl.foreign_block, t)
 	}
 	return fmt.aprintf("%s.'%s'", class_at(e, t.pos), t.declared, allocator = e.allocator)
 }
@@ -780,7 +780,11 @@ il_kind_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 	case .Map:
 		e.maps = true
 		return fmt.aprintf("class '__Map'<%s, %s>", key_il(e, t), il_type(e, t.elem), allocator = e.allocator)
-	case .Pointer: return "object" // a boxed struct (NIDO_DESIGN.md, ".NET interop")
+	case .Pointer:
+		if t.elem.kind == .Class {
+			return fmt.aprintf("class %s", dotnet_type(e, t.elem.class_decl.foreign_block, t.elem), allocator = e.allocator)
+		}
+		return "object" // a boxed struct (NIDO_DESIGN.md, ".NET interop")
 	}
 	panic("emitter: a type with no IL name")
 }
@@ -1858,16 +1862,25 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	}
 }
 
+// dotnet_type is a .NET type's full name in IL: `[System.Runtime]System.'Random'`.
+dotnet_type :: proc(e: ^Emitter, block: ^ast.Foreign_Decl, t: ^checker.Type) -> string {
+	return fmt.aprintf("[%s]%s.'%s'", foreign_text(block.assembly, e.allocator), checker.package_of(e.info, t.pos).namespace, t.declared, allocator = e.allocator)
+}
+
 // foreign_text is the text of an assembly's name, which is in quotes in a binding.
 foreign_text :: proc(lit: ^ast.Basic_Lit, allocator: mem.Allocator) -> string {
 	text, _ := lexer.unquote_string(lit.text, allocator)
 	return text
 }
 
-// write_foreign_call writes a call to a static member of a .NET type. .NET never
+// write_foreign_call writes a call to a member of a .NET type. .NET never
 // gets a hidden null for a string: it might not treat it as "".
 write_foreign_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) {
 	params := e.info.params[d]
+	is_instance := !d.is_static && !d.is_new
+	if is_instance {
+		write_expr(e, call.callee.(^ast.Selector_Expr).expr)
+	}
 	for arg, i in call.args {
 		if params[i].by_ref {
 			write_reference(e, arg)
@@ -1880,10 +1893,16 @@ write_foreign_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, d: ^ast.Proc_Decl)
 	result := e.info.results[d]
 	can_be_missing := result != nil && result.kind == .Tuple // a string, and whether there is one
 	b := strings.builder_make(e.allocator)
-	fmt.sbprintf(&b, "call %s ", "void" if result == nil else il_type(e, result.elems[0] if can_be_missing else result))
+	// `callvirt` on a nil object is a panic.
+	fmt.sbprintf(&b, "%s %s ", "newobj instance" if d.is_new else "callvirt instance" if is_instance else "call", "void" if result == nil || d.is_new else il_type(e, result.elems[0] if can_be_missing else result))
 	name := checker.dotnet_name(e.info, d, e.allocator)
 	pkg := checker.package_of(e.info, d.pos)
-	fmt.sbprintf(&b, "[%s]%s.%s::'%s'(", foreign_text(d.foreign_block.assembly, e.allocator), pkg.namespace, d.receiver.name, name)
+	fmt.sbprintf(&b, "[%s]%s.%s::", foreign_text(d.foreign_block.assembly, e.allocator), pkg.namespace, d.receiver.name)
+	if d.is_new {
+		strings.write_string(&b, ".ctor(")
+	} else {
+		fmt.sbprintf(&b, "'%s'(", name)
+	}
 	for param, i in params {
 		if i > 0 {
 			strings.write_string(&b, ", ")
@@ -1891,7 +1910,7 @@ write_foreign_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, d: ^ast.Proc_Decl)
 		strings.write_string(&b, param_type(e, param))
 	}
 	strings.write_byte(&b, ')')
-	op(e, strings.to_string(b), (1 if result != nil else 0) - len(params))
+	op(e, strings.to_string(b), (1 if result != nil else 0) - len(params) - (1 if is_instance else 0))
 	if can_be_missing {
 		op(e, "dup", +1)
 		op(e, "ldnull", +1)
@@ -2304,20 +2323,20 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 			opf(e, 0, "call %s", generated_name(e, {.Ref_Text, t.elem}))
 			return
 		}
-		if !inside {
+		if !inside && t.elem.kind != .Class {
 			e.ref_texts[t.elem] = true
 			opf(e, 0, "call string %s::'__text_ref_%s'(object)", class_at(e, t.elem.pos), t.elem.declared)
 			return
 		}
 		// Inside another value, a reference isn't followed, so values that
-		// refer to each other can't print forever.
+		// refer to each other can't print forever. A .NET object is never looked into.
 		some, done := new_label(e), new_label(e)
 		opf(e, -1, "brtrue L%d", some)
 		op(e, `ldstr "nil"`, +1)
 		opf(e, 0, "br L%d", done)
 		write_label(e, some)
 		e.stack -= 1 // this path arrives without the "nil"
-		short := "new [...]" if has_elements(t.elem) else "new {...}" if t.elem.kind == .Map else fmt.aprintf("new %s{{...}}", printed_name(e, t.elem), allocator = e.allocator)
+		short := "new [...]" if has_elements(t.elem) else "new {...}" if t.elem.kind == .Map else fmt.aprintf("%s%s{{...}}", "" if t.elem.kind == .Class else "new ", printed_name(e, t.elem), allocator = e.allocator)
 		opf(e, +1, "ldstr %s", il_string_literal(short, e.allocator))
 		write_label(e, done)
 	}

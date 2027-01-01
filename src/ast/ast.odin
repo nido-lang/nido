@@ -72,6 +72,7 @@ Foreign_Decl :: struct {
 
 // Name :: class, then `;`: a .NET class, in a `foreign` block.
 Class_Decl :: struct {
+	foreign_block: ^Foreign_Decl,
 	pos:  Pos, // the name
 	name: ^Ident,
 	end:  Pos, // the closing `;`
@@ -83,6 +84,7 @@ Group_Decl :: struct {
 	pos:      Pos, // the type's name
 	receiver: ^Ident,
 	name:     ^Ident,
+	is_static: bool,
 	is_func:  bool,
 	members:  [dynamic]^Ident,
 }
@@ -142,6 +144,8 @@ Proc_Decl :: struct {
 
 	// A member of a .NET type, which has no body: `static proc() = "WriteLine"`.
 	foreign_block: ^Foreign_Decl, // the block it is in; nil for a proc of Nido's
+	is_static:     bool,          // it belongs to the type, not to its values
+	is_new:        bool,          // a constructor
 	foreign_name:  ^Basic_Lit,    // its .NET name; nil if that is its group's, or `name`
 }
 

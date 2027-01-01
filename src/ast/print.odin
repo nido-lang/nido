@@ -45,7 +45,7 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 		write_expr(b, d.type)
 		strings.write_byte(b, ')')
 	case ^Proc_Decl:
-		strings.write_string(b, "(static " if d.foreign_block != nil else "(")
+		strings.write_string(b, "(static " if d.is_static else "(new " if d.is_new else "(")
 		strings.write_string(b, "func " if d.is_func else "proc ")
 		if d.receiver != nil {
 			strings.write_string(b, d.receiver.name)
@@ -120,7 +120,8 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 		strings.write_byte(b, ')')
 	case ^Group_Decl:
 		// (static proc Console.Write {one two})
-		strings.write_string(b, "(static func " if d.is_func else "(static proc ")
+		strings.write_string(b, "(static " if d.is_static else "(")
+		strings.write_string(b, "func " if d.is_func else "proc ")
 		strings.write_string(b, d.receiver.name)
 		strings.write_byte(b, '.')
 		strings.write_string(b, d.name.name)

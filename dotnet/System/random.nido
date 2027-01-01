@@ -1,0 +1,19 @@
+// .NET's `System.Random`: random numbers. The same seed gives the same numbers on every
+// run, but not always in another version of .NET.
+
+foreign "System.Runtime"
+	Random :: class ;
+
+	Random.New         :: static proc{newUnseeded, newSeeded}
+	Random.newUnseeded :: new proc() -> ^Random
+	Random.newSeeded   :: new proc(seed: i32) -> ^Random
+
+	// From 0, or `min`, up to but not including `max`.
+	Random.Next      :: proc{nextAny, nextBelow, nextRange}
+	Random.nextAny   :: proc() -> i32
+	Random.nextBelow :: proc(max: i32) -> i32
+	Random.nextRange :: proc(min, max: i32) -> i32
+
+	// From 0.0 up to but not including 1.0.
+	Random.NextDouble :: proc() -> f64
+;

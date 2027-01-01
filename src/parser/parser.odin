@@ -533,7 +533,7 @@ parse_type_name :: proc(p: ^Parser) -> ast.Expr {
 	return sel
 }
 
-// ForeignDecl = "foreign" string_lit NL { ( ClassDecl | EnumDecl | StaticDecl | GroupDecl | ConstantDecl ) NL } ";" .
+// ForeignDecl = "foreign" string_lit NL { ( ClassDecl | EnumDecl | MemberDecl | GroupDecl | ConstantDecl ) NL } ";" .
 // ClassDecl   = identifier "::" "class" [ NL ] ";" .
 // Returns nil after reporting an error in the header. A broken declaration is
 // reported and skipped, and the rest of the block still parses.
@@ -566,8 +566,8 @@ parse_foreign_decl :: proc(p: ^Parser) -> ^ast.Foreign_Decl {
 }
 
 // ConstantDecl = identifier "." identifier "::" Expr .
-// GroupDecl    = identifier "." identifier "::" "static" ( "proc" | "func" ) "{" identifier { "," identifier } [ "," ] "}" .
-// StaticDecl   = identifier "." identifier "::" "static" ( "proc" | "func" ) [ Signature ] [ "->" Results ] [ "=" string_lit ] .
+// GroupDecl    = identifier "." identifier "::" [ "static" ] ( "proc" | "func" ) "{" identifier { "," identifier } [ "," ] "}" .
+// MemberDecl   = identifier "." identifier "::" [ "static" | "new" ] ( "proc" | "func" ) [ Signature ] [ "->" Results ] [ "=" string_lit ] .
 parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 	if p.tok.kind != .Ident {
 		error_here(p, fmt.aprintf("expected a declaration, got %s", describe(p, p.tok), allocator = p.allocator))
@@ -589,7 +589,7 @@ parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 			return nil
 		}
 		d := new_node(p, ast.Class_Decl)
-		d.pos, d.name = pos, name
+		d.pos, d.name, d.foreign_block = pos, name, block
 		if p.tok.kind != .Semicolon { // `Math :: class ;` has nothing in it
 			expect_line_end(p, "`class`")
 		}
@@ -612,7 +612,26 @@ parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 	if !expect(p, .Double_Colon, "`::`") {
 		return nil
 	}
-	if p.tok.kind != .Static && p.tok.kind != .Proc && p.tok.kind != .Func {
+	d := new_node(p, ast.Proc_Decl)
+	d.pos, d.receiver, d.foreign_block, d.name = pos, name, block, member
+	#partial switch p.tok.kind {
+	case .Static:
+		d.is_static = true
+		next(p)
+	case .New:
+		d.is_new = true
+		next(p)
+		if p.tok.kind != .Proc || peek_kind(p, 1) == .Open_Brace {
+			if p.tok.kind == .Proc {
+				next(p)
+				error_here(p, "expected `(` after `new proc`, got `{`")
+			} else {
+				error_here(p, fmt.aprintf("expected `proc` after `new`, got %s", describe(p, p.tok), allocator = p.allocator))
+			}
+			return nil
+		}
+	case .Proc, .Func:
+	case:
 		c := new_node(p, ast.Var_Decl)
 		c.pos, c.receiver, c.kind = pos, name, .Constant
 		c.names = make([dynamic]^ast.Ident, p.allocator)
@@ -624,11 +643,6 @@ parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 		append(&c.names, member)
 		append(&c.values, value)
 		return c
-	}
-	d := new_node(p, ast.Proc_Decl)
-	d.pos, d.receiver, d.foreign_block, d.name = pos, name, block, member
-	if !expect(p, .Static, "`static`") {
-		return nil
 	}
 	if p.tok.kind != .Proc && p.tok.kind != .Func {
 		error_here(p, fmt.aprintf("expected `proc` or `func` after `static`, got %s", describe(p, p.tok), allocator = p.allocator))
@@ -655,7 +669,7 @@ parse_foreign_member :: proc(p: ^Parser, block: ^ast.Foreign_Decl) -> ast.Decl {
 // inside the braces are skipped, as in a call.
 parse_group :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> ast.Decl {
 	g := new_node(p, ast.Group_Decl)
-	g.pos, g.receiver, g.name, g.is_func = d.pos, d.receiver, d.name, p.tok.kind == .Func
+	g.pos, g.receiver, g.name, g.is_static, g.is_func = d.pos, d.receiver, d.name, d.is_static, p.tok.kind == .Func
 	g.members = make([dynamic]^ast.Ident, p.allocator)
 	next(p) // proc or func
 	p.bracket_depth += 1
