@@ -445,14 +445,11 @@ find_name :: proc(c: ^Checker, e: ast.Expr) -> (entity: ^Entity, pkg: ^ast.Packa
 		id, is_ident := n.expr.(^ast.Ident)
 		if !is_ident {
 			// `System.Math.PI`, a constant of a .NET type.
-			if class, pkg_of_class := find_class(c, n.expr); class != nil && class.constants[n.field.name] != nil {
-				return class.constants[n.field.name], pkg_of_class
-			}
-			return nil, nil
+			return find_constant(c, n)
 		}
 		before := find(c, id)
 		if before == nil || before.kind != .Package {
-			return nil, nil
+			return find_constant(c, n) // `Math.PI`, after `Math as System.Math`
 		}
 		before.used = true
 		return c.scopes[before.imported].names[n.field.name], before.imported
@@ -462,18 +459,30 @@ find_name :: proc(c: ^Checker, e: ast.Expr) -> (entity: ^Entity, pkg: ^ast.Packa
 
 // find_class returns the .NET class an expression names, or nil. For the .NET name of
 // a built-in type, it is the one that holds its static members.
-find_class :: proc(c: ^Checker, e: ast.Expr) -> (class: ^Type, pkg: ^ast.Package) {
-	if _, is_sel := e.(^ast.Selector_Expr); !is_sel {
-		return nil, nil
+find_class :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
+	entity, _ := find_name(c, e)
+	if entity == nil || entity.kind != .Type {
+		return nil
 	}
-	entity: ^Entity
-	entity, pkg = find_name(c, e)
+	if entity.alias != nil {
+		resolve_alias(c, entity)
+	} else if _, is_sel := e.(^ast.Selector_Expr); !is_sel {
+		return nil // in a binding, which uses no members
+	}
 	switch {
-	case entity == nil || entity.kind != .Type:
 	case entity.members != nil:
-		return entity.members, pkg
+		return entity.members
 	case entity.type != nil && entity.type.kind == .Class:
-		return entity.type, pkg
+		return entity.type
+	}
+	return nil
+}
+
+// find_constant finds a constant of a .NET type, such as `System.Math.PI`.
+find_constant :: proc(c: ^Checker, n: ^ast.Selector_Expr) -> (entity: ^Entity, pkg: ^ast.Package) {
+	if class := find_class(c, n.expr); class != nil && class.constants[n.field.name] != nil {
+		entity = class.constants[n.field.name]
+		return entity, entity.pkg
 	}
 	return nil, nil
 }
@@ -2028,7 +2037,15 @@ resolve_alias :: proc(c: ^Checker, e: ^Entity) {
 	saved_scope := c.scope
 	c.scope = c.package_scope
 
-	t := resolve_type(c, e.alias.type)
+	// A .NET class can have a second name too, though only a `^T` to one is the type
+	// of a value, and so can the .NET name of a built-in type, with its members.
+	t := class_entity(c, e.alias.type)
+	if t == nil {
+		t = resolve_type(c, e.alias.type)
+		if target, _ := find_name(c, e.alias.type); target != nil && target.kind == .Type && !e.alias.is_distinct {
+			e.members = target.members
+		}
+	}
 
 	c.scope = saved_scope
 	pop(&c.chain)
@@ -3114,6 +3131,9 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 // nil for anything else.
 class_entity :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	entity, _ := find_name(c, e)
+	if entity != nil && entity.alias != nil {
+		resolve_alias(c, entity)
+	}
 	if entity == nil || entity.kind != .Type || entity.type == nil || entity.type.kind != .Class {
 		return nil
 	}
@@ -4525,7 +4545,7 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 // named_class returns the .NET class an expression names, such as `System.Console`,
 // or nil if it is anything else.
 named_class :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
-	class, _ := find_class(c, e)
+	class := find_class(c, e)
 	if class != nil {
 		resolve_name(c, e)
 	}
@@ -5474,6 +5494,9 @@ check_name :: proc(c: ^Checker, name: ast.Expr, entity: ^Entity) -> ^Type {
 		}
 		return entity.type
 	case .Proc, .Type, .Package:
+		if entity.alias != nil && entity.type == t_invalid {
+			return t_invalid // its declaration was reported
+		}
 		errorf(c, ast.expr_pos(name), "expected a value, got %s", describe_entity(c, entity))
 	}
 	return t_invalid

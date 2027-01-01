@@ -411,8 +411,9 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup), `x.(T)`, variadic parameters (`..args`), default values (`limit: int = 0`) and named arguments (`limit = 2`).
+- **Milestone 9a, interfaces:** interface declarations, type switches (`switch v in x`, also with a setup) and `x.(T)`.
 - **Milestone 9b, errors:** `or_return`, `or_else` after a call, `try` and `defer`, and `u8"…"` strings.
+- **Milestone 9c, nicer calls and text:** variadic parameters (`..args`), default values (`limit: int = 0`), named arguments (`limit = 2`) and options for values in strings (`{price:.2}`).
 - **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`) in ordinary code.
 - **Milestone 11a, generic procs:** `$T` in a parameter's type, and `where` before the body.
 - **Milestone 11b, generic types:** type parameters after `struct`, and types with arguments (`Stack(string)`).

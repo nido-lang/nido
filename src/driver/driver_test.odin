@@ -5736,7 +5736,6 @@ Main :: proc()
 	a, b, c := System.Console.ReadLine()
 ;
 `}}, {
-		"/main.nido:2:6: error: `System.Console` is a .NET class with only static members, so it has no values",
 		"/main.nido:3:4: error: `System.Console` is a .NET class with only static members, so it has no values",
 		"/main.nido:4:5: error: `System.Math` is a .NET class with only static members, so it has no values",
 		"/main.nido:6:2: error: `System.Console.Clear` is a `proc`, and a `func` can only call `func`s",
@@ -6728,4 +6727,98 @@ Main :: proc()
 		"/dotnet/X/x.nido:4:3: error: `X.A.New` is already declared",
 		"/dotnet/X/x.nido:5:8: error: `Nope` is not declared",
 	}, own_bindings = true)
+}
+
+@(test)
+build_and_run_dotnet_aliases :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "dotnet:System"
+import "ui"
+
+Console as System.Console
+Math as System.Math
+Random as System.Random
+Int as System.Int32
+Out as ui.Out
+
+Main :: proc()
+	line, ok := Console.ReadLine()
+	println(line, ok)
+	Console.ForegroundColor = .Green
+	Console.ResetColor()
+	d := Dice{Random.New(42)}
+	same: ^System.Random = d.rng
+	ref: Ref = same
+	println(d.Roll(), ui.Roll(d.rng) < 7, d, ref == same)
+	n: Int
+	println(Int.TryParse("12", &n), n, Int.MaxValue, Int(2.5))
+	println(area(2), TAU, Math.Max(2, 3), Math.Round(2.5, .AwayFromZero))
+	Out.WriteLine("out")
+	ui.Out.WriteLine(ui.Rng.New(42).Next(1, 101))
+;
+`}, {"other.nido", `// Uses the aliases without importing anything.
+Dice :: struct
+	rng: ^Random
+;
+Ref as ^Random
+Dice.Roll :: proc() -> i32 => self.rng.Next(1, 7)
+area :: func(r: f64) -> f64 => Math.PI * Math.Sqrt(r * r) * r
+const TAU := Math.PI * 2
+`}, {"ui/u.nido", `import "dotnet:System"
+Out as System.Console
+Rng as System.Random
+Roll :: proc(r: ^Rng) -> i32 => r.Next(1, 7)
+`}}, `hi true
+5 true Dice{rng = System.Random{...}} true
+true 12 2147483647 2
+12.566370614359172 6.283185307179586 3 3
+out
+67
+`, input = "hi\n")
+
+	expect_problems(t, {{"main.nido", `import "dotnet:System"
+Console as System.Console
+Random as System.Random
+Mine as distinct System.Random
+Loop as Loop2
+Loop2 as Loop
+x: Random
+y: ^Console
+Random.Foo :: proc()
+;
+Main :: proc()
+	Console.Nope()
+	r := Random.New(1)
+	r.New(2)
+	a := Random.Next()
+	b := Console
+	c := Random.newSeeded(1)
+	Random = 5
+	d := new Random{}
+	e := Random(5)
+	Console.ForegroundColor = .Purple
+	Random := 5
+	f := Random.New(3)
+;
+`}}, {
+		"/main.nido:4:18: error: expected a number type, `string` or a struct after `distinct`, got the type `System.Random`",
+		"/main.nido:5:1: error: `Loop` is defined in terms of itself: `Loop` -> `Loop2` -> `Loop`",
+		"/main.nido:7:4: error: `System.Random` is a .NET class, so a value of it is always a `^System.Random`",
+		"/main.nido:8:5: error: `System.Console` is a .NET class with only static members, so it has no values",
+		"/main.nido:9:1: error: `Random` is an alias, and methods can't be declared through an alias",
+		"/main.nido:12:10: error: `System.Console` has no member `Nope`",
+		"/main.nido:14:4: error: `New` belongs to the type `System.Random`, not to its values",
+		"/main.nido:15:7: error: expected a `^System.Random` before `.Next`, got the type `System.Random`",
+		"/main.nido:16:7: error: expected a value, got the type `Console`",
+		"/main.nido:17:14: error: `newSeeded` is private to the package `System`",
+		"/main.nido:18:2: error: expected a variable on the left of `=`, got the type `Random`",
+		"/main.nido:19:11: error: `System.Random` is a .NET class, so a value of it is always a `^System.Random`",
+		"/main.nido:20:7: error: `System.Random` is a .NET class, so a value of it is always a `^System.Random`",
+		"/main.nido:21:29: error: `System.ConsoleColor` has no value `Purple`",
+		"/main.nido:23:7: error: expected a struct before `.New`, got an `int`",
+	})
+	// An alias that names nothing is reported once, and not where it is used.
+	expect_problems(t, {{"main.nido", "R as System.Random\nMain :: proc()\n\tr := R.New(1)\n\tprintln(R.X, r)\n;\n"}}, {
+		"/main.nido:1:6: error: `System` is not declared",
+	})
 }
