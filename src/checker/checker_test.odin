@@ -1212,7 +1212,7 @@ PLAYER :: "Player :: struct\n\tName: string\n\thp: int\n\ttarget: ^Player\n;\n"
 references_check :: proc(t: ^testing.T) {
 	// `new T{…}` gives a `^T`; `nil` and `zero` are a `^T` that points at
 	// nothing; `==` and `!=` compare which value two references point at.
-	expect_ok(t, with_procs("p := new Player{Name = \"x\", target = new Player{}}\n\tq: ^Player\n\tq = p\n\tn: ^Player = nil\n\tn = zero\n\tprintln(p == q, q != nil, nil == q, p == zero, same(p, q), make() == nil)", PLAYER +
+	expect_ok(t, with_procs("p := new Player{Name = \"x\", target = new Player{}}\n\tq: ^Player\n\tq = p\n\tn: ^Player = nil\n\tn = nil\n\tprintln(p == q, q != nil, nil == q, p == nil, same(p, q), make() == nil)", PLAYER +
 		"same :: func(a, b: ^Player) -> bool => a == b\nmake :: func -> ^Player => new Player{}\n"))
 	// A `::` reference, and a struct holding references, compared by value.
 	expect_ok(t, with_procs("p :: new Player{}\n\ta, b: Player\n\tb.target = p\n\tprintln(a == b, p != nil)", PLAYER))
@@ -1725,7 +1725,7 @@ list_errors :: proc(t: ^testing.T) {
 
 @(test)
 shared_lists :: proc(t: ^testing.T) {
-	expect_ok(t, with_procs("a := new [*]int{1, 2}\n\tb: ^[*]int = new {3}\n\tc := new([*]rune)\n\td := new Ints{}\n\tappend(a, 1)\n\tappend(a, ..b^)\n\ta[0] = pop(b)\n\tb^ = a^\n\ts := a[1:]\n\td = keep(b)\n\tt := Team{a, zero}\n\tappend(t.scores, 1)\n\tprintln(a == b, a^ == b^, a != nil, d == zero, len(s), len(c), t.scores == a)\n\tg :: new [*]int{}\n\tappend(g, 1)", "Ints as [*]int\nTeam :: struct\n\tscores: ^[*]int\n\tkids: ^[*]Team\n;\nkeep :: func(p: ^[*]int) -> ^[*]int => p^[0] > 1 ? p : new {1}\n"))
+	expect_ok(t, with_procs("a := new [*]int{1, 2}\n\tb: ^[*]int = new {3}\n\tc := new([*]rune)\n\td := new Ints{}\n\tappend(a, 1)\n\tappend(a, ..b^)\n\ta[0] = pop(b)\n\tb^ = a^\n\ts := a[1:]\n\td = keep(b)\n\tt := Team{a, nil}\n\tappend(t.scores, 1)\n\tprintln(a == b, a^ == b^, a != nil, d == nil, len(s), len(c), t.scores == a)\n\tg :: new [*]int{}\n\tappend(g, 1)", "Ints as [*]int\nTeam :: struct\n\tscores: ^[*]int\n\tkids: ^[*]Team\n;\nkeep :: func(p: ^[*]int) -> ^[*]int => p^[0] > 1 ? p : new {1}\n"))
 	expect_message(t, with_procs("a := new [*]int{1, 2}\n\tprintln(a^[0])\n\tx: [*]int = a", ""), 4, 14, "expected a `[*]int`, got a `^[*]int`")
 	expect_message(t, with_procs("a := new [*]int{1, 2}\n\tprintln(a^[0])\n\tx: ^[*]int = {1}", ""), 4, 15, "expected a `^[*]int`, got a `[*]int`")
 	expect_message(t, with_procs("a := new [*]int{1, 2}\n\tprintln(a^[0])\n\tx: [*]int = new {1}", ""), 4, 14, "expected a `[*]int`, got a `^[*]int`")
@@ -2249,4 +2249,22 @@ map_keys_and_shared_maps :: proc(t: ^testing.T) {
 	expect_message(t, "f :: func(m: ^map[string]int) -> int\n\tm[\"a\"] = 1\n\treturn 1\n;\nMain :: proc() => println(f(nil))", 2, 2, "`m[\"a\"]` can't be changed in a `func`")
 	expect_message(t, "f :: func(m: ^map[string]int) -> int\n\tdelete(m, \"a\")\n\treturn 1\n;\nMain :: proc() => println(f(nil))", 2, 9, "`m^` can't be changed in a `func`")
 	expect_message(t, "f :: func(m: ^map[string]int) -> int\n\tfor _, &v in m do v = 1\n\treturn 1\n;\nMain :: proc() => println(f(nil))", 2, 20, "`v` can't be changed in a `func`")
+}
+
+@(test)
+zero_and_nil :: proc(t: ^testing.T) {
+	DECLS :: "P :: struct\n\tnext: ^P\n\tn: int\n;\nShape :: interface\n\tArea :: func -> int\n;\nmake_p :: func(p: ^P) -> ^P => p\n"
+	expect_ok(t, with_procs("p: ^P\n\tq: P = zero\n\ts: Shape\n\tl: [*]^P = zero\n\tp = nil\n\tprintln(p == nil, q == zero, s == nil, l == zero, P{}, make_p(nil))", DECLS))
+	bad :: proc(t: ^testing.T, body: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(body, DECLS), line, column, message, loc)
+	}
+	bad(t, "p: ^P = zero", 2, 10, "expected a `^P`, got `zero`")
+	bad(t, "s: Shape = zero", 2, 13, "expected a `Shape`, got `zero`")
+	bad(t, "p: ^P\n\tprintln(p == zero)", 3, 15, "expected a `^P` on the right of `==`, got `zero`")
+	bad(t, "s: Shape\n\tprintln(zero != s)", 3, 10, "expected a `Shape` on the left of `!=`, got `zero`")
+	bad(t, "println(make_p(zero))", 2, 17, "expected a `^P`, got `zero`")
+	bad(t, "p := P{zero, 1}", 2, 9, "expected a `^P`, got `zero`")
+	bad(t, "p: P = nil", 2, 9, "expected a `P`, got `nil`")
+	bad(t, "l: [*]^P = {zero}", 2, 14, "expected a `^P`, got `zero`")
+	expect_message(t, "f :: func() -> (^int, int) => 1\nMain :: proc()\n;", 1, 18, "expected a struct, list, fixed array or map type after `^`, got the type `int`")
 }

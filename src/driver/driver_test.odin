@@ -1229,7 +1229,7 @@ Main :: proc()
 	println(a == b, a == c, same(a, c), a != nil)
 
 	n: ^Player
-	println(n == nil, n == zero, n == a)
+	println(n == nil, nil == n, n == a)
 	n = b
 	println(n == b, n != nil)
 
@@ -3603,7 +3603,7 @@ Main :: proc()
 	d[0] = 0
 	println(a^[0], d[0], pop(a), len(b^))
 	e: ^[*]int
-	println(e == nil, e == zero)
+	println(e == nil, nil == e)
 	e = new {7}
 	s := e[:]
 	s[0] = 8
@@ -6905,7 +6905,7 @@ Main :: proc()
 	greet(Puppy(d))
 	n = c
 	println(n.Name())
-	n = zero
+	n = nil
 
 	scene := Scene{shape = c, title = d}
 	scene.all["a"] = c

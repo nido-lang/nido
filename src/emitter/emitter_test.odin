@@ -875,7 +875,7 @@ references_emit :: proc(t: ^testing.T) {
 	// A `^T` is an `object` holding a boxed `T`: `new` builds the literal and
 	// boxes it, `nil` is `ldnull`, and `==` compares the references.
 	POINT :: "valuetype 'Hello'.'Point'"
-	src := "Main :: proc()\n\tp := new Point{1, 2, nil}\n\tq: ^Point\n\tb := p == q\n\tq = nil\n\tc := p != zero\n;\n" +
+	src := "Main :: proc()\n\tp := new Point{1, 2, nil}\n\tq: ^Point\n\tb := p == q\n\tq = nil\n\tc := p != nil\n;\n" +
 		"Point :: struct\n\tX, Y: int\n\tnext: ^Point\n;\nF :: func(p: ^Point) -> ^Point => p\n"
 	il := emit_src(t, src)
 	for want in ([]string{

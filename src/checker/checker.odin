@@ -5027,7 +5027,7 @@ could_be :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> bool {
 		}
 		return true
 	}
-	return to.kind == .Pointer if is_nil(e) else true
+	return is_nilable(to) == is_nil(e)
 }
 
 // in_func reports whether the code being checked is in a `func`.
@@ -5276,6 +5276,12 @@ is_zero :: proc(e: ast.Expr) -> bool {
 	return is_lit && lit.kind == .Zero
 }
 
+// is_nilable reports whether a type is a reference, which `nil` is for: a `^T` or an
+// interface. `zero` is for every other.
+is_nilable :: proc(t: ^Type) -> bool {
+	return t.kind == .Pointer || t.kind == .Interface
+}
+
 // is_nil reports whether an expression is the literal `nil`.
 is_nil :: proc(e: ast.Expr) -> bool {
 	lit, is_lit := e.(^ast.Basic_Lit)
@@ -5378,10 +5384,15 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 		case to.kind == .Zero || is_untyped(to):
 			error_at(c, ast.expr_pos(e), NIL_HAS_NO_TYPE)
 			return t_invalid
-		case to.kind != .Pointer && to.kind != .Interface:
+		case !is_nilable(to):
 			errorf(c, ast.expr_pos(e), "expected %s%s, got `nil`", a_type(c, to), place)
 			return t_invalid
 		}
+	}
+	if is_zero(e) && is_nilable(to) {
+		// `zero` is a value, and `nil` is nothing.
+		errorf(c, ast.expr_pos(e), "expected %s%s, got `zero`", a_type(c, to), place)
+		return t_invalid
 	}
 	value: Constant
 	#partial switch to.kind {
