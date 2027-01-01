@@ -8109,9 +8109,9 @@ Main :: proc()
 	_ = IO.File.Delete(path)
 	println(IO.File.Exists(path), IO.File.Delete(path))
 	text, err = IO.File.ReadAllText(path)
-	println(text == "", err, len(err.Message()) > 20, copy(path, path) == nil)
+	println(text == "", $"{err}" == $"System.IO.FileNotFoundException{{Message = \"{err.Message()}\"}}", len(err.Message()) > 20, copy(path, path) == nil)
 	p: Problem = err
-	println(p, p == err, [*]Error{err, nil}, Holder{err, 1})
+	println($"{p}" == $"{err}", p == err, [*]Error{err, nil}, Holder{err, 1})
 	unset: [1]string
 	text, err = IO.File.ReadAllText(unset[0])
 	println(1 + len(text), err)
@@ -8125,10 +8125,10 @@ nil
 hi!
 more 😀 nil true
 false nil
-true System.IO.FileNotFoundException{...} true false
-System.IO.FileNotFoundException{...} true [System.IO.FileNotFoundException{...}, nil] Holder{err = System.IO.FileNotFoundException{...}, n = 1}
-1 System.ArgumentException{...}
-failed: System.ArgumentException{...}
+true true true false
+true true [System.IO.FileNotFoundException{...}, nil] Holder{err = System.IO.FileNotFoundException{...}, n = 1}
+1 System.ArgumentException{Message = "The value cannot be an empty string. (Parameter 'path')"}
+failed: System.ArgumentException{Message = "The value cannot be an empty string. (Parameter 'path')"}
 `, input = strings.concatenate({path, "\n"}, context.temp_allocator))
 }
 
@@ -8198,10 +8198,10 @@ Main :: proc()
 `}, {"dotnet/System/c.nido", CONVERT}, {"dotnet/System.IO/r.nido", READER}}, `false nil
 one nil
 true nil
-0 System.ObjectDisposedException{...}
+0 System.ObjectDisposedException{Message = "Cannot read from a closed TextReader."}
 5
 42 nil
-0 System.FormatException{...}
+0 System.FormatException{Message = "The input string 'x' was not in a correct format."}
 255 nil
 `, own_bindings = true)
 }

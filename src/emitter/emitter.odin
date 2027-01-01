@@ -5384,7 +5384,7 @@ write_interface_text :: proc(e: ^Emitter, t: ^checker.Type, how: enum u8 {Whole,
 		e.stack -= 1 // this path arrives without a text
 	}
 	if len(e.tries) > 0 && fits(e, e.info.error, t) {
-		// A .NET exception, by its type.
+		// A .NET exception, by its type, with its message when it stands alone.
 		next := new_label(e)
 		op(e, "ldarg 0", +1)
 		op(e, "isinst '__Caught'", 0)
@@ -5395,7 +5395,18 @@ write_interface_text :: proc(e: ^Emitter, t: ^checker.Type, how: enum u8 {Whole,
 		op(e, "ldfld class [System.Runtime]System.Exception '__Caught'::'exception'", 0)
 		op(e, "callvirt instance class [System.Runtime]System.Type [System.Runtime]System.Object::GetType()", 0)
 		op(e, "callvirt instance string [System.Runtime]System.Type::get_FullName()", 0)
-		opf(e, +1, "ldstr %s", "\"`\"" if how == .Name else "\"{...}\"")
+		switch how {
+		case .Whole:
+			op(e, `ldstr "{Message = "`, +1)
+			op(e, "ldarg 0", +1)
+			op(e, "castclass '__Caught'", 0)
+			op(e, "call instance string '__Caught'::'Message'()", 0)
+			call_helper(e, .Quote)
+			op(e, "call string [System.Runtime]System.String::Concat(string, string, string)", -2)
+			op(e, `ldstr "}"`, +1)
+		case .Short: op(e, `ldstr "{...}"`, +1)
+		case .Name:  op(e, "ldstr \"`\"", +1)
+		}
 		op(e, "call string [System.Runtime]System.String::Concat(string, string, string)", -2)
 		opf(e, 0, "br L%d", done)
 		write_label(e, next)
