@@ -24,6 +24,10 @@ write_file :: proc(b: ^strings.Builder, f: ^File) {
 				strings.write_byte(b, ' ')
 			}
 			write_expr(b, imp.path)
+			for name in imp.names {
+				strings.write_byte(b, ' ')
+				strings.write_string(b, name.name)
+			}
 			strings.write_byte(b, ')')
 		}
 		for decl in f.decls {

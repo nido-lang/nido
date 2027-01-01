@@ -698,6 +698,9 @@ lexer_error_inside_a_body :: proc(t: ^testing.T) {
 other_string_literals :: proc(t: ^testing.T) {
 	expect_ast(t, in_main("f(`raw`, u8\"bytes\")"), main_tree("(call f `raw` u8\"bytes\")"))
 	expect_ast(t, "import `core:fmt`", "(file (import `core:fmt`))")
+	expect_ast(t, "import s \"core:strings\" {Trim,\n\tFind,\n}", `(file (import s "core:strings" Trim Find))`)
+	expect_message(t, "import \"a\" {}", 1, 13, "expected a name to import, got `}`")
+	expect_message(t, "import \"a\" {B C}", 1, 15, "expected `,` or `}` in the list of names, got `C`")
 }
 
 @(test)

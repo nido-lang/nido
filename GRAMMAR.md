@@ -274,10 +274,10 @@ Imports come before all other declarations, and apply only to their own file (NI
 ### Imports
 
 ```
-ImportDecl   = "import" [ identifier ] string_lit .
+ImportDecl   = "import" [ identifier ] string_lit [ "{" identifier { "," identifier } [ "," ] "}" ] .
 ```
 
-The optional identifier is an alias (`import netutils "net/utils"`). The string is an import path such as `"core:strings"`, `"dotnet:System.Text"`, `"github:tausy/mylib"` or a project path such as `"combat"`.
+The optional identifier is an alias (`import netutils "net/utils"`). The string is an import path such as `"core:strings"`, `"dotnet:System.Text"`, `"github:tausy/mylib"` or a project path such as `"combat"`. The names in braces can be used without the package's: `import "core:strings" {Trim, Replace}`.
 
 ### Declarations
 

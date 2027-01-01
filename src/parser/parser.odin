@@ -1694,10 +1694,41 @@ parse_import :: proc(p: ^Parser) -> ^ast.Import {
 	#partial switch p.tok.kind {
 	case .String, .Raw_String:
 		imp.path = parse_basic_lit(p)
+		if p.tok.kind == .Open_Brace && !parse_import_names(p, imp) {
+			return nil
+		}
 		return imp
 	}
 	error_here(p, fmt.aprintf("expected an import path, got %s", describe(p, p.tok), allocator = p.allocator))
 	return nil
+}
+
+// parse_import_names parses the list after an import's path, `{Trim, Replace}`.
+parse_import_names :: proc(p: ^Parser, imp: ^ast.Import) -> bool {
+	imp.names = make([dynamic]^ast.Ident, p.allocator)
+	p.bracket_depth += 1
+	defer p.bracket_depth -= 1
+	next(p) // {
+	skip_newlines(p)
+	for {
+		if p.tok.kind != .Ident {
+			error_here(p, fmt.aprintf("expected a name to import, got %s", describe(p, p.tok), allocator = p.allocator))
+			return false
+		}
+		append(&imp.names, parse_ident(p))
+		skip_newlines(p)
+		if p.tok.kind == .Comma {
+			next(p)
+			skip_newlines(p)
+		} else if p.tok.kind != .Close_Brace {
+			error_here(p, fmt.aprintf("expected `,` or `}}` in the list of names, got %s", describe(p, p.tok), allocator = p.allocator))
+			return false
+		}
+		if p.tok.kind == .Close_Brace {
+			next(p) // }
+			return true
+		}
+	}
 }
 
 // --- Statements -------------------------------------------------------------

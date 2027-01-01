@@ -26,11 +26,12 @@ Package :: struct {
 	namespace: string, // the .NET namespace a binding is for, such as "System"; "" for a package of the project
 }
 
-// import [alias] "path"
+// import [alias] "path" [{names}]
 Import :: struct {
 	pos:   Pos,    // the `import` keyword
 	alias: ^Ident, // nil when there is no alias
 	path:  ^Basic_Lit,
+	names: [dynamic]^Ident, // what the file uses without the package's name, `{Trim, Replace}`
 }
 
 // --- Declarations -----------------------------------------------------------

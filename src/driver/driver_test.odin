@@ -8562,3 +8562,117 @@ Main :: proc()
 ;
 `}}, "102 101 [1, 2, 3]\n102 [1, 2, 3] 30 [1, 2]\n[1, 2, 3]\n")
 }
+
+@(private = "file")
+COMBAT :: `Player :: struct
+	Name: string
+	HP: int
+;
+Player.Hit :: proc(by: int = 1) 
+	self.HP -= by
+;
+Level :: enum
+	Low
+	High
+;
+Named :: interface
+	Name_Of :: func -> string
+;
+Player.Name_Of :: func -> string => self.Name
+HP as distinct int
+HP.Double :: func -> int => int(self) * 2
+Team: [*]Player
+Round := 1
+const MAX := 3
+LIMIT :: 7
+Next :: proc() -> int
+	Round += 1
+	return Round
+;
+Error :: struct
+;
+Error.Message :: func -> string => "bad"
+`
+
+@(test)
+names_in_imports :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:strings" {Trim, Replace}
+import fight "combat" {
+	Player, Level,
+	Named, HP, Team, Round, MAX, LIMIT, Next,
+}
+import "dotnet:System" {Console, Random, ConsoleColor, Math, Int32}
+Hero as Player
+sizes: [MAX]int
+start := Next() + Round
+Main :: proc()
+	line := " a\tb "
+	println(Trim(Replace(line, "\t", " ")), strings.Split("a,b", ","))
+	p := Player{"Ann", 5}
+	p.Hit()
+	p.Hit(by = 2)
+	q: ^Player = new Player{"Bob", 1}
+	h := Hero{"Cy", 2}
+	n: Named = q
+	append(&Team, p, h)
+	Team[0].Hit()
+	Round = 10
+	println(p, q, n.Name_Of(), Team, fight.Team[1].Name, Next(), start, MAX, LIMIT, sizes)
+	l: Level = .High
+	switch l
+	case Level.Low do println("low")
+	case .High do println("high", HP(4).Double(), Level.Low)
+	;
+	switch x in n
+	case ^Player do println("player", x.Name)
+	case else do println("?")
+	;
+	for lv in Level do println(lv)
+	rng := Random.New(42)
+	println(rng.Next(10) < 10, Math.Abs(-3), Math.PI > 3, ConsoleColor.Red, Int32.MaxValue)
+	Console.WriteLine("hi")
+	Trim := 5
+	println(Trim)
+;
+`}, {"combat/c.nido", COMBAT}}, `a b ["a", "b"]
+combat.Player{Name = "Ann", HP = 2} ^combat.Player{Name = "Bob", HP = 1} Bob [combat.Player{Name = "Ann", HP = 1}, combat.Player{Name = "Cy", HP = 2}] Cy 11 4 3 7 [0, 0, 0]
+high 8 Low
+player Bob
+Low
+High
+true 3 true Red 2147483647
+hi
+5
+`)
+	// The list applies only to its own file, and the package's name needs no use of its own.
+	expect_problems(t, {{"a.nido", "import \"combat\" {Next, Round}\nMain :: proc() => println(Next())\n"}, {"b.nido", "f :: proc() => Next()\n"}, {"combat/c.nido", COMBAT}}, {
+		"/b.nido:1:16: error: `Next` is not declared",
+	})
+	expect_problems(t, {{"main.nido", "import \"combat\" {Next, Round}\nMain :: proc()\n\tprintln(Next())\n;\n"}, {"combat/c.nido", COMBAT}}, {
+		"/main.nido:1:24: warning: `Round` is imported but never used",
+	})
+	expect_problems(t, {{"main.nido", `import "core:strings" {Trim, Nope, is_space, Find, Trim}
+import "combat" {Player, Team, Next, Round, HP}
+import c "combat" {Player}
+import "dotnet:System" {Console, writeString}
+Team :: 5
+Player.Run :: proc()
+;
+HP.Run :: proc()
+;
+Main :: proc()
+	println(Next)
+;
+`}, {"combat/c.nido", COMBAT}}, {
+		"/main.nido:1:30: error: `strings.Nope` is not declared",
+		"/main.nido:1:36: error: `is_space` is private to the package `strings`",
+		"/main.nido:1:52: error: the import `Trim` has the same name as another import in this file",
+		"/main.nido:2:26: error: the import `Team` has the same name as the variable `Team`",
+		"/main.nido:3:20: error: the import `Player` has the same name as another import in this file",
+		"/main.nido:4:34: error: `System.writeString` is not declared",
+		"/main.nido:6:1: error: `Player` is from the package `combat`, and a method must be in the same package as its type",
+		"/main.nido:8:1: error: `HP` is from the package `combat`, and a method must be in the same package as its type",
+		"/main.nido:11:10: error: expected a value, got the proc `combat.Next`",
+	})
+}

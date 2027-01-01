@@ -442,7 +442,11 @@ find :: proc(c: ^Checker, id: ^ast.Ident) -> ^Entity {
 			return e
 		}
 		if s == c.package_scope {
-			if e, found := c.imports[{id.pos.file, id.name}]; found {
+			key := File_Name{id.pos.file, id.name}
+			if e, found := c.imports[key]; found {
+				if listed, is_listed := &c.listed[key]; is_listed {
+					listed.used = true
+				}
 				return e
 			}
 		}
@@ -482,7 +486,7 @@ find_class :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	}
 	if entity.alias != nil {
 		resolve_alias(c, entity)
-	} else if _, is_sel := e.(^ast.Selector_Expr); !is_sel {
+	} else if _, is_sel := e.(^ast.Selector_Expr); !is_sel && entity.pkg == c.pkg {
 		return nil // in a binding, which uses no members
 	}
 	switch {
@@ -733,6 +737,12 @@ File_Name :: struct {
 	name: string,
 }
 
+// A name in an import's list.
+Listed_Name :: struct {
+	pos:  lexer.Pos,
+	used: bool,
+}
+
 Checker :: struct {
 	info:      ^Info,
 	errors:    ^[dynamic]Error,
@@ -752,6 +762,7 @@ Checker :: struct {
 	pkg:        ^ast.Package,    // the package being checked
 	imports:    map[File_Name]^Entity, // the packages each file imports, by the name it uses
 	lost_errors: [dynamic]Lost_Error, // reported if there are no errors
+	listed: map[File_Name]Listed_Name, // the names in imports' lists, which are in `imports` too
 	can_be_unused: [dynamic]^Entity, // the local variables and imports, reported if they are never used
 
 	universe:   ^Scope,          // the built-in names
@@ -829,6 +840,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		packages  = packages,
 		scopes    = make(map[^ast.Package]^Scope, allocator),
 		imports   = make(map[File_Name]^Entity, allocator),
+		listed    = make(map[File_Name]Listed_Name, allocator),
 		can_be_unused = make([dynamic]^Entity, allocator),
 		lost_errors = make([dynamic]Lost_Error, allocator),
 		slice_changes = make([dynamic]Slice_Change, allocator),
@@ -949,6 +961,11 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	if len(errors) == 0 {
 		for lost in c.lost_errors {
 			warnf(&c, lost.pos, "the `error` in `%s` is replaced before it is read", lost.name)
+		}
+		for key, listed in c.listed {
+			if !listed.used {
+				warnf(&c, listed.pos, "`%s` is imported but never used", key.name)
+			}
 		}
 		for e in c.can_be_unused {
 			if !e.used {
@@ -1234,8 +1251,33 @@ check_imports :: proc(c: ^Checker, file: ^ast.File) {
 		e := new_entity(c, .Package, name, pos, nil)
 		e.imported = imported
 		c.imports[key] = e
-		append(&c.can_be_unused, e)
+		if len(imp.names) == 0 {
+			append(&c.can_be_unused, e)
+		}
 		check_hidden_type(c, name, pos)
+		check_listed_names(c, file, imp, imported)
+	}
+}
+
+// check_listed_names records the names in an import's list, `{Trim, Replace}`. Each
+// refers to the same thing as it does in its own package.
+check_listed_names :: proc(c: ^Checker, file: ^ast.File, imp: ^ast.Import, imported: ^ast.Package) {
+	for id in imp.names {
+		key := File_Name{file.number, id.name}
+		e := c.scopes[imported].names[id.name]
+		switch {
+		case e == nil:
+			errorf(c, id.pos, "`%s.%s` is not declared", package_name(c, imported), id.name)
+		case !is_public(id.name):
+			report_private(c, id.pos, id.name, imported)
+		case c.package_scope.names[id.name] != nil:
+			errorf(c, id.pos, "the import `%s` has the same name as %s", id.name, describe_entity(c, c.package_scope.names[id.name]))
+		case key in c.imports:
+			errorf(c, id.pos, "the import `%s` has the same name as another import in this file", id.name)
+		case:
+			c.imports[key] = e
+			c.listed[key] = {pos = id.pos}
+		}
 	}
 }
 
@@ -1560,6 +1602,10 @@ collect_method :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		return
 	}
 	c.info.uses[d.receiver] = entity
+	if entity.kind == .Type && entity.pkg != nil && entity.pkg != c.pkg {
+		errorf(c, d.receiver.pos, "`%s` is from the package `%s`, and a method must be in the same package as its type", d.receiver.name, package_name(c, entity.pkg))
+		return
+	}
 	if entity.alias != nil && !entity.alias.is_distinct {
 		errorf(c, d.receiver.pos, "`%s` is an alias, and methods can't be declared through an alias", d.receiver.name)
 		return
