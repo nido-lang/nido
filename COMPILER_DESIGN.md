@@ -1007,12 +1007,12 @@ A seeded `Random` gives the same numbers on every run, so its `expected.txt` sta
 
 **The first binding, `System`** (`<nido>/dotnet/System/`). `Console`'s properties and `random.nido` come in 8b, and the rest is done:
 
-- `console.nido` (assembly `System.Console`): `Console`, with the `Write` and `WriteLine` groups (`string`, `bool`, `i32`, `i64`, `f64`, and `WriteLine` with no arguments), `ReadLine`, `Clear` and `ResetColor`, and the `Title` and `ForegroundColor` properties; the enum `ConsoleColor`.
+- `console.nido` (assembly `System.Console`): `Console`, with the `Write` and `WriteLine` groups (`string`, `bool`, `i32`, `i64`, `f64`, and `WriteLine` with no arguments), `ReadLine`, `Clear` and `ResetColor`, and the `ForegroundColor` and `BackgroundColor` properties (`Title` was dropped, since .NET can read it only on Windows); the enum `ConsoleColor`.
 - `math.nido` (`System.Runtime`): `Math`, with `PI` and `E`, the `func`s `Sqrt` and `Floor`, the `Abs`, `Min` and `Max` groups over `i32`, `i64` and `f64`, and the `Round` group (to a whole number, to some digits, and with a `MidpointRounding`); the enum `MidpointRounding`.
 - `int32.nido` (`System.Runtime`): `Int32.TryParse`, `MaxValue` and `MinValue`.
 - `random.nido` (`System.Runtime`): `Random`, with the `New` group (with and without a seed), the `Next` group (no arguments, a maximum, a range) and `NextDouble`.
 
-It covers a namespace spread over two assemblies, a static class, an instance class, an enum, constructors, groups, `func`s, properties, constants and an `&` for an `out` parameter. Colors don't fit an `expected.txt`, so `Title` and `ForegroundColor` get tests of their own. So do read-only properties, which `System` doesn't use yet, through a binding folder inside the test's program (`own_bindings` in the driver's tests).
+It covers a namespace spread over two assemblies, a static class, an instance class, an enum, constructors, groups, `func`s, properties, constants and an `&` for an `out` parameter. Colors don't fit an `expected.txt`, so the color properties get tests of their own. So do read-only properties, which `System` doesn't use yet, through a binding folder inside the test's program (`own_bindings` in the driver's tests).
 
 **In scope for 8a:** finding `<nido>/dotnet/` and loading a binding as a package; `foreign` blocks and their assemblies, with an `.assembly extern` written for each assembly a program uses (today these are fixed text); `class` declarations for their static members, as `proc`s, `func`s and groups, with `= "Name"`; constants; enums that may hold numbers with no name, so a `switch` on one needs a `case else` (the emitter's shortcut of writing the last case of a fully covered enum without a comparison is only for Nido's own); `&` for `ref` and `out`; procedure groups in bindings, with the agreed matching rules; a test that checks every type and member the shipped bindings declare against .NET; and the errors for binding-only syntax used elsewhere.
 
@@ -1020,7 +1020,7 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 
 **Left out of 8b** (2026-12-31, in the plan review after milestone 8a): what Nido itself won't use. Bindings are a foundation to build on, not meant to be complete. .NET arrays wait for 9b, whose file package can read and write bytes; .NET structs and bindings that import each other wait until something needs them. Short names for .NET classes (`Console as System.Console`) are a possible future feature of their own (NIDO_DESIGN.md). `String.Join` is gone from the binding, since joining strings belongs in Nido's own library.
 
-**Not in scope:** printing .NET values with `println`, except enums, which print their name like Nido's, or their number when it has no name; `try` (9b); procedure groups in ordinary code (10); base classes, generics, indexers and `in` parameters (possible future features).
+**Not in scope:** `try` (9b); procedure groups in ordinary code (10); base classes, generics, indexers and `in` parameters (possible future features).
 
 **Tested by hand** (2026-12-27, with ilasm and .NET 10):
 
@@ -1039,7 +1039,13 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 5. The check of every binding against .NET. It needs a small C# program, only for the compiler's own tests, to ask .NET what it has. Until then each member gets a test that calls it.
 6. The example and the docs
 
-**Build order for 8b:** agreed when it starts.
+**Build order for 8b** (agreed 2026-12-31), one commit each, tests first:
+
+1. Classes: `New`, calling methods, objects inside Nido's own values, `nil`, `==` and printing
+2. Properties: static ones and an object's, `+=`, and `readonly`
+3. The example and the docs
+
+The check against .NET learns the new declarations in the same steps. What `System` doesn't use is tested with a small `StringBuilder` binding that only the tests have.
 
 ### Findings from the metadata experiment
 
