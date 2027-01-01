@@ -64,7 +64,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 8b | **.NET bindings: .NET's own objects:** classes, `New` constructors, instance members and properties; the rest of `System` | A number-guessing program (done) |
 | 9a | Interfaces, type switches, type checks (`s.(^Circle)`) (see "Milestone 9a: interfaces") | Shapes behind an interface (done) |
 | 9b | **Errors** as values: `error`, `or_return`, `or_else` for a second `bool`, .NET calls that give an `error`; a `System.IO` binding for reading and writing text files | A config file parser (see "Milestone 9b: errors") (done) |
-| 9c | **`core:strings`,** the first package of Nido's own library: splitting, trimming, finding, replacing and joining text, reading whole numbers, and writing a decimal with a chosen number of digits, all `func`s; and **default values and named arguments** (`Split(line, limit = 2)`) | A sales report (see "Milestone 9c: `core:strings`") |
+| 9c | **`core:strings`,** the first package of Nido's own library: splitting, trimming, finding, replacing and joining text, reading whole numbers, and writing a decimal with a chosen number of digits, all `func`s; and **default values and named arguments** (`Split(line, limit = 2)`) | A sales report (see "Milestone 9c: `core:strings`") (done) |
 | 10 | Proc values, closures and procedure groups; passing a proc to .NET as a delegate, wrapped in the crash catch-all, and .NET members in bindings that take one | Sorting with a callback |
 | 11a | **Generic procs** (NIDO_DESIGN.md, "Generics"): `proc(items: []$T)`, compiled to .NET's own generic methods; settling how a proc requires `==` or `<` of its `T` | Settled when the milestone starts |
 | 11b | **Generic types** (NIDO_DESIGN.md, "Generics"): structs that take types, such as `Stack($T)`, with methods, compiled to .NET's own generic types; the exact syntax is settled when the milestone starts | Settled when the milestone starts |
@@ -1130,7 +1130,7 @@ a circle with radius 4
 
 Agreed and finished 2027-01-01; the program is [examples/config](examples/config/main.nido). The language decisions are in NIDO_DESIGN.md, "Error handling".
 
-**Target program,** now `examples/config`, which reads three config files: a good one, one with a mistake, and one that doesn't exist.
+**Target program,** now `examples/config`, which is shorter since `core:strings` arrived (9c), and reads three config files: a good one, one with a mistake, and one that doesn't exist.
 
 ```odin
 import "dotnet:System.IO"
@@ -1233,11 +1233,13 @@ missing.txt can't be read
 3. .NET errors: bindings that give an `error`, the `System.IO` binding for text files, and `System.Environment.Exit`; `try` stops being a keyword
 4. The example and the docs
 
-### Milestone 9c: `core:strings` (planned)
+### Milestone 9c: `core:strings` (done)
+
+Agreed and finished 2027-01-01; the program is [examples/sales](examples/sales/main.nido).
 
 **The package is `core:strings`,** as in Odin and Go (agreed 2027-01-01). It was to be `core:text`, but a variable hides a package of the same name, and `text` is what people call a variable that holds some: `text.Trim(text)` can't work.
 
-**Target program:** a small sales report. It splits, trims and joins text, reads whole numbers, writes decimals, and has a parameter with a default value that one call gives by name. The config example will use the package too.
+**Target program,** now `examples/sales`: a small sales report. It splits, trims and joins text, reads whole numbers, writes decimals, and has a parameter with a default value that one call gives by name. The config example uses the package too, which took it from 71 lines to 49, and fixed two mistakes of its `parse_int`: an empty value was 0, and a number too big for an `int` turned into another one.
 
 ```odin
 import "core:strings"

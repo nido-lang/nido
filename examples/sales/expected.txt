@@ -1,0 +1,5 @@
+apples: $18.00
+pears: $5.60
+plums:  many isn't a number
+sold: apples and pears
+total: USD 23.60

@@ -1,0 +1,26 @@
+import "core:strings"
+
+SALES :: "apples, 12, 150\npears, 7, 80\nplums, many, 45"
+
+// money writes an amount in cents as a price.
+money :: func(cents: int, sign: string = "$") -> string => sign + strings.Decimals(f64(cents) / 100, 2)
+
+Main :: proc()
+	total := 0
+	sold: [*]string
+	for line in strings.Lines(SALES)
+		parts := strings.Split(line, ",")
+		name := strings.Trim(parts[0])
+		count, ok := strings.ParseInt(parts[1])
+		if !ok
+			println($"{name}: {parts[1]} isn't a number")
+			again
+		;
+		price, _ := strings.ParseInt(parts[2])
+		println($"{name}: {money(count * price)}")
+		append(&sold, name)
+		total += count * price
+	;
+	println("sold:", strings.Join(sold[:], " and "))
+	println("total:", money(total, sign = "USD "))
+;
