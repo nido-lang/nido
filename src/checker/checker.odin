@@ -4681,11 +4681,13 @@ has_call :: proc(c: ^Checker, e: ast.Expr) -> bool {
 }
 
 // check_sliceable checks that a list can be sliced: only one that can change,
-// since its elements can be changed through the slice.
+// since its elements can be changed through the slice, or one that a call gives back.
 check_sliceable :: proc(c: ^Checker, list: ast.Expr) -> bool {
 	pos := ast.expr_pos(list)
 	switch why, root := why_unchangeable(c, list); why {
 	case .Changeable, .In_Func, .In_Slice: // a `func` can't change elements through it
+		return true
+	case .Call_Result: // nothing else holds the list
 		return true
 	case .Reported:
 	case .Loop_Var, .Switch_Var, .Param, .Immutable, .In_String:
@@ -4695,8 +4697,6 @@ check_sliceable :: proc(c: ^Checker, list: ast.Expr) -> bool {
 		} else {
 			errorf(c, pos, "`%s` can't be sliced: `%s` %s", name, root, unchangeable_text[why])
 		}
-	case .Call_Result:
-		error_at(c, pos, "a list in a call's result can't be sliced")
 	case .Not_Variable:
 		error_at(c, pos, "only a list in a variable can be sliced")
 	}

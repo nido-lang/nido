@@ -8532,3 +8532,33 @@ Main :: proc()
 0.100000000000000005551115123126 304 0.000
 `)
 }
+
+@(test)
+slicing_a_calls_list :: proc(t: ^testing.T) {
+	// A call gives back a list of its own, so the global stays as it was.
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `team := [*]int{1, 2, 3}
+Box :: struct
+	items: [*]int
+;
+all :: proc() -> [*]int => team
+box :: proc() -> Box => {team}
+set :: proc(s: []int) -> int
+	s[0] = 99
+	return s[0] + len(s)
+;
+sum :: func(s: []int) -> int
+	total := 0
+	for n in s do total += n
+	return total
+;
+made :: func(n: int) -> [*]int => {n, n * 2}
+twice :: func(n: int) -> int => sum(made(n)[:]) * 2
+Main :: proc()
+	println(set(all()[:]), set(all()[1:]), team)
+	println(set(box().items[:]), team, twice(5), all()[:2])
+	for &n in all()[:] do n = 0
+	println(team)
+;
+`}}, "102 101 [1, 2, 3]\n102 [1, 2, 3] 30 [1, 2]\n[1, 2, 3]\n")
+}

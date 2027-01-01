@@ -1701,7 +1701,7 @@ list_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("a := [*]int{1, 2}\n\tb :: [*]int{1}\n\tprintln(a[0], b[0])\n\tpop()", "Bag :: struct\n\titems: [*]int\n;\n"), 5, 6, "expected 1 argument to `pop`, got none")
 	expect_message(t, with_procs("a := [*]int{1, 2}\n\tb :: [*]int{1}\n\tprintln(a[0], b[0])\n\tdelete(&a, -1)", "Bag :: struct\n\titems: [*]int\n;\n"), 5, 13, "expected an index of 0 or more, got -1")
 	expect_message(t, with_procs("a := [*]int{1, 2}\n\tb :: [*]int{1}\n\tprintln(a[0], b[0])\n\tone()[0] = 1", "one :: proc() => [*]int{1}\n"), 5, 2, "an element of a call's result can't be changed")
-	expect_message(t, with_procs("a := [*]int{1, 2}\n\tb :: [*]int{1}\n\tprintln(a[0], b[0])\n\t_ = one()[:]", "one :: proc() => [*]int{1}\n"), 5, 6, "a list in a call's result can't be sliced")
+	expect_ok(t, with_procs("_ = one()[:]", "one :: proc() => [*]int{1}\n")) // nothing else holds the list
 	expect_message(t, with_procs("a := [*]int{1, 2}\n\tb :: [*]int{1}\n\tprintln(a[0], b[0])\n\t_ = [*]int{1}[:]", "Bag :: struct\n\titems: [*]int\n;\n"), 5, 6, "only a list in a variable can be sliced")
 	expect_message(t, with_procs("a := [*]int{1, 2}\n\tb :: [*]int{1}\n\tprintln(a[0], b[0])\n\tg(a)", "g :: proc(s: []int)\n;\n"), 5, 4, "expected a `[]int`, got a `[*]int`")
 	expect_message(t, with_procs("a := [*]int{1, 2}\n\tb :: [*]int{1}\n\tprintln(a[0], b[0])\n\t_ = a == nil", "Bag :: struct\n\titems: [*]int\n;\n"), 5, 11, "expected a `[*]int` on the right of `==`, got `nil`")
