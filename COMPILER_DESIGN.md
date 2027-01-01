@@ -62,9 +62,9 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 7d | Maps and loops over them, with enums and structs as keys too; maps are values, copied when stored and shared through `new`, as lists are; `or_else` for a missing key (see "Milestone 7d: maps") | Word count (done) |
 | 8a | **.NET bindings: calling .NET** (parts 5 and 6; see "Milestones 8a and 8b: .NET bindings"): `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, static members, constants, .NET enums, procedure groups for overloads, `&` for `ref` and `out`; most of the first binding, `System`, and a test that checks bindings against .NET | The average of numbers typed in (done) |
 | 8b | **.NET bindings: .NET's own objects:** classes, `New` constructors, instance members and properties; the rest of `System` | A number-guessing program (done) |
-| 9a | Interfaces, type switches, type checks (`s.(^Circle)`), `any` | Shapes behind an interface |
+| 9a | Interfaces, type switches, type checks (`s.(^Circle)`) (see "Milestone 9a: interfaces") | Shapes behind an interface |
 | 9b | Errors as values, `or_return`, `or_else` for errors, `try`, `defer` (Go's rules), `Main :: proc() -> Error`; a small `core:` package for reading and writing files, over a `System.IO` binding, with .NET arrays for bytes, and `u8"…"` strings for raw bytes | A config file parser |
-| 9c | **Nicer calls and text:** default values and named arguments (`Split(line, limit = 2)`), variadic parameters (`..args`), options for values in strings (`{price:.2}`) (revisit when decimals switch to exponent form; see "Decisions") | Settled when the milestone starts |
+| 9c | **Nicer calls and text:** default values and named arguments (`Split(line, limit = 2)`), variadic parameters (`..args`), options for values in strings (`{price:.2}`), and whether `any` is needed (revisit when decimals switch to exponent form; see "Decisions") | Settled when the milestone starts |
 | 10 | Proc values, closures and procedure groups; passing a proc to .NET as a delegate, wrapped in the crash catch-all, and .NET members in bindings that take one | Sorting with a callback |
 | 11a | **Generic procs** (NIDO_DESIGN.md, "Generics"): `proc(items: []$T)`, compiled to .NET's own generic methods; settling how a proc requires `==` or `<` of its `T` | Settled when the milestone starts |
 | 11b | **Generic types** (NIDO_DESIGN.md, "Generics"): structs that take types, such as `Stack($T)`, with methods, compiled to .NET's own generic types; the exact syntax is settled when the milestone starts | Settled when the milestone starts |
@@ -1048,6 +1048,81 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 3. The example and the docs
 
 The check against .NET learns the new declarations in the same steps. What `System` doesn't use is tested with a small `StringBuilder` binding that only the tests have.
+
+### Milestone 9a: interfaces (planned)
+
+Agreed 2026-12-31; the language decisions are in NIDO_DESIGN.md, "Interfaces" and "Printing".
+
+**Target program** (`examples/shapes/main.nido`):
+
+```odin
+Shape :: interface
+	Name  :: func -> string
+	Area  :: func -> f64
+	Scale :: proc(by: f64)
+;
+
+Circle :: struct
+	radius: f64
+;
+Circle.Name  :: func -> string => "circle"
+Circle.Area  :: func -> f64 => 3.14 * self.radius * self.radius
+Circle.Scale :: proc(by: f64)
+	self.radius *= by
+;
+
+Rectangle :: struct
+	width, height: f64
+;
+Rectangle.Name  :: func -> string => "rectangle"
+Rectangle.Area  :: func -> f64 => self.width * self.height
+Rectangle.Scale :: proc(by: f64)
+	self.width *= by
+	self.height *= by
+;
+
+biggest :: func(shapes: [*]Shape) -> Shape
+	best := shapes[0]
+	for s in shapes do if s.Area() > best.Area() do best = s
+	return best
+;
+
+Main :: proc()
+	shapes := [*]Shape{new Circle{1}, new Rectangle{2, 3}, new Circle{2}}
+	for s in shapes do println(s.Name(), s.Area())
+	println("biggest:", biggest(shapes).Area())
+
+	for s in shapes
+		s.Scale(2)
+		switch shape in s
+		case ^Circle do println("a circle with radius", shape.radius)
+		case else do println("something else:", s.Name())
+		;
+	;
+;
+```
+
+It must print:
+
+```
+circle 3.14
+rectangle 6
+circle 12.56
+biggest: 12.56
+a circle with radius 2
+something else: rectangle
+a circle with radius 4
+```
+
+**Not in scope:** `any` and variadic parameters (9c); .NET objects in interfaces, and interfaces that include others (possible future features); interfaces as the keys of maps.
+
+**Build order,** one commit each, tests first:
+
+1. Interfaces: declaring them, putting structs in, calling methods, `nil`, and printing
+2. Looking inside: `switch shape in s` and `s.(^Circle)`
+3. Enums and distinct types in interfaces, and `==`
+4. More than one package: private methods, and going from one interface to another
+5. The example and the docs
 
 ### Findings from the metadata experiment
 
