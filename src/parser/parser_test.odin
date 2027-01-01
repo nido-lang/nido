@@ -1176,3 +1176,16 @@ interfaces :: proc(t: ^testing.T) {
 	expect_message(t, "Shape :: interface\n\t5\n;", 2, 2, "expected the name of a method, got `5`")
 	expect_message(t, "Shape :: interface\n\tArea :: func() -> f64\n", 3, 1, "expected `;` to close the interface `Shape` from line 1, got the end of the file")
 }
+
+@(test)
+type_switches :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("switch x in s\n\tcase ^T, a.B do f()\n\tcase nil do g()\n\tcase else do h()\n\t;"), main_tree("(switch x in s (case (^ T) (. a B) : (call f)) (case nil : (call g)) (case else : (call h)))"))
+	expect_ast(t, in_main("switch y := f(), x in y\n\tcase ^T do f()\n\t;"), main_tree("(switch (var y = (call f)) x in y (case (^ T) : (call f)))"))
+	expect_ast(t, in_main("x := s.(^T).y"), main_tree("(var x = (. (is s (^ T)) y))"))
+	expect_message(t, in_main("x := s.()"), 2, 10, "expected a type, got `)`")
+	expect_message(t, in_main("x := s.(^T"), 2, 12, "expected `)` after the type, got a new line")
+	expect_message(t, in_main("switch x in s\n\tcase 5 do f()\n\t;"), 3, 7, "expected a type, got `5`")
+	expect_message(t, in_main("switch x in s\n\tcase ^T, else do f()\n\t;"), 3, 11, "`else` can't share its `case` with other values")
+	expect_message(t, in_main("switch x in s\n\tcase ^T f()\n\t;"), 3, 10, "expected a new line or `do` after the types of `case`, got `f`")
+	expect_message(t, in_main("switch x in\n\tcase ^T do f()\n\t;"), 2, 13, "expected an expression, got a new line")
+}

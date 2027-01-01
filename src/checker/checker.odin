@@ -331,12 +331,17 @@ bits :: proc(t: ^Type) -> int {
 // article follows how the first letter is said ("an f64", "a u8", "an HP",
 // "a URL"); for a word, its first sound ("an int", "a uint").
 a_type :: proc(c: ^Checker, t: ^Type) -> string {
+	return with_article(t.name, c.allocator)
+}
+
+// with_article writes a type's name in backticks, after `a` or `an`.
+with_article :: proc(name: string, allocator := context.allocator) -> string {
 	is_upper :: proc(b: u8) -> bool {
 		return 'A' <= b && b <= 'Z'
 	}
 	article := "a"
-	first := t.name[0] | 0x20 if is_upper(t.name[0]) else t.name[0] // lowercase
-	spelled := len(t.name) > 1 && ('0' <= t.name[1] && t.name[1] <= '9' || is_upper(t.name[0]) && is_upper(t.name[1]))
+	first := name[0] | 0x20 if is_upper(name[0]) else name[0] // lowercase
+	spelled := len(name) > 1 && ('0' <= name[1] && name[1] <= '9' || is_upper(name[0]) && is_upper(name[1]))
 	if spelled {
 		switch first {
 		case 'a', 'e', 'f', 'h', 'i', 'l', 'm', 'n', 'o', 'r', 's', 'x':
@@ -348,7 +353,7 @@ a_type :: proc(c: ^Checker, t: ^Type) -> string {
 			article = "an"
 		}
 	}
-	return fmt.aprintf("%s `%s`", article, t.name, allocator = c.allocator)
+	return fmt.aprintf("%s `%s`", article, name, allocator = allocator)
 }
 
 // A constant's value: integers are kept with room beyond 64 bits so range
@@ -380,7 +385,8 @@ Entity :: struct {
 	type:      ^Type,          // variables and constants; the type itself for a type
 	value:     Constant,       // constants
 	immutable: bool,           // a variable declared with `::`
-	loop_var:  bool,           // the variable of a `for … in` loop, which can't be assigned
+	loop_var:  bool,           // the variable of a `for … in` loop or a `switch … in`, which can't be assigned
+	switch_var: bool,          // of a `switch … in`
 	param:     bool,           // a proc's parameter, which can't be assigned unless it is `by_ref`
 	global:    bool,           // a variable declared at the top level, stored in a static field
 	by_ref:    bool,           // a `&` parameter, or the variable of a `for &v` loop: the address of the caller's variable or of the element
@@ -603,6 +609,7 @@ Info :: struct {
 	results: map[^ast.Proc_Decl]^Type,           // each proc's result type, a tuple if it has several; nil if it returns nothing
 	named_results: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's named results, which are also among its locals
 	branches: map[^ast.Branch_Stmt]^ast.For_Stmt, // the loop each `break` and `again` leaves or repeats
+	case_vars: map[^ast.Case]^Entity,             // the variable of a `switch shape in s`, which each case has its own of
 	loop_vars: map[^ast.For_Stmt]^Entity,         // each `for … in` loop's variable
 	properties: map[^ast.Selector_Expr]^Property, // the .NET property that `b.Length` is
 	loop_indexes: map[^ast.For_Stmt]^Entity,      // the position `i` of each `for x, i in …` loop, or the value for a map
@@ -661,6 +668,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Binary_Expr:   return n
 	case ^ast.Ternary_Expr:  return n
 	case ^ast.Or_Else_Expr:  return n
+	case ^ast.Type_Check_Expr: return n
 	case ^ast.Composite_Lit: return n
 	case ^ast.New_Expr:      return n
 	case ^ast.Pointer_Type:  return n
@@ -781,6 +789,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	info.results = make(map[^ast.Proc_Decl]^Type, allocator)
 	info.named_results = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.branches = make(map[^ast.Branch_Stmt]^ast.For_Stmt, allocator)
+	info.case_vars = make(map[^ast.Case]^Entity, allocator)
 	info.loop_vars = make(map[^ast.For_Stmt]^Entity, allocator)
 	info.loop_indexes = make(map[^ast.For_Stmt]^Entity, allocator)
 	info.properties = make(map[^ast.Selector_Expr]^Property, allocator)
@@ -2690,7 +2699,7 @@ check_elements_changeable :: proc(c: ^Checker, list: ast.Expr) -> (owned: bool, 
 	case .In_Slice:
 		return false, slice_reached(c, list)
 	case .Reported, .In_Func:
-	case .Loop_Var, .Param, .Immutable, .In_String:
+	case .Loop_Var, .Switch_Var, .Param, .Immutable, .In_String:
 		errorf(c, pos, "the %s of `%s` can't be changed: `%s` %s", elements, selector_text(c, list), root, unchangeable_text[why])
 	case .Call_Result:
 		errorf(c, pos, "%s of a call's result can't be changed", "a value" if kind == .Map else "an element")
@@ -2806,6 +2815,10 @@ check_switch :: proc(c: ^Checker, s: ^ast.Switch_Stmt) {
 	if s.setup != nil {
 		c.scope = new_scope(c, saved)
 		check_local_decl(c, s.setup)
+	}
+	if s.var != nil {
+		check_type_switch(c, s)
+		return
 	}
 	if s.value == nil {
 		check_conditions(c, s)
@@ -3051,6 +3064,16 @@ check_values_for :: proc(c: ^Checker, exprs: []ast.Expr, want: int, pos: lexer.P
 			parts[0], parts[1] = vt, t_bool
 			vt = new_tuple(c, parts)
 			c.info.types[index] = vt
+			values = make([]ast.Expr, want, c.allocator)
+			values[0], values[1] = exprs[0], exprs[0]
+			return values, vt.elems, true
+		}
+		if check, is_check := exprs[0].(^ast.Type_Check_Expr); is_check && want == 2 {
+			// `c, ok := s.(^Circle)` also asks whether it is one.
+			parts := make([]^Type, want, c.allocator)
+			parts[0], parts[1] = vt, t_bool
+			vt = new_tuple(c, parts)
+			c.info.types[check] = vt
 			values = make([]ast.Expr, want, c.allocator)
 			values[0], values[1] = exprs[0], exprs[0]
 			return values, vt.elems, true
@@ -3805,7 +3828,7 @@ check_part_changeable :: proc(c: ^Checker, part, whole: ast.Expr, op_text: strin
 	case .Changeable:
 		return true
 	case .Reported:
-	case .Loop_Var, .Param, .Immutable, .In_String:
+	case .Loop_Var, .Switch_Var, .Param, .Immutable, .In_String:
 		errorf(c, pos, "`%s` can't be changed: `%s` %s", selector_text(c, part), root, unchangeable_text[why])
 	case .In_Func:
 		errorf(c, pos, "`%s` can't be changed in a `func`", selector_text(c, part))
@@ -3830,6 +3853,7 @@ Unchangeable :: enum u8 {
 	Changeable,
 	Reported,     // it already had an error
 	Loop_Var,
+	Switch_Var,
 	Param,
 	Immutable,    // declared with `::`
 	In_Func,      // `self` in a `func` method, or what a reference points at in a `func`
@@ -3843,6 +3867,7 @@ unchangeable_text := [Unchangeable]string {
 	.Changeable   = "",
 	.Reported     = "",
 	.Loop_Var     = "is a loop variable",
+	.Switch_Var   = "is the variable of a `switch`",
 	.Param        = "is a parameter",
 	.Immutable    = "is declared with `::`",
 	.In_Func      = "",
@@ -3899,7 +3924,7 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 			case entity.slice != nil:         return .In_Slice, name
 			}
 			return .In_Func, name
-		case entity.loop_var:  return .Loop_Var, name
+		case entity.loop_var:  return .Switch_Var if entity.switch_var else .Loop_Var, name
 		case entity.param:     return .Param, name
 		case entity.immutable: return .Immutable, name
 		}
@@ -4043,7 +4068,7 @@ check_changeable :: proc(c: ^Checker, target: ast.Expr, e: ^Entity, op_text: str
 		}
 		errorf(c, pos, "`%s` can't be changed in a `func`", name)
 	case e.loop_var:
-		errorf(c, pos, "`%s` can't be changed: it is a loop variable", name)
+		errorf(c, pos, "`%s` can't be changed: it %s", name, unchangeable_text[.Switch_Var if e.switch_var else .Loop_Var])
 	case e.param:
 		errorf(c, pos, "`%s` can't be changed: it is a parameter", name)
 	case e.immutable:
@@ -4456,7 +4481,7 @@ check_sliceable :: proc(c: ^Checker, list: ast.Expr) -> bool {
 	case .Changeable, .In_Func, .In_Slice: // a `func` can't change elements through it
 		return true
 	case .Reported:
-	case .Loop_Var, .Param, .Immutable, .In_String:
+	case .Loop_Var, .Switch_Var, .Param, .Immutable, .In_String:
 		name := selector_text(c, list)
 		if name == root {
 			errorf(c, pos, "`%s` can't be sliced: it %s", name, unchangeable_text[why])
@@ -4700,7 +4725,7 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		case .Changeable:
 		case .Reported:
 			return false
-		case .Loop_Var, .Param, .Immutable, .In_String:
+		case .Loop_Var, .Switch_Var, .Param, .Immutable, .In_String:
 			errorf(c, callee.pos, "the `proc` method `%s` can't be called on `%s`: `%s` %s", name, selector_text(c, callee.expr), root, unchangeable_text[why])
 			return false
 		case .In_Func, .In_Slice:
@@ -5091,7 +5116,7 @@ check_referable :: proc(c: ^Checker, x: ast.Expr) -> bool {
 		case e.is_self || e.by_ref:
 			return true
 		case e.loop_var:
-			errorf(c, pos, "`%s` can't be passed by reference: it is a loop variable", name)
+			errorf(c, pos, "`%s` can't be passed by reference: it %s", name, unchangeable_text[.Switch_Var if e.switch_var else .Loop_Var])
 		case e.param:
 			errorf(c, pos, "`%s` can't be passed by reference: it is a parameter", name)
 		case e.immutable:
@@ -5115,7 +5140,7 @@ check_referable :: proc(c: ^Checker, x: ast.Expr) -> bool {
 		case .Changeable, .In_Func, .In_Slice:
 			return true
 		case .Reported:
-		case .Loop_Var, .Param, .Immutable, .In_String:
+		case .Loop_Var, .Switch_Var, .Param, .Immutable, .In_String:
 			errorf(c, pos, "`%s` can't be passed by reference: `%s` %s", selector_text(c, x), root, unchangeable_text[why])
 		case .Call_Result:
 			errorf(c, pos, "%s of a call's result can't be passed by reference", part_kind(x))
@@ -5485,6 +5510,9 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 
 	case ^ast.Or_Else_Expr:
 		return check_or_else(c, n)
+
+	case ^ast.Type_Check_Expr:
+		return check_type_check(c, n)
 
 	case ^ast.Ident:
 		if n.name == "_" {
@@ -6678,6 +6706,111 @@ compare_utf16 :: proc(a, b: string) -> int {
 }
 
 // --- Conditional expressions ------------------------------------------------
+
+// check_type_check checks `s.(^Circle)`, which gives what is inside an interface.
+check_type_check :: proc(c: ^Checker, n: ^ast.Type_Check_Expr) -> ^Type {
+	t := check_value(c, n.expr)
+	to := resolve_type(c, n.type)
+	switch {
+	case t == t_invalid || to == t_invalid:
+		return t_invalid
+	case t.kind != .Interface:
+		errorf(c, ast.expr_pos(n.expr), "expected an interface before `.(`, got %s", describe_value(c, n.expr, t))
+		return t_invalid
+	case !check_can_hold(c, t, to, ast.expr_pos(n.type)):
+		return t_invalid
+	}
+	c.info.types[expr_key(n.type)] = to
+	return to
+}
+
+// check_can_hold checks that a value of type `to` could be inside the interface `i`.
+// Whether a struct went in as a `^T` isn't known, so both are possible.
+check_can_hold :: proc(c: ^Checker, i, to: ^Type, pos: lexer.Pos) -> bool {
+	s := to.elem if to.kind == .Pointer else to
+	if s.kind == .Interface {
+		return true // something in it may fit both
+	}
+	if s.kind != .Struct {
+		errorf(c, pos, "%s never fits `%s`", a_type(c, to), i.name)
+		return false
+	}
+	if why := why_not_fits(c, s, i, by_reference = true); why != "" {
+		errorf(c, pos, "%s never fits `%s`: %s", a_type(c, to), i.name, why)
+		return false
+	}
+	return true
+}
+
+// check_type_switch checks `switch shape in s`, whose cases hold types. In a case with
+// one type, the variable has that type; in any other it is the interface.
+check_type_switch :: proc(c: ^Checker, s: ^ast.Switch_Stmt) {
+	t := check_value(c, s.value)
+	if t != t_invalid && t.kind != .Interface {
+		errorf(c, ast.expr_pos(s.value), "expected an interface after `in`, got %s", describe_value(c, s.value, t))
+		t = t_invalid
+	}
+	Covered :: struct {
+		type: ^Type, // without its `^`; nil for `nil`
+		text: string,
+		line: int,
+	}
+	covered := make([dynamic]Covered, c.allocator)
+	vars := make([dynamic]^Entity, c.allocator)
+	for one in s.cases {
+		var_type := t
+		types: for e in one.types {
+			to: ^Type
+			pos := ast.expr_pos(e)
+			text := "nil"
+			if !is_nil(e) {
+				to = resolve_type(c, e)
+				if to == t_invalid || t == t_invalid || !check_can_hold(c, t, to, pos) {
+					var_type = t_invalid
+					continue
+				}
+				c.info.types[expr_key(e)] = to
+				text = to.name
+				if len(one.types) == 1 {
+					var_type = to
+				}
+				to = to.elem if to.kind == .Pointer else to
+			}
+			for other in covered {
+				if other.type == to {
+					errorf(c, pos, "`%s` is already covered on line %d", text, other.line)
+					continue types
+				}
+				if other.type != nil && other.type.kind == .Interface && to != nil && to.kind == .Struct && why_not_fits(c, to, other.type, by_reference = true) == "" {
+					errorf(c, pos, "`%s` is already covered on line %d, by `%s`", text, other.line, other.text)
+					continue types
+				}
+			}
+			append(&covered, Covered{to, text, pos.line})
+		}
+		saved := c.scope
+		c.scope = new_scope(c, saved)
+		e := new_entity(c, .Variable, s.var.name, s.var.pos, var_type)
+		e.loop_var, e.switch_var = true, true
+		locals := &c.info.locals[c.proc_decl]
+		e.local = len(locals)
+		append(locals, e)
+		declare(c, c.scope, e)
+		c.info.case_vars[one] = e
+		check_block(c, one.body)
+		c.scope = saved
+		append(&vars, e)
+	}
+	if s.var.name == "_" {
+		return
+	}
+	for e in vars {
+		if e.used {
+			return
+		}
+	}
+	append(&c.can_be_unused, vars[0])
+}
 
 // check_or_else checks `m[k] or_else v`: `v` takes the type of the map's values.
 check_or_else :: proc(c: ^Checker, n: ^ast.Or_Else_Expr) -> ^Type {

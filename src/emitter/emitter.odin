@@ -1430,6 +1430,10 @@ write_switch :: proc(e: ^Emitter, s: ^ast.Switch_Stmt, d: ^ast.Proc_Decl) {
 	if s.setup != nil {
 		write_statement(e, s.setup, d)
 	}
+	if s.var != nil {
+		write_type_switch(e, s, d)
+		return
+	}
 	is_enum := false
 	value: int
 	if s.value != nil {
@@ -2435,7 +2439,7 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 		if t.kind == .List {
 			write_all(e, t)
 		}
-		opf(e, 0, "call %s", generated_name(e, {.Text, slice_type(e, t.elem)}))
+		opf(e, 0, "call %s", generated_name(e, {.Text, slice_type(e, t.elem), nil}))
 	case .Interface:
 		if !inside {
 			for s in e.info.structs {
@@ -2444,14 +2448,14 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 				}
 			}
 		}
-		opf(e, 0, "call %s", generated_name(e, {.Short_Text if inside else .Text, t}))
+		opf(e, 0, "call %s", generated_name(e, {.Short_Text if inside else .Text, t, nil}))
 	case .Array, .Map:
 		e.texts[t] = true
-		opf(e, 0, "call %s", generated_name(e, {.Text, t}))
+		opf(e, 0, "call %s", generated_name(e, {.Text, t, nil}))
 	case .Pointer:
 		if !inside && (has_elements(t.elem) || t.elem.kind == .Map) {
 			e.texts[t.elem] = true
-			opf(e, 0, "call %s", generated_name(e, {.Ref_Text, t.elem}))
+			opf(e, 0, "call %s", generated_name(e, {.Ref_Text, t.elem, nil}))
 			return
 		}
 		if !inside && t.elem.kind != .Class {
@@ -2668,7 +2672,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			// `a, ok := m[k]`
 			m := write_map(e, n.expr)
 			write_key(e, n.index)
-			opf(e, -1, "call %s", generated_name(e, {.Look_Up, m}))
+			opf(e, -1, "call %s", generated_name(e, {.Look_Up, m, nil}))
 			return
 		}
 		write_address(e, n)
@@ -2763,7 +2767,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			if left_type.kind == .Array {
 				write_equal_args(e, n)
 				e.equals[left_type] = true
-				opf(e, -1, "call %s", generated_name(e, {.Equal, left_type}))
+				opf(e, -1, "call %s", generated_name(e, {.Equal, left_type, nil}))
 				if n.op.kind == .Not_Eq {
 					op(e, "ldc.i4 0", +1)
 					op(e, "ceq", -1)
@@ -2774,7 +2778,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 				write_expr(e, n.left)
 				write_expr(e, n.right)
 				e.equals[left_type] = true
-				opf(e, -1, "call %s", generated_name(e, {.Equal, left_type}))
+				opf(e, -1, "call %s", generated_name(e, {.Equal, left_type, nil}))
 				if n.op.kind == .Not_Eq {
 					op(e, "ldc.i4 0", +1)
 					op(e, "ceq", -1)
@@ -2825,6 +2829,11 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		e.stack -= 1 // this path arrives without the first branch's value
 		write_expr(e, n.else_value)
 		write_label(e, done)
+
+	case ^ast.Type_Check_Expr:
+		write_expr(e, n.expr)
+		to := checker.type_of(e.info, n.type)
+		opf(e, -1, "call %s", generated_name(e, {.Is if t.kind == .Tuple else .As, checker.type_of(e.info, n.expr), to}))
 
 	case ^ast.Or_Else_Expr:
 		// The key is looked up once, and the fallback only worked out if it
@@ -2952,7 +2961,7 @@ write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 			write_map(e, n.expr)
 			write_key(e, n.index)
 			e.texts[m.key] = true // for the message
-			opf(e, -1, "call %s", generated_name(e, {.Value_Of, m}))
+			opf(e, -1, "call %s", generated_name(e, {.Value_Of, m, nil}))
 			return
 		}
 		if s := checker.sequence_in(checker.type_of(e.info, n.expr)); s.kind == .Array {
@@ -4840,6 +4849,8 @@ MAP :: `.class private auto ansi sealed beforefieldinit '__Map'<K, V>
 Generated :: struct {
 	kind: enum u8 {
 		Copy, Equal, Text, Ref_Text,
+		As, // `s.(^Circle)`, which panics if that isn't what is inside
+		Is, // `c, ok := s.(^Circle)`
 		Short_Text, // an interface's inside another value: only the type of what it holds
 		Value_Of, // `m[k]`: the address of a key's value
 		Look_Up,  // `a, ok := m[k]`
@@ -4848,6 +4859,7 @@ Generated :: struct {
 		Use_Keys, // gives .NET those two
 	},
 	type: ^checker.Type,
+	to:   ^checker.Type, // for As and Is
 }
 
 // generated_name returns the method as a call names it, and has it written.
@@ -4866,6 +4878,10 @@ generated_name :: proc(e: ^Emitter, g: Generated) -> string {
 	#partial switch g.kind {
 	case .Text:
 		return fmt.aprintf("string '%s'::'__text_%d'(%s)", e.name, index, ty, allocator = e.allocator)
+	case .As:
+		return fmt.aprintf("%s '%s'::'__as_%d'(%s)", il_type(e, g.to), e.name, index, ty, allocator = e.allocator)
+	case .Is:
+		return fmt.aprintf("%s '%s'::'__is_%d'(%s)", tuple_type(e, with_ok(e, g.to)), e.name, index, ty, allocator = e.allocator)
 	case .Short_Text:
 		return fmt.aprintf("string '%s'::'__short_text_%d'(%s)", e.name, index, ty, allocator = e.allocator)
 	case .Ref_Text:
@@ -4959,17 +4975,22 @@ write_set :: proc(e: ^Emitter, t: ^checker.Type) {
 	if has_own_equals(t) {
 		// Before the first key is added.
 		e.equals[t.key] = true
-		opf(e, 0, "call %s", generated_name(e, {.Use_Keys, t}))
+		opf(e, 0, "call %s", generated_name(e, {.Use_Keys, t, nil}))
 	}
 	opf(e, -3, "call void %s::'set'(class '__Map'<!0, !1>&, !0, !1)", il_type(e, t))
 }
 
 // look_up_type is what looking a key up gives: its value and whether it is there.
 look_up_type :: proc(e: ^Emitter, t: ^checker.Type) -> ^checker.Type {
+	return with_ok(e, t.elem)
+}
+
+// with_ok is the type of a value and a `bool`.
+with_ok :: proc(e: ^Emitter, t: ^checker.Type) -> ^checker.Type {
 	both := new(checker.Type, e.allocator)
 	both.kind = .Tuple
 	both.elems = make([]^checker.Type, 2, e.allocator)
-	both.elems[0], both.elems[1] = t.elem, checker.t_bool
+	both.elems[0], both.elems[1] = t, checker.t_bool
 	return both
 }
 
@@ -5041,9 +5062,11 @@ fits :: proc(e: ^Emitter, s, i: ^checker.Type) -> bool {
 	return slice.contains(all[:], i)
 }
 
-// write_interface_text writes the body of an interface's printing method: what is
-// inside, found by trying each type that fits, or only its type if `short`.
-write_interface_text :: proc(e: ^Emitter, t: ^checker.Type, short: bool) {
+// write_interface_text pushes the text for what is inside the interface in argument 0,
+// found by trying each type that fits: all of it, only its type, or only its type's
+// name for a message.
+write_interface_text :: proc(e: ^Emitter, t: ^checker.Type, how: enum u8 {Whole, Short, Name}) {
+	done := new_label(e)
 	for s in e.info.structs {
 		if !fits(e, s, t) {
 			continue
@@ -5052,17 +5075,84 @@ write_interface_text :: proc(e: ^Emitter, t: ^checker.Type, short: bool) {
 		op(e, "ldarg 0", +1)
 		opf(e, 0, "isinst %s", il_type(e, s))
 		opf(e, -1, "brfalse L%d", next)
-		if short {
-			opf(e, +1, "ldstr %s", il_string_literal(strings.concatenate({printed_name(e, s), "{...}"}, e.allocator), e.allocator))
-		} else {
+		name := printed_name(e, s)
+		switch how {
+		case .Whole:
 			op(e, "ldarg 0", +1)
 			opf(e, 0, "unbox.any %s", il_type(e, s))
 			write_text(e, s)
+		case .Short: opf(e, +1, "ldstr %s", il_string_literal(strings.concatenate({name, "{...}"}, e.allocator), e.allocator))
+		case .Name:  opf(e, +1, "ldstr %s", il_string_literal(checker.with_article(name, e.allocator), e.allocator))
 		}
-		op(e, "ret", -1)
+		opf(e, 0, "br L%d", done)
 		write_label(e, next)
+		e.stack -= 1 // this path arrives without a text
 	}
-	op(e, `ldstr "nil"`, +1)
+	op(e, `ldstr "nil"` if how != .Name else "ldstr \"`nil`\"", +1)
+	write_label(e, done)
+}
+
+// write_is_inside replaces an interface value with itself if what is inside has the
+// type `to`, and with null if not. A struct's `^T` and plain `T` are the same there.
+write_is_inside :: proc(e: ^Emitter, to: ^checker.Type) {
+	opf(e, 0, "isinst %s", il_type(e, to.elem if to.kind == .Pointer else to))
+}
+
+// write_take_out replaces an interface value, known to hold a `to`, with what is inside.
+// A plain struct is copied out.
+write_take_out :: proc(e: ^Emitter, to: ^checker.Type) {
+	#partial switch to.kind {
+	case .Pointer: // it is the box
+	case .Interface:
+		opf(e, 0, "castclass %s", type_name(e, to))
+	case:
+		opf(e, 0, "unbox.any %s", il_type(e, to))
+		if holds_list(to) {
+			write_copy(e, to)
+		}
+	}
+}
+
+// write_type_switch writes `switch shape in s`: a hidden local holds the interface, and
+// each case's variable gets its value at the start of the case.
+write_type_switch :: proc(e: ^Emitter, s: ^ast.Switch_Stmt, d: ^ast.Proc_Decl) {
+	value := new_temp(e, d, "__switch", checker.type_of(e.info, s.value))
+	write_expr(e, s.value)
+	opf(e, -1, "stloc %d", value)
+	labels := make([]int, len(s.cases), e.allocator)
+	done := new_label(e)
+	otherwise := done
+	for one, i in s.cases {
+		labels[i] = new_label(e)
+		if one.is_else {
+			otherwise = labels[i]
+		}
+		for type in one.types {
+			opf(e, +1, "ldloc %d", value)
+			if checker.is_nil(type) {
+				opf(e, -1, "brfalse L%d", labels[i])
+				continue
+			}
+			write_is_inside(e, checker.type_of(e.info, type))
+			opf(e, -1, "brtrue L%d", labels[i])
+		}
+	}
+	opf(e, 0, "br L%d", otherwise)
+	for one, i in s.cases {
+		write_label(e, labels[i])
+		if entity := e.info.case_vars[one]; entity.used {
+			opf(e, +1, "ldloc %d", value)
+			if len(one.types) == 1 && !checker.is_nil(one.types[0]) {
+				write_take_out(e, entity.type)
+			}
+			opf(e, -1, "stloc %d", entity.local)
+		}
+		write_block(e, one.body, d)
+		if i < len(s.cases) - 1 && !flow_ended(e) {
+			opf(e, 0, "br L%d", done)
+		}
+	}
+	write_label(e, done)
 }
 
 // write_map_text writes the body of a map's printing method:
@@ -5113,10 +5203,10 @@ write_use_keys :: proc(e: ^Emitter, t: ^checker.Type) {
 	opf(e, +1, "ldsfld %s", field)
 	opf(e, -1, "brtrue L%d", done)
 	op(e, "ldnull", +1)
-	opf(e, +1, "ldftn %s", generated_name(e, {.Key_Equal, t}))
+	opf(e, +1, "ldftn %s", generated_name(e, {.Key_Equal, t, nil}))
 	opf(e, -1, "newobj instance void class [System.Runtime]System.Func`3<%s, %s, bool>::.ctor(object, native int)", k, k)
 	op(e, "ldnull", +1)
-	opf(e, +1, "ldftn %s", generated_name(e, {.Key_Hash, t}))
+	opf(e, +1, "ldftn %s", generated_name(e, {.Key_Hash, t, nil}))
 	opf(e, -1, "newobj instance void class [System.Runtime]System.Func`2<%s, int32>::.ctor(object, native int)", k)
 	opf(e, -1, "call " + COMPARER + "<!0> " + COMPARER + "<%s>::Create(class [System.Runtime]System.Func`3<!0, !0, bool>, class [System.Runtime]System.Func`2<!0, int32>)", k)
 	opf(e, -1, "stsfld %s", field)
@@ -5129,7 +5219,7 @@ write_hash :: proc(e: ^Emitter, t: ^checker.Type) {
 	unwrap(e, t)
 	#partial switch t.kind {
 	case .Struct, .List, .Array, .Map:
-		opf(e, 0, "call %s", generated_name(e, {.Hash, t}))
+		opf(e, 0, "call %s", generated_name(e, {.Hash, t, nil}))
 	case .Pointer:
 		// Which box it is, not what is in it.
 		op(e, "call int32 [System.Runtime]System.Runtime.CompilerServices.RuntimeHelpers::GetHashCode(object)", 0)
@@ -5301,7 +5391,7 @@ write_copy :: proc(e: ^Emitter, t: ^checker.Type) {
 		opf(e, 0, "call class '__Map'<!0, !1> %s::'copy'(class '__Map'<!0, !1>)", il_type(e, t))
 		return
 	}
-	opf(e, 0, "call %s", generated_name(e, {.Copy, t}))
+	opf(e, 0, "call %s", generated_name(e, {.Copy, t, nil}))
 }
 
 // write_copy_elements replaces the slice on the stack with a slice of new
@@ -5309,7 +5399,7 @@ write_copy :: proc(e: ^Emitter, t: ^checker.Type) {
 write_copy_elements :: proc(e: ^Emitter, elem: ^checker.Type) {
 	t := slice_type(e, elem)
 	if holds_list(elem) {
-		opf(e, 0, "call %s", generated_name(e, {.Copy, t}))
+		opf(e, 0, "call %s", generated_name(e, {.Copy, t, nil}))
 	} else {
 		opf(e, 0, "call valuetype '__Slice'<!0> %s::'copy'(valuetype '__Slice'<!0>)", il_type(e, t))
 	}
@@ -5440,8 +5530,39 @@ write_generated :: proc(e: ^Emitter) {
 		e.last = ""
 		locals := ""
 		switch {
+		case g.kind == .As:
+			bad := new_label(e)
+			op(e, "ldarg 0", +1)
+			write_is_inside(e, g.to)
+			opf(e, -1, "brfalse L%d", bad)
+			op(e, "ldarg 0", +1)
+			write_take_out(e, g.to)
+			op(e, "ret", -1)
+			write_label(e, bad)
+			opf(e, +1, "ldstr %s", il_string_literal(fmt.aprintf("expected %s, got ", checker.with_article(g.to.name, e.allocator), allocator = e.allocator), e.allocator))
+			write_interface_text(e, g.type, .Name)
+			op(e, "call string [System.Runtime]System.String::Concat(string, string)", -1)
+			op(e, "newobj instance void [System.Runtime]System.InvalidCastException::.ctor(string)", 0)
+			op(e, "throw", -1)
+		case g.kind == .Is:
+			locals = il_type(e, g.to)
+			missing := new_label(e)
+			op(e, "ldarg 0", +1)
+			write_is_inside(e, g.to)
+			opf(e, -1, "brfalse L%d", missing)
+			op(e, "ldarg 0", +1)
+			write_take_out(e, g.to)
+			op(e, "stloc 0", -1)
+			write_label(e, missing)
+			op(e, "ldloc 0", +1)
+			op(e, "ldarg 0", +1)
+			write_is_inside(e, g.to)
+			op(e, "ldnull", +1)
+			op(e, "cgt.un", -1)
+			write_new_tuple(e, with_ok(e, g.to))
 		case (g.kind == .Text || g.kind == .Short_Text) && g.type.kind == .Interface:
-			write_interface_text(e, g.type, short = g.kind == .Short_Text)
+			write_interface_text(e, g.type, .Short if g.kind == .Short_Text else .Whole)
+			op(e, "ret", -1)
 		case g.kind == .Text && g.type.kind == .Map:
 			locals = "int32, class [System.Runtime]System.Text.StringBuilder, string"
 			write_map_text(e, g.type)
@@ -5500,7 +5621,7 @@ write_generated :: proc(e: ^Emitter) {
 			#partial switch key.kind {
 			case .Pointer: op(e, "ceq", -1)
 			case .Struct:  opf(e, -1, "call bool %s", equals_name(e, key))
-			case:          opf(e, -1, "call %s", generated_name(e, {.Equal, key}))
+			case:          opf(e, -1, "call %s", generated_name(e, {.Equal, key, nil}))
 			}
 		case g.kind == .Use_Keys:
 			write_use_keys(e, g.type)
@@ -5588,7 +5709,7 @@ write_generated :: proc(e: ^Emitter) {
 			case .String: op(e, "call bool [System.Runtime]System.String::op_Equality(string, string)", -1)
 			case .Rune:   op(e, "call bool " + RUNE + "::op_Equality(" + RUNE + ", " + RUNE + ")", -1)
 			case .Struct: opf(e, -1, "call bool %s", equals_name(e, g.type.elem))
-			case .List, .Array, .Map: opf(e, -1, "call %s", generated_name(e, {.Equal, g.type.elem}))
+			case .List, .Array, .Map: opf(e, -1, "call %s", generated_name(e, {.Equal, g.type.elem, nil}))
 			case:         op(e, "ceq", -1)
 			}
 			opf(e, -1, "brfalse L%d", differ)
@@ -5683,6 +5804,10 @@ write_generated :: proc(e: ^Emitter) {
 		#partial switch g.kind {
 		case .Text:
 			fmt.sbprintf(&e.b, "  .method assembly static string '__text_%d'(%s v) cil managed\n  {{\n", i, ty)
+		case .As:
+			fmt.sbprintf(&e.b, "  .method assembly static %s '__as_%d'(%s v) cil managed\n  {{\n", il_type(e, g.to), i, ty)
+		case .Is:
+			fmt.sbprintf(&e.b, "  .method assembly static %s '__is_%d'(%s v) cil managed\n  {{\n", tuple_type(e, with_ok(e, g.to)), i, ty)
 		case .Short_Text:
 			fmt.sbprintf(&e.b, "  .method assembly static string '__short_text_%d'(%s v) cil managed\n  {{\n", i, ty)
 		case .Ref_Text:
@@ -6048,7 +6173,7 @@ write_equals :: proc(e: ^Emitter, t: ^checker.Type) {
 			for arg in 0..<2 {
 				fmt.sbprintf(b, "    %s %d\n    ldflda %s\n", ldarg, arg, field_name(e, t, &f))
 			}
-			fmt.sbprintf(b, "    call %s\n    brfalse L0\n", generated_name(e, {.Equal, f.type}))
+			fmt.sbprintf(b, "    call %s\n    brfalse L0\n", generated_name(e, {.Equal, f.type, nil}))
 		case .List, .Map:
 			for arg in 0..<2 {
 				fmt.sbprintf(b, "    %s %d\n    ldfld %s\n", ldarg, arg, field_name(e, t, &f))
@@ -6056,7 +6181,7 @@ write_equals :: proc(e: ^Emitter, t: ^checker.Type) {
 					fmt.sbprintf(b, "    %s\n", typed_call(e, f.type))
 				}
 			}
-			fmt.sbprintf(b, "    call %s\n    brfalse L0\n", generated_name(e, {.Equal, f.type}))
+			fmt.sbprintf(b, "    call %s\n    brfalse L0\n", generated_name(e, {.Equal, f.type, nil}))
 		case:
 			fmt.sbprintf(b, "    %s 0\n    ldfld %s\n    %s 1\n    ldfld %s\n    bne.un L0\n", ldarg, ref, ldarg, ref)
 		}

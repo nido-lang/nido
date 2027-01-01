@@ -278,12 +278,22 @@ write_stmt :: proc(b: ^strings.Builder, stmt: Stmt) {
 			strings.write_byte(b, ' ')
 			write_var_decl(b, s.setup)
 		}
+		if s.var != nil {
+			// (switch shape in s (case (^ Circle) : stmts…))
+			strings.write_byte(b, ' ')
+			strings.write_string(b, s.var.name)
+			strings.write_string(b, " in")
+		}
 		if s.value != nil {
 			strings.write_byte(b, ' ')
 			write_expr(b, s.value)
 		}
 		for one in s.cases {
 			strings.write_string(b, " (case else" if one.is_else else " (case")
+			for type in one.types {
+				strings.write_byte(b, ' ')
+				write_expr(b, type)
+			}
 			for value in one.values {
 				strings.write_byte(b, ' ')
 				if value.high == nil {
@@ -415,6 +425,12 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		write_expr(b, e.then_value)
 		strings.write_byte(b, ' ')
 		write_expr(b, e.else_value)
+		strings.write_byte(b, ')')
+	case ^Type_Check_Expr:
+		strings.write_string(b, "(is ")
+		write_expr(b, e.expr)
+		strings.write_byte(b, ' ')
+		write_expr(b, e.type)
 		strings.write_byte(b, ')')
 	case ^Or_Else_Expr:
 		strings.write_string(b, "(or_else ")

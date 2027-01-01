@@ -277,6 +277,7 @@ Switch_Stmt :: struct {
 	setup: ^Var_Decl, // `switch x := f(), x`: scoped to the statement; nil if none
 	pos:   Pos, // `switch`
 	value: Expr, // nil if none: then each case holds conditions
+	var:   ^Ident, // `shape` in `switch shape in s`, whose cases hold types; nil for any other
 	cases: [dynamic]^Case, // `case else`, if there is one, comes last
 	end:   Pos, // the closing `;`
 }
@@ -285,6 +286,7 @@ Switch_Stmt :: struct {
 Case :: struct {
 	pos:     Pos, // `case`
 	values:  [dynamic]Case_Value, // empty for `case else`
+	types:   [dynamic]Expr, // in place of `values` in a `switch shape in s`; `nil` can be one
 	is_else: bool, // `case else`: anything the other cases don't cover
 	body:    ^Block,
 }
@@ -312,6 +314,7 @@ Expr :: union {
 	^Binary_Expr,
 	^Ternary_Expr,
 	^Or_Else_Expr,
+	^Type_Check_Expr,
 	^Composite_Lit,
 	^New_Expr,
 	^Pointer_Type,
@@ -477,6 +480,13 @@ Binary_Expr :: struct {
 }
 
 // cond ? then_value : else_value
+// s.(^Circle): what is inside an interface, if it has that type
+Type_Check_Expr :: struct {
+	pos:  Pos,
+	expr: Expr,
+	type: Expr,
+}
+
 // `ages["sam"] or_else 0`
 Or_Else_Expr :: struct {
 	pos:      lexer.Pos,
@@ -502,6 +512,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Binary_Expr:   return n.pos
 	case ^Ternary_Expr:  return n.pos
 	case ^Or_Else_Expr:  return n.pos
+	case ^Type_Check_Expr: return n.pos
 	case ^Composite_Lit: return n.pos
 	case ^New_Expr:      return n.pos
 	case ^Pointer_Type:  return n.pos

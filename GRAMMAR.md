@@ -345,8 +345,9 @@ BranchStmt   = ( "break" | "again" ) [ identifier ] .
 ReturnStmt   = "return" [ ExprList ] .
 IfStmt       = "if" [ Setup ] Expr ( "do" Statement
              | BlockBody { "else" "if" [ Setup ] Expr BlockBody } [ "else" BlockBody ] ";" ) .
-SwitchStmt   = "switch" [ [ Setup ] Expr ] NL Case { Case } ";" .
-Case         = "case" ( CaseValue { "," CaseValue } | "else" ) CaseBody .
+SwitchStmt   = "switch" [ [ Setup ] [ identifier "in" ] Expr ] NL Case { Case } ";" .
+Case         = "case" ( CaseValue { "," CaseValue } | CaseType { "," CaseType } | "else" ) CaseBody .
+CaseType     = Type | "nil" .
 CaseValue    = Expr [ ( "..<" | "..=" ) Expr ] .
 CaseBody     = BlockBody | "do" Statement NL .
 Setup        = NameList ( ":=" ExprList | "::" ExprList | ":" [ Type ] ( "=" ExprList | ":" ExprList | ) ) "," .
@@ -364,7 +365,7 @@ ExprStmt     = Expr .
 - A **setup** is a declaration followed by a comma at the start of an `if`, `else if` or `for` header: `if x := f(), x > 10`. Its names belong to that statement and end at its `;`; an `else if` setup's names are visible from there to the end of the chain (NIDO_DESIGN.md, "Conditions and blocks"). The parser recognizes one by a list of names followed by `:=`, `::` or `:`, which no condition can start with. A `for` with a setup must also have a condition or a range, and a setup can't be `const`. The comma-separated values run on into the condition, so the last expression is the condition (in a `for`, possibly the name that starts a range): `if a, b := f(), g(), a < b`, `for n := len(s), i in 0..<n`. In `for n := 3, r, i in s` the last two are the loop's names; that needs one value per name before them, so a call with several results can't be the setup of a loop with a position.
 - A label (`name:`) can only come before `for`. The parser tells `name: for` apart from a typed declaration such as `x: int` by the keyword after the `:`.
 - An `if` chain ends with a single `;`: each `BlockBody` runs until the `else` or `;` after it. A one-line `if … do` takes one statement and has no `else`; an `else if` takes a block, not `do`.
-- A `switch` (milestone 7c) ends with a single `;` too: each case's body runs until the next `case` or `;`. `case else` covers whatever the others don't, and must be the last. The checker, not the grammar, requires the values of a `case` to be constants, or conditions when the `switch` has no value. A setup must be followed by a value.
+- A `switch` (milestone 7c) ends with a single `;` too: each case's body runs until the next `case` or `;`. `case else` covers whatever the others don't, and must be the last. The checker, not the grammar, requires the values of a `case` to be constants, or conditions when the `switch` has no value. A setup must be followed by a value. In `switch shape in s` (milestone 9a), which looks inside an interface, every case holds types or `nil`, and in any other none does.
 
 ### Expressions
 
@@ -376,7 +377,8 @@ OrElseExpr   = PrimaryExpr [ "or_else" UnaryExpr ] .
 binary_op    = "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">="
              | "+" | "-" | "|" | "~" | "*" | "/" | "%" | "<<" | ">>" | "&" | "&~" .
 unary_op     = "-" | "+" | "!" | "~" | "&" .
-PrimaryExpr  = Operand { Selector | Index | Slice | Arguments | LiteralValue | "^" } .
+PrimaryExpr  = Operand { Selector | TypeCheck | Index | Slice | Arguments | LiteralValue | "^" } .
+TypeCheck    = "." "(" Type ")" .
 Index        = "[" Expr "]" .
 Slice        = "[" [ Expr ] ":" [ Expr ] "]" .
 Operand      = identifier | "." identifier | "self" | int_lit | float_lit | string_lit | TextLit | rune_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" [ "*" | "?" | Expr ] "]" Type | MapType | "(" Expr ")" .
@@ -413,7 +415,6 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 9a, interfaces** (declaring them is done): type switches (`switch v in x`, also with a setup) and `x.(T)`.
 - **Milestone 9b, errors:** `or_return`, `or_else` after a call, `try` and `defer`, and `u8"…"` strings.
 - **Milestone 9c, nicer calls and text:** variadic parameters (`..args`), default values (`limit: int = 0`), named arguments (`limit = 2`) and options for values in strings (`{price:.2}`).
 - **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`) in ordinary code.

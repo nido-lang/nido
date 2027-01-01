@@ -7173,3 +7173,217 @@ Main :: proc() => println(X)
 	_, stderr, code, ok := run_files(t, {{"main.nido", "S :: interface\n\tGo :: proc()\n;\nMain :: proc()\n\ts: S\n\ts.Go()\n;\n"}})
 	testing.expectf(t, !ok || code == 2 && strings.contains(stderr, "NullReferenceException"), "exit code %d, stderr: %s", code, stderr)
 }
+
+@(test)
+build_and_run_type_switches :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `Shape :: interface
+	Area :: func -> f64
+;
+Named :: interface
+	Name :: func -> string
+;
+Circle :: struct
+	r: f64
+	tags: [*]string
+;
+Circle.Area :: func -> f64 => self.r
+Circle.Name :: func -> string => "circle"
+Square :: struct
+	side: f64
+;
+Square.Area :: func -> f64 => self.side * self.side
+Dot :: struct
+;
+Dot.Area :: func -> f64 => 0
+kind :: func(s: Shape) -> string
+	switch it in s
+	case ^Circle do return $"circle {it.r}"
+	case Square do return $"square {it.side}"
+	case nil do return "nothing"
+	case else do return $"other {it.Area()}"
+	;
+;
+many :: func(s: Shape) -> f64
+	switch it in s
+	case ^Circle, ^Square
+		return it.Area() + 1
+	case Named
+		return -1
+	;
+	return 0
+;
+make :: proc() -> Shape
+	println("made")
+	return new Square{3}
+;
+Main :: proc()
+	c := new Circle{r = 2, tags = {"a"}}
+	all := [*]Shape{c, new Square{2}, Square{3}, Dot{}, nil}
+	for s in all do println(kind(s), s == nil ? 0 : many(s))
+	for s in all
+		switch it in s
+		case ^Circle
+			it.r += 1
+			append(&it.tags, "b")
+		case ^Square do it.side = 10
+		;
+	;
+	println(c, all[1], all[2])
+	x := all[0].(^Circle)
+	x.r = 50
+	println(c.r, x == c, all[0].(^Circle).r, all[0].(Circle).tags)
+	copy := all[0].(Circle)
+	append(&copy.tags, "c")
+	copy.r = 1
+	println(c, copy)
+	q, ok := all[1].(^Circle)
+	println(q, ok)
+	sq, yes := all[1].(Square)
+	println(sq, yes)
+	none, no := all[4].(Square)
+	println(none, no)
+	n, fits := all[0].(Named)
+	println(n.Name(), fits)
+	n, fits = all[1].(Named)
+	println(n, fits)
+	println(all[0].(Named).Name())
+	if sq2, good := all[2].(^Square), good do println("square", sq2.side)
+	outer: for s in all
+		switch s2 := s, it in s2
+		case ^Dot do break outer
+		case ^Circle do again
+		case else do println("loop", it)
+		;
+	;
+	switch _ in make()
+	case ^Square do println("square")
+	;
+	switch a in all[0]
+	case ^Circle
+		switch b in all[1]
+		case ^Square do println(a.r, b.side)
+		;
+	;
+	for _ in 0..<2
+		t, k := all[1].(Circle)
+		println(t, k)
+	;
+	tags := all[0].(Circle).tags
+	append(&tags, "zz")
+	println(c.tags, tags)
+;
+`}}, `circle 2 3
+square 2 5
+square 3 10
+other 0 0
+nothing 0
+^Circle{r = 3, tags = ["a", "b"]} Square{side = 10} Square{side = 10}
+50 true 50 ["a", "b"]
+^Circle{r = 50, tags = ["a", "b"]} Circle{r = 1, tags = ["a", "b", "c"]}
+nil false
+Square{side = 10} true
+Square{side = 0} false
+circle true
+nil false
+circle
+square 10
+loop Square{side = 10}
+loop Square{side = 10}
+made
+square
+50 10
+Circle{r = 0, tags = []} false
+Circle{r = 0, tags = []} false
+["a", "b"] ["a", "b", "zz"]
+`)
+	expect_problems(t, {{"main.nido", `Shape :: interface
+	Area  :: func -> f64
+	Scale :: proc(by: f64)
+;
+Sized :: interface
+	Area :: func -> f64
+;
+Circle :: struct
+	r: f64
+;
+Circle.Area  :: func -> f64 => self.r
+Circle.Scale :: proc(by: f64)
+	self.r *= by
+;
+Dog :: struct
+	r: f64
+;
+set :: proc(c: &Circle) => println(c)
+bad :: func(s: Shape) -> f64
+	switch x in s
+	case ^Circle
+		x.r = 5
+		return 1
+	;
+;
+Main :: proc()
+	s: Shape = new Circle{1}
+	switch x in s
+	case ^Circle do x = nil
+	case Circle do println(x)
+	;
+	switch x in s
+	case Circle
+		x.r = 5
+		x.Scale(2)
+		set(&x)
+	case ^Dog do println(x)
+	case int do println(x)
+	case nil, nil do println(x)
+	case Nope do println(x)
+	;
+	switch x in s
+	case Sized do println(x)
+	case ^Circle do println(x)
+	;
+	switch x in 5
+	case ^Circle do println(x)
+	;
+	a := s.(^Dog)
+	b := s.(string)
+	c := 5.(^Circle)
+	d, e, f := s.(^Circle)
+	g := s.(Circle).Nope
+	s.(Circle).r = 5
+	s.(^Circle)
+;
+`}}, {
+		"/main.nido:22:3: error: `x.r` can't be changed in a `func`",
+		"/main.nido:25:1: error: missing `return` at the end of `bad`",
+		"/main.nido:29:18: error: `x` can't be changed: it is the variable of a `switch`",
+		"/main.nido:30:7: error: `Circle` is already covered on line 29",
+		"/main.nido:34:3: error: `x.r` can't be changed: `x` is the variable of a `switch`",
+		"/main.nido:35:3: error: the `proc` method `Scale` can't be called on `x`: `x` is the variable of a `switch`",
+		"/main.nido:36:8: error: `x` can't be passed by reference: it is the variable of a `switch`",
+		"/main.nido:37:7: error: a `^Dog` never fits `Shape`: it has no method `Area`",
+		"/main.nido:38:7: error: an `int` never fits `Shape`",
+		"/main.nido:39:12: error: `nil` is already covered on line 39",
+		"/main.nido:40:7: error: `Nope` is not declared",
+		"/main.nido:44:7: error: `^Circle` is already covered on line 43, by `Sized`",
+		"/main.nido:46:14: error: expected an interface after `in`, got an `int`",
+		"/main.nido:49:10: error: a `^Dog` never fits `Shape`: it has no method `Area`",
+		"/main.nido:50:10: error: a `string` never fits `Shape`",
+		"/main.nido:51:7: error: expected an interface before `.(`, got an `int`",
+		"/main.nido:52:2: error: expected 3 values, got 1",
+		"/main.nido:53:18: error: `Circle` has no field `Nope`",
+		"/main.nido:54:2: error: expected a variable on the left of `=`",
+		"/main.nido:55:2: error: only calls can be used as statements",
+	})
+	DECLS :: "S :: interface\n\tA :: func -> int\n;\nOval :: struct\n;\nOval.A :: func -> int => 1\nT :: struct\n;\nT.A :: func -> int => 1\nMain :: proc()\n\ts: S\n\t"
+	expect_problems(t, {{"main.nido", DECLS + "switch x in s\n\tcase ^T do println(1)\n\tcase else do println(2)\n\t;\n;\n"}}, {
+		"/main.nido:12:9: warning: `x` is declared but never read",
+	})
+	for c in ([][2]string{
+		{"println(s.(T))", "expected a `T`, got `nil`"},
+		{"s = new Oval{}\n\t_ = s.(^T)", "expected a `^T`, got an `Oval`"},
+	}) {
+		_, stderr, code, ok := run_files(t, {{"main.nido", strings.concatenate({DECLS, c[0], "\n;\n"}, context.temp_allocator)}})
+		testing.expectf(t, !ok || code == 2 && strings.contains(stderr, c[1]), "exit code %d, stderr: %s", code, stderr)
+	}
+}

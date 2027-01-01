@@ -1517,6 +1517,30 @@ parse_switch :: proc(p: ^Parser) -> ^ast.Switch_Stmt {
 		}
 	}
 
+	// After `switch shape in s`, a case holds types.
+	parse_case_types :: proc(p: ^Parser, types: ^[dynamic]ast.Expr) -> bool {
+		for {
+			type: ast.Expr
+			#partial switch p.tok.kind {
+			case .Else:
+				error_here(p, "`else` can't share its `case` with other values")
+				return false
+			case .Nil:
+				type = parse_basic_lit(p)
+			case:
+				type = parse_type(p)
+			}
+			if type == nil {
+				return false
+			}
+			append(types, type)
+			if p.tok.kind != .Comma {
+				return true
+			}
+			next(p) // ,
+		}
+	}
+
 	s := new_node(p, ast.Switch_Stmt)
 	s.pos = p.tok.pos
 	s.cases = make([dynamic]^ast.Case, p.allocator)
@@ -1533,6 +1557,17 @@ parse_switch :: proc(p: ^Parser) -> ^ast.Switch_Stmt {
 	if !broken && s.value == nil && p.tok.kind != .Newline {
 		s.value = parse_expr(p)
 		broken = s.value == nil
+	}
+	// After a setup with values, `shape in s` arrives as the name `shape`, and without
+	// one it was just parsed as that.
+	if !broken && p.tok.kind == .In {
+		name, is_name := s.value.(^ast.Ident)
+		if is_name {
+			s.var = name
+			next(p) // in
+			s.value = parse_expr(p)
+			broken = s.value == nil
+		}
 	}
 	if broken {
 		skip_to_body(p)
@@ -1551,6 +1586,7 @@ parse_switch :: proc(p: ^Parser) -> ^ast.Switch_Stmt {
 		one := new_node(p, ast.Case)
 		one.pos = p.tok.pos
 		one.values = make([dynamic]ast.Case_Value, p.allocator)
+		one.types = make([dynamic]ast.Expr, p.allocator)
 		if has_else {
 			error_here(p, "`case else` must be the last case of a `switch`")
 		}
@@ -1563,7 +1599,7 @@ parse_switch :: proc(p: ^Parser) -> ^ast.Switch_Stmt {
 				error_at(p, else_pos, "`else` can't share its `case` with other values")
 				skip_to_body(p)
 			}
-		} else if !parse_case_values(p, &one.values) {
+		} else if s.var != nil ? !parse_case_types(p, &one.types) : !parse_case_values(p, &one.values) {
 			skip_to_body(p)
 		}
 		append(&s.cases, one)
@@ -1587,7 +1623,7 @@ parse_switch :: proc(p: ^Parser) -> ^ast.Switch_Stmt {
 		case .Newline:
 			one.body = parse_block_body(p)
 		case:
-			after := "`case else`" if one.is_else else "the values of `case`"
+			after := "`case else`" if one.is_else else "the types of `case`" if s.var != nil else "the values of `case`"
 			error_here(p, fmt.aprintf("expected a new line or `do` after %s, got %s", after, describe(p, p.tok), allocator = p.allocator))
 			skip_to_body(p)
 			one.body = parse_block_body(p) if p.tok.kind == .Newline else nil
@@ -1919,7 +1955,8 @@ parse_or_else_expr :: proc(p: ^Parser) -> ast.Expr {
 	return n
 }
 
-// PrimaryExpr = Operand { Selector | Index | Slice | Arguments | LiteralValue } .
+// PrimaryExpr = Operand { Selector | TypeCheck | Index | Slice | Arguments | LiteralValue } .
+// TypeCheck   = "." "(" Type ")" .
 // Operand     = identifier | "." identifier | int_lit | float_lit | string_lit | "true" | "false" | "zero" | "(" Expr ")" .
 // Selector    = "." identifier .
 parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
@@ -1990,6 +2027,18 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 			expr = d
 		case .Period:
 			next(p)
+			if p.tok.kind == .Open_Paren {
+				check := new_node(p, ast.Type_Check_Expr)
+				check.pos = ast.expr_pos(expr)
+				check.expr = expr
+				next(p) // (
+				check.type = parse_type(p)
+				if check.type == nil || !expect(p, .Close_Paren, "`)` after the type") {
+					return nil
+				}
+				expr = check
+				continue
+			}
 			if p.tok.kind != .Ident {
 				error_here(p, fmt.aprintf("expected a name after `.`, got %s", describe(p, p.tok), allocator = p.allocator))
 				return nil
