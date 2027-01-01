@@ -174,8 +174,9 @@ Proc_Decl :: struct {
 // One parameter, or one result. Grouped names (`a, b: int`) become one Param
 // each, sharing the same type expression. An unnamed result has no name.
 Param :: struct {
-	name: ^Ident,
-	type: Expr,
+	name:    ^Ident,
+	type:    Expr,
+	default: Expr, // the value it has when a call leaves it out, shared too; nil if there is none
 }
 
 Var_Kind :: enum u8 {
@@ -460,6 +461,7 @@ Call_Expr :: struct {
 	pos:    Pos, // start of `callee`
 	callee: Expr,
 	args:   [dynamic]Expr,
+	names:  [dynamic]^Ident, // for each argument, the parameter it names (`limit = 2`), or nil
 	open:   Pos, // `(`
 	close:  Pos, // `)`
 }

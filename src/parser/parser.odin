@@ -1132,8 +1132,17 @@ parse_groups :: proc(p: ^Parser, list: ^[dynamic]^ast.Param, what: string) -> bo
 		if type == nil {
 			return false
 		}
+		default: ast.Expr
+		if what == "parameter" && p.tok.kind == .Eq {
+			next(p) // =
+			skip_newlines(p)
+			default = parse_expr(p)
+			if default == nil {
+				return false
+			}
+		}
 		for param in list[first:] {
-			param.type = type
+			param.type, param.default = type, default
 		}
 		skip_newlines(p)
 
@@ -2339,6 +2348,7 @@ parse_call :: proc(p: ^Parser, callee: ast.Expr) -> ^ast.Call_Expr {
 	call.pos = ast.expr_pos(callee)
 	call.callee = callee
 	call.args = make([dynamic]ast.Expr, p.allocator)
+	call.names = make([dynamic]^ast.Ident, p.allocator)
 	call.open = p.tok.pos
 	p.bracket_depth += 1
 	defer p.bracket_depth -= 1
@@ -2347,6 +2357,13 @@ parse_call :: proc(p: ^Parser, callee: ast.Expr) -> ^ast.Call_Expr {
 
 	for p.tok.kind != .Close_Paren {
 		arg: ast.Expr
+		name: ^ast.Ident
+		if p.tok.kind == .Ident && peek_kind(p, 1) == .Eq {
+			// `limit = 2`, the parameter's name and its value.
+			name = parse_ident(p)
+			next(p) // =
+			skip_newlines(p)
+		}
 		if p.tok.kind == .Dot_Dot {
 			// `..x`, every element of `x`.
 			spread := new_node(p, ast.Unary_Expr)
@@ -2364,6 +2381,7 @@ parse_call :: proc(p: ^Parser, callee: ast.Expr) -> ^ast.Call_Expr {
 			return nil
 		}
 		append(&call.args, arg)
+		append(&call.names, name)
 		skip_newlines(p)
 
 		if p.tok.kind == .Comma {

@@ -610,6 +610,7 @@ Info :: struct {
 	types:  map[rawptr]^Type,                     // each checked expression's type
 	values: map[rawptr]Constant,                  // each constant expression's value
 	calls:  map[^ast.Call_Expr]Call_Target,      // what each call refers to
+	orders: map[^ast.Call_Expr][]int,            // for each argument, the number of its parameter; only for a call that names one or leaves one out
 	uses:   map[^ast.Ident]^Entity,              // what each name in an expression refers to; for `combat.Hits`, by the `Hits`
 	defs:   map[^ast.Ident]^Entity,              // what each name in a declaration declares, or reuses; none for `_`
 	locals: map[^ast.Proc_Decl][dynamic]^Entity, // each proc's local variables, in order
@@ -794,6 +795,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	info.types = make(map[rawptr]^Type, allocator)
 	info.values = make(map[rawptr]Constant, allocator)
 	info.calls = make(map[^ast.Call_Expr]Call_Target, allocator)
+	info.orders = make(map[^ast.Call_Expr][]int, allocator)
 	info.uses = make(map[^ast.Ident]^Entity, allocator)
 	info.defs = make(map[^ast.Ident]^Entity, allocator)
 	info.locals = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
@@ -2275,6 +2277,7 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		append(&params, e)
 	}
 	c.info.params[d] = params
+	check_which_defaults(c, d)
 	switch len(d.results) {
 	case 0:
 	case 1:
@@ -2306,7 +2309,53 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	}
 }
 
+// check_which_defaults checks that only parameters that can have a default value do.
+check_which_defaults :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
+	before: ^ast.Param // the last one with a default
+	for param, i in d.params {
+		if param.default == nil {
+			if before != nil {
+				errorf(c, param.name.pos, "`%s` comes after a parameter with a default value, so it needs one too", param.name.name)
+				return
+			}
+			continue
+		}
+		before = param
+		pos := ast.expr_pos(param.default)
+		switch {
+		case d.in_interface != nil:
+			error_at(c, pos, "a parameter of an interface's method can't have a default value")
+			return
+		case d.foreign_block != nil:
+			error_at(c, pos, "a parameter of a .NET member can't have a default value in this version of Nido")
+			return
+		case c.info.params[d][i].by_ref:
+			error_at(c, pos, "a `&` parameter can't have a default value")
+			return
+		}
+	}
+}
+
+// check_defaults checks the default values themselves. They are written into each call
+// that leaves the parameter out, so nothing may have to be worked out there.
+check_defaults :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
+	for param, i in d.params {
+		if param.default == nil || i > 0 && param.default == d.params[i - 1].default {
+			continue
+		}
+		e := c.info.params[d][i]
+		vt := check_value(c, param.default)
+		if e.by_ref || vt == t_invalid || e.type == t_invalid || assign_to(c, param.default, vt, e.type) == t_invalid {
+			continue
+		}
+		if _, is_constant := value_of(c.info, param.default); !is_constant && !is_nil(param.default) && !is_zero(param.default) {
+			error_at(c, ast.expr_pos(param.default), "a default value must be known at compile time")
+		}
+	}
+}
+
 check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
+	check_defaults(c, d)
 	if d.arrow != nil {
 		if len(d.results) == 0 {
 			infer_result(c, d) // checks the expression, if not done already
@@ -4282,6 +4331,9 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		errorf(c, call.pos, "`%s` is a `proc`, and a `func` can only call `func`s", selector_text(c, call.callee))
 		return false
 	}
+	if is_builtin && refuse_names(c, call, fmt.aprintf("`%s`", selector_text(c, call.callee), allocator = c.allocator)) {
+		return false
+	}
 	if is_builtin && !prints {
 		t, ok := check_builtin(c, call, builtin)
 		if !ok {
@@ -4981,6 +5033,12 @@ check_group_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selecto
 		errorf(c, callee.pos, "`%s` is a `proc`, and a `func` can only call `func`s", name)
 		return false
 	}
+	for arg_name in call.names {
+		if arg_name != nil {
+			errorf(c, arg_name.pos, "an argument to `%s` can't have a name in this version of Nido", name)
+			return false
+		}
+	}
 	types, ok := check_argument_values(c, call)
 	if !ok {
 		return false
@@ -5158,18 +5216,101 @@ in_func :: proc(c: ^Checker) -> bool {
 // check_arguments checks a call's arguments against the proc's parameters:
 // the same number, each of its parameter's type.
 check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) -> bool {
-	params := c.info.params[d]
-	if len(call.args) != len(params) {
-		// Too many: at the first extra argument. Too few: at the `)`.
-		pos := call.close
-		if len(call.args) > len(params) {
-			pos = ast.expr_pos(call.args[len(params)])
-		}
-		errorf(c, pos, "expected %s to `%s`, got %s", count_of(c, len(params), "argument"), proc_name(c, d), number_or_none(c, len(call.args)))
+	if !match_arguments(c, call, d) {
 		return false
 	}
 	types, ok := check_argument_values(c, call)
 	return assign_arguments(c, call, d, types) && ok
+}
+
+// match_arguments finds the parameter of each argument, and notes them in `orders` if
+// they aren't simply all of them in order.
+match_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) -> bool {
+	least := 0 // how many have no default
+	for param in d.params {
+		if param.default == nil {
+			least += 1
+		}
+	}
+	named := any_named(call)
+	if n := len(call.args); n > len(d.params) || n < least && !named {
+		// Too many: at the first extra argument. Too few: at the `)`.
+		pos := call.close
+		if n >= least {
+			extra := len(d.params)
+			pos = call.names[extra].pos if call.names[extra] != nil else ast.expr_pos(call.args[extra])
+		}
+		want := count_of(c, len(d.params), "argument")
+		if least < len(d.params) {
+			want = fmt.aprintf("at %s %s", "least" if n < least else "most", count_of(c, least if n < least else len(d.params), "argument"), allocator = c.allocator)
+		}
+		errorf(c, pos, "expected %s to `%s`, got %s", want, proc_name(c, d), number_or_none(c, n))
+		return false
+	}
+	if !named && len(call.args) == len(d.params) {
+		return true
+	}
+	order := make([]int, len(call.args), c.allocator)
+	given := make([]bool, len(d.params), c.allocator)
+	after_name := false
+	for name, i in call.names {
+		if name == nil {
+			if after_name {
+				error_at(c, ast.expr_pos(call.args[i]), "an argument without a name can't come after one with a name")
+				return false
+			}
+			order[i] = i
+			given[i] = true
+			continue
+		}
+		after_name = true
+		found := -1
+		for param, n in d.params {
+			if param.name.name == name.name && name.name != "_" {
+				found = n
+				break
+			}
+		}
+		if found < 0 {
+			errorf(c, name.pos, "`%s` has no parameter `%s`", proc_name(c, d), name.name)
+			return false
+		}
+		if given[found] {
+			errorf(c, name.pos, "the parameter `%s` of `%s` is given twice", name.name, proc_name(c, d))
+			return false
+		}
+		order[i] = found
+		given[found] = true
+	}
+	for param, i in d.params {
+		if !given[i] && param.default == nil {
+			errorf(c, call.close, "the parameter `%s` of `%s` has no value", param.name.name, proc_name(c, d))
+			return false
+		}
+	}
+	c.info.orders[call] = order
+	return true
+}
+
+// any_named reports whether a call names a parameter.
+any_named :: proc(call: ^ast.Call_Expr) -> bool {
+	for name in call.names {
+		if name != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// refuse_names reports the first name in a call to something whose parameters have none.
+refuse_names :: proc(c: ^Checker, call: ^ast.Call_Expr, what: string) -> bool {
+	for name in call.names {
+		if name != nil {
+			errorf(c, name.pos, "the arguments of %s have no names", what)
+			return true
+		}
+	}
+	return false
 }
 
 // reference returns the `&x` an argument is, if it is one.
@@ -5195,9 +5336,10 @@ check_argument_values :: proc(c: ^Checker, call: ^ast.Call_Expr) -> (types: []^T
 // already worked out.
 assign_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl, types: []^Type) -> bool {
 	params := c.info.params[d]
+	order, has_order := c.info.orders[call]
 	ok := true
 	for arg, i in call.args {
-		param, vt := params[i], types[i]
+		param, vt := params[order[i] if has_order else i], types[i]
 		ref, is_ref := reference(arg)
 		switch {
 		case param.by_ref && is_ref:
@@ -6223,6 +6365,9 @@ is_runes :: proc(t: ^Type) -> bool {
 // or `string(r)`, and works out the value if it converts a constant. A
 // decimal converted to an integer drops its fraction, rounding toward zero.
 check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^Type) -> ^Type {
+	if refuse_names(c, call, "a conversion") {
+		return t_invalid
+	}
 	if len(call.args) != 1 {
 		errorf(c, call.pos, "a conversion to `%s` takes exactly one value", name)
 		return t_invalid

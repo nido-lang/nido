@@ -8260,3 +8260,168 @@ Main :: proc()
 		"/main.nido:13:7: error: `or_else` would drop the `error` of `System.Convert.ToInt32`",
 	}, own_bindings = true)
 }
+
+@(test)
+default_values_and_named_arguments :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	// Arguments are worked out in the order they are written, whatever their names.
+	expect_output(t, {{"main.nido", `import "shop"
+import "dotnet:System"
+Namer :: interface
+	Name :: func(short: bool) -> string
+;
+Cat :: struct
+	n: int
+;
+Cat.Name :: func(short: bool = true) -> string => short ? "C" : "Cat"
+many :: func(a: f32 = 1, b: ^Cat = nil, c: [*]int = zero, d: shop.Pos = zero, e: [2]int = zero, f: rune = 'x', g: error = nil, h: map[string]int = zero, i: i64 = 1 << 40, s: []string = zero) -> string => $"{a} {b} {c} {d} {e} {f} {g} {h} {i} {s}"
+say :: proc(s: string) -> int
+	println("say", s)
+	return len(s)
+;
+sub :: proc(a, b: int, c: int = 100) -> int => a * 10 + b + c
+swap :: proc(a: &int, b: &int, by: int = 0)
+	t := a
+	a = b + by
+	b = t
+;
+box :: proc(width, height: int = 10) => width * height
+START := sub(b = say("xx"), a = say("x"))
+Main :: proc()
+	println(shop.Order("tea"))
+	println(shop.Order("tea", 2))
+	println(shop.Order("tea", note = "hot"))
+	println(shop.Order(level = .Low, item = "tea"))
+	println(shop.Order("tea", 3,
+		note = "two lines",
+		level =
+			.Low,
+	))
+	println(many())
+	println(many(c = {1, 2}, h = {"a" = 1}, a = 2.5))
+	println(START, sub(1, 2), sub(c = say("ccc"), b = say("bb"), a = say("a")), 5 + sub(2, c = say("x"), b = 3))
+	x, y := 1, 2
+	swap(&x, &y)
+	println(x, y)
+	swap(b = &x, by = 5, a = &y)
+	println(x, y)
+	p: shop.Pos
+	p.Move()
+	p.Move(y = 5)
+	p.Move(times = 1, x = 7)
+	println(p, box(), box(2), box(height = 3))
+	c := Cat{1}
+	n: Namer = c
+	println(c.Name(), c.Name(short = false), n.Name(true), n.Name(short = false))
+	System.Environment.Exit(exitCode = 0)
+;
+`}, {"shop/s.nido", `const most := 9
+Level :: enum
+	Low
+	High
+;
+Pos :: struct
+	x, y: int
+;
+Order :: func(item: string, count: int = most, level: Level = .High, note: string = "none") -> string => $"{item} {count} {level} {note}"
+Pos.Move :: proc(x, y: int = 1, times: int = 2)
+	self.x += x * times
+	self.y += y * times
+;
+`}}, `say xx
+say x
+tea 9 High none
+tea 2 High none
+tea 9 High hot
+tea 9 Low none
+tea 3 Low two lines
+1 nil [] shop.Pos{x = 0, y = 0} [0, 0] x nil {} 1099511627776 []
+2.5 nil [1, 2] shop.Pos{x = 0, y = 0} [0, 0] x nil {"a" = 1} 1099511627776 []
+say ccc
+say bb
+say a
+say x
+112 112 15 29
+2 1
+1 7
+shop.Pos{x = 11, y = 13} 100 20 30
+C Cat C Cat
+`)
+}
+
+@(test)
+problems_with_defaults_and_names :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_problems(t, {{"main.nido", `import "dotnet:System"
+Shape :: interface
+	Area :: func(scale: int = 2) -> int
+;
+f :: proc(a: int = 1, b: int)
+;
+g :: proc(a: &int = 5)
+;
+h :: proc(a: int = two(), b: int = "x", c: string = nil, d: ^int = zero)
+;
+k :: proc(a: int = b, b: int = 2)
+;
+two :: func() -> int => 2
+split :: func(s, by: string, limit: int = 0) -> int => limit
+all :: func(a: int = 1, b: int = 2) -> int => a
+one :: func(a: int) -> int => a
+Main :: proc()
+	_ = split("a")
+	_ = split("a", "b", 3, 4)
+	_ = split("a", limit = 2)
+	_ = split("a", bi = "x")
+	_ = split("a", s = "x")
+	_ = split(s = "a", "b")
+	_ = split("a", "b", limit = "x")
+	_ = all(1, 2, 3)
+	_ = one(a = 1, a = 2)
+	_ = one()
+	_ = len(x = "a")
+	println(a = 1)
+	_ = f64(x = 1)
+	_ = System.Math.Abs(value = 1)
+	_ = []int(x = {1})
+	_ = one(b = 1)
+	_ = one(a = nope)
+;
+`}}, {
+		"/main.nido:3:28: error: a parameter of an interface's method can't have a default value",
+		"/main.nido:5:23: error: `b` comes after a parameter with a default value, so it needs one too",
+		"/main.nido:7:21: error: a `&` parameter can't have a default value",
+		"/main.nido:9:20: error: a default value must be known at compile time",
+		"/main.nido:9:36: error: expected an `int`, got a `string`",
+		"/main.nido:9:53: error: expected a `string`, got `nil`",
+		"/main.nido:9:62: error: expected a struct, list, fixed array or map type after `^`, got the type `int`",
+		"/main.nido:11:20: error: `b` is not declared",
+		"/main.nido:18:15: error: expected at least 2 arguments to `split`, got 1",
+		"/main.nido:19:25: error: expected at most 3 arguments to `split`, got 4",
+		"/main.nido:20:26: error: the parameter `by` of `split` has no value",
+		"/main.nido:21:17: error: `split` has no parameter `bi`",
+		"/main.nido:22:17: error: the parameter `s` of `split` is given twice",
+		"/main.nido:23:21: error: an argument without a name can't come after one with a name",
+		"/main.nido:24:30: error: expected an `int`, got a `string`",
+		"/main.nido:25:16: error: expected at most 2 arguments to `all`, got 3",
+		"/main.nido:26:17: error: expected 1 argument to `one`, got 2",
+		"/main.nido:27:10: error: expected 1 argument to `one`, got none",
+		"/main.nido:28:10: error: the arguments of `len` have no names",
+		"/main.nido:29:10: error: the arguments of `println` have no names",
+		"/main.nido:30:10: error: the arguments of a conversion have no names",
+		"/main.nido:31:22: error: an argument to `System.Math.Abs` can't have a name in this version of Nido",
+		"/main.nido:32:12: error: the arguments of a conversion have no names",
+		"/main.nido:33:10: error: `one` has no parameter `b`",
+		"/main.nido:34:14: error: `nope` is not declared",
+	})
+	expect_problems(t, {{"main.nido", "f :: proc(a: int = 1)\n;\nMain :: proc()\n\tf(1, a = 2)\n;\n"}}, {
+		"/main.nido:4:7: error: expected at most 1 argument to `f`, got 2",
+	})
+	// A binding has no default values, and a type is always written.
+	expect_problems(t, {{"main.nido", "import \"dotnet:X\"\nMain :: proc()\n\tX.A.Go(1)\n;\n"}, {"dotnet/X/x.nido", "foreign \"Y\"\n\tA :: class ;\n\tA.Go :: static proc(n: i32 = 1)\n;\n"}}, {
+		"/dotnet/X/x.nido:3:31: error: a parameter of a .NET member can't have a default value in this version of Nido",
+	}, own_bindings = true)
+	expect_problems(t, {{"main.nido", "f :: proc(a := 1)\n;\nMain :: proc()\n\tf()\n;\n"}}, {
+		"/main.nido:1:13: error: expected `,` or `:` after the parameter `a`, got `:=`",
+	})
+}

@@ -161,6 +161,7 @@ proc_parameters :: proc(t: ^testing.T) {
 	// Parameters may be spread over lines, with a trailing comma.
 	expect_ast(t, "Add :: proc(\n\ta: int,\n\tb: int,\n)\n;", "(file (proc Add (params (a int) (b int))))")
 	// The body follows as before.
+	expect_ast(t, "Split :: proc(s: string, a, b: int = 1 + 2, c: &int)\n;", "(file (proc Split (params (s string) (a int = (+ 1 2)) (b int = (+ 1 2)) (c (& int)))))")
 	expect_ast(t, "Show :: proc(n: int)\n\tf(n)\n;", "(file (proc Show (params (n int)) (call f n)))")
 }
 
@@ -278,6 +279,8 @@ integer_arguments :: proc(t: ^testing.T) {
 @(test)
 operator_precedence :: proc(t: ^testing.T) {
 	// GRAMMAR.md, "Operator precedence": * binds tighter than +, and so on.
+	expect_ast(t, in_main("f(1, limit = 2,\n\t\tby =\n\t\t\t\"x\")"), main_tree(`(call f 1 limit = 2 by = "x")`))
+	expect_ast(t, in_main("f(a == b)"), main_tree("(call f (== a b))"))
 	expect_ast(t, in_main("f(1 + 2 * 3)"), main_tree("(call f (+ 1 (* 2 3)))"))
 	expect_ast(t, in_main("f((1 + 2) * 3)"), main_tree("(call f (* (+ 1 2) 3))"))
 	expect_ast(t, in_main("f(a || b && c)"), main_tree("(call f (|| a (&& b c)))"))

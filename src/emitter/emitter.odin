@@ -2160,15 +2160,7 @@ write_foreign_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, d: ^ast.Proc_Decl)
 	if is_instance {
 		write_expr(e, call.callee.(^ast.Selector_Expr).expr)
 	}
-	for arg, i in call.args {
-		if params[i].by_ref {
-			write_reference(e, arg)
-		} else if params[i].type.kind == .String {
-			write_string_value(e, arg)
-		} else {
-			write_expr(e, arg)
-		}
-	}
+	write_args(e, call)
 	if checker.can_fail(e.info, d) {
 		// In a method of its own, since nothing else can be on the stack in a `.try`.
 		index, found := slice.linear_search(e.tries[:], d)
@@ -2505,15 +2497,48 @@ param_type :: proc(e: ^Emitter, param: ^checker.Entity) -> string {
 	return il_type(e, param.type)
 }
 
-// write_args pushes a call's arguments, left to right.
+// write_args pushes a call's arguments, worked out left to right, and the default values
+// of the parameters it leaves out.
 write_args :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
-	params := e.info.params[e.info.calls[call].(^ast.Proc_Decl)]
-	for arg, i in call.args {
-		if params[i].by_ref {
-			write_reference(e, arg)
-		} else {
-			write_expr(e, arg)
+	d := e.info.calls[call].(^ast.Proc_Decl)
+	params := e.info.params[d]
+	order, has_order := e.info.orders[call]
+	if !has_order {
+		for arg, i in call.args {
+			write_arg(e, d, arg, params[i])
 		}
+		return
+	}
+	args := make([]ast.Expr, len(params), e.allocator)
+	temps := make([]int, len(params), e.allocator)
+	in_order := true
+	for arg, i in call.args {
+		args[order[i]] = arg
+		in_order = in_order && (i == 0 || order[i] > order[i - 1])
+	}
+	if !in_order {
+		for arg, i in call.args {
+			param := params[order[i]]
+			write_arg(e, d, arg, param)
+			temps[order[i]] = new_temp(e, e.proc_decl, "__arg", param.type, param.by_ref)
+			opf(e, -1, "stloc %d", temps[order[i]])
+		}
+	}
+	for param, i in params {
+		switch {
+		case args[i] == nil: write_expr(e, d.params[i].default)
+		case in_order:       write_arg(e, d, args[i], param)
+		case:                opf(e, +1, "ldloc %d", temps[i])
+		}
+	}
+}
+
+// write_arg pushes one argument. .NET never gets a hidden null for a string.
+write_arg :: proc(e: ^Emitter, d: ^ast.Proc_Decl, arg: ast.Expr, param: ^checker.Entity) {
+	switch {
+	case param.by_ref: write_reference(e, arg)
+	case d.foreign_block != nil && param.type.kind == .String: write_string_value(e, arg)
+	case: write_expr(e, arg)
 	}
 }
 

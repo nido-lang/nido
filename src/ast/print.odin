@@ -60,6 +60,10 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 				strings.write_string(b, param.name.name)
 				strings.write_byte(b, ' ')
 				write_expr(b, param.type)
+				if param.default != nil {
+					strings.write_string(b, " = ")
+					write_expr(b, param.default)
+				}
 				strings.write_byte(b, ')')
 			}
 			strings.write_byte(b, ')')
@@ -399,8 +403,12 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 	case ^Call_Expr:
 		strings.write_string(b, "(call ")
 		write_expr(b, e.callee)
-		for arg in e.args {
+		for arg, i in e.args {
 			strings.write_byte(b, ' ')
+			if name := e.names[i]; name != nil {
+				strings.write_string(b, name.name)
+				strings.write_string(b, " = ")
+			}
 			write_expr(b, arg)
 		}
 		strings.write_byte(b, ')')

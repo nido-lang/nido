@@ -295,7 +295,7 @@ PropertyGroup = identifier { "," identifier } ":" [ "static" ] [ "readonly" ] Ty
 GroupDecl    = identifier "." identifier "::" [ "static" ] ( "proc" | "func" ) "{" identifier { "," identifier } [ "," ] "}" .
 ConstantDecl = identifier "." identifier "::" Expr .
 MemberDecl   = identifier "." identifier "::" [ "static" | "new" ] ( "proc" | "func" ) [ Signature ] [ "->" Results ] [ "=" string_lit ] .
-ParamGroup   = identifier { "," identifier } ":" [ "&" ] Type .
+ParamGroup   = identifier { "," identifier } ":" [ "&" ] Type [ "=" Expr ] .
 VarDecl      = "const" identifier ( ":=" Expr | ":" [ Type ] "=" Expr )
              | NameList ( ":=" ExprList | "::" ExprList
              | ":" [ Type ] ( "=" ExprList | ":" ExprList | ) ) .
@@ -386,12 +386,13 @@ TextLit      = `$"` { text_part | "{" Expr "}" } `"` .
 NewExpr      = "new" ( "(" Type ")" | [ Type ] LiteralValue ) .
 Selector     = "." identifier .
 Arguments    = "(" [ Argument { "," Argument } [ "," ] ] ")" .
-Argument     = [ ".." ] Expr .
+Argument     = [ identifier "=" ] Expr | ".." Expr .
 LiteralValue = "{" [ Element { "," Element } [ "," ] ] "}" .
 Element      = [ Expr "=" ] Expr .
 ExprList     = Expr { "," Expr } .
 ```
 
+- `limit: int = 0` gives a parameter a default value, and `Split(s, ",", limit = 2)` names an argument (milestone 9c). A `=` after a result's type is an error. The checker makes sure a default value is known at compile time, and that arguments with a name come last.
 - `[3]int` is a fixed array, and `[?]int{1, 2, 3}` one whose size is counted (milestone 7b). The size can be any expression; the checker makes sure it is a whole number known at compile time, and that `[?]` is written only before a literal's `{`.
 - `map[string]int` is a map (milestone 7d). Its literal gives each key and its value, `map[string]int{"sam" = 25}`; a key can be any expression. `m[k]` reads like an index, and `a, ok := m[k]` has two names on the left of one read, which the checker allows only for a map.
 - `&x` passes `x` by reference to a `&` parameter: `move(&p, 1, 2)`. It is a unary operator, so `a & &b` is `a` and a reference to `b`; the checker allows it only as an argument to a `&` parameter.
@@ -415,7 +416,6 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 9c, nicer calls:** default values (`limit: int = 0`) and named arguments (`limit = 2`).
 - **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`) in ordinary code.
 - **Milestone 11a, generic procs:** `$T` in a parameter's type, and `where` before the body.
 - **Milestone 11b, generic types:** type parameters after `struct`, and types with arguments (`Stack(string)`).
