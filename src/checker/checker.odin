@@ -7040,19 +7040,36 @@ check_type_switch :: proc(c: ^Checker, s: ^ast.Switch_Stmt) {
 	append(&c.can_be_unused, vars[0])
 }
 
-// check_or_else checks `m[k] or_else v`: `v` takes the type of the map's values.
+// check_or_else checks `m[k] or_else v`, where `v` takes the type of what may be missing:
+// a key of a map, what is inside an interface, or a call's value with a `bool`.
 check_or_else :: proc(c: ^Checker, n: ^ast.Or_Else_Expr) -> ^Type {
-	t := check_value(c, n.expr)
+	t := check_value_or_tuple(c, n.expr)
 	ft := check_value(c, n.fallback)
 	if t == t_invalid {
 		return t_invalid
 	}
-	index, is_index := n.expr.(^ast.Index_Expr)
-	if !is_index || map_in(type_of(c.info, index.expr)) == nil {
-		errorf(c, ast.expr_pos(n.expr), "expected the value of a map's key before `or_else`, got %s", describe_value(c, n.expr, t))
-		return t_invalid
+	#partial switch e in n.expr {
+	case ^ast.Index_Expr:
+		if map_in(type_of(c.info, e.expr)) != nil {
+			return assign_to(c, n.fallback, ft, t)
+		}
+	case ^ast.Type_Check_Expr:
+		parts := make([]^Type, 2, c.allocator)
+		parts[0], parts[1] = t, t_bool
+		c.info.types[e] = new_tuple(c, parts) // whether it is one, too
+		return assign_to(c, n.fallback, ft, t)
+	case ^ast.Call_Expr:
+		if last_result(t) == c.info.error {
+			errorf(c, ast.expr_pos(n.expr), "`or_else` would drop the `Error` of `%s`", call_name(c, n.expr))
+			return t_invalid
+		}
+		if t.kind == .Tuple && len(t.elems) == 2 && t.elems[1] == t_bool {
+			return assign_to(c, n.fallback, ft, t.elems[0])
+		}
 	}
-	return assign_to(c, n.fallback, ft, t)
+	got := fmt.aprintf("the results `%s`", t.name, allocator = c.allocator) if t.kind == .Tuple else describe_value(c, n.expr, t)
+	errorf(c, ast.expr_pos(n.expr), "expected a value that can be missing before `or_else`, got %s", got)
+	return t_invalid
 }
 
 // check_ternary checks `cond ? a : b`. Both branches must have the same type;

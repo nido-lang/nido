@@ -7950,3 +7950,121 @@ Main :: proc()
 	_, stderr, code, ok := run_files(t, {{"main.nido", "f :: proc() -> Error\n\treturn E{}\n;\nE :: struct\n;\nE.Message :: func -> string => \"e\"\ng :: proc() -> Error\n\tl := [*]int{1}\n\tfor &x in l\n\t\tappend(&l, 2)\n\t\tx = 5\n\t\tf() or_return\n\t;\n\treturn nil\n;\nMain :: proc() => println(g())\n"}})
 	testing.expectf(t, !ok || code == 2 && strings.contains(stderr, "the list was resized or replaced inside a loop over it"), "exit code %d, stderr: %s", code, stderr)
 }
+
+@(test)
+build_and_run_or_else_on_bools :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "dotnet:System"
+Shape :: interface
+	Area :: func -> int
+;
+Square :: struct
+	side: int
+	tags: [*]string
+;
+Square.Area :: func -> int => self.side * self.side
+Dot :: struct
+;
+Dot.Area :: func -> int => 0
+half :: func(n: int) -> (int, bool) => pair(n / 2, n % 2 == 0)
+pair :: func(n: int, ok: bool) -> (int, bool)
+	return n, ok
+;
+find :: proc(name: string) -> (sq: Square, found: bool)
+	println("looking for", name)
+	if name == "a" do return Square{2, {"t"}}, true
+	return Square{9, {"wrong"}}, false
+;
+fallback :: proc() -> int
+	println("fallback")
+	return -1
+;
+where_is :: proc(n: int) -> (Shape, bool)
+	if n == 0 do return nil, false
+	return new Square{side = n}, true
+;
+Main :: proc()
+	println(half(8) or_else 0, half(7) or_else 0, half(7) or_else half(3) or_else 5, half(7) or_else half(6) or_else 5)
+	println(half(8) or_else fallback(), half(9) or_else fallback())
+	println(half(10) or_else 0 + 1, -half(9) or_else 2 * 3)
+	a := find("a") or_else Square{}
+	append(&a.tags, "x")
+	b := find("b") or_else {side = 1}
+	println(a, b, (find("c") or_else zero).side)
+	line := System.Console.ReadLine() or_else "none"
+	rest := System.Console.ReadLine() or_else "none"
+	println(line, rest)
+	s: Shape = new Square{side = 3}
+	d: Shape = Dot{}
+	sq := s.(^Square) or_else new Square{}
+	sq.side = 4
+	println(s, d.(^Square) or_else sq, (d.(Square) or_else {side = 7}).side, (s.(Square) or_else zero).tags)
+	println(where_is(2) or_else Dot{}, where_is(0) or_else Dot{}, (where_is(0) or_else s).Area())
+	m := map[string]int{"k" = 1}
+	println(m["z"] or_else half(3) or_else m["k"])
+	x: i64 = 5
+	x += i64(half(4) or_else 0)
+	if half(5) or_else 1 == 1 do println("one", x)
+	t: [2]int
+	t[half(2) or_else 0] = half(3) or_else 8
+	println(t)
+;
+`}}, `4 0 5 3
+fallback
+4 -1
+6 -6
+looking for a
+looking for b
+looking for c
+Square{side = 2, tags = ["t", "x"]} Square{side = 1, tags = []} 0
+typed none
+Square{side = 4, tags = []} ^Square{side = 4, tags = []} 7 []
+Square{side = 2, tags = []} Dot{} 16
+1
+one 7
+[0, 8]
+`, input = "typed\n")
+	expect_problems(t, {{"main.nido", `Shape :: interface
+	Area :: func -> int
+;
+half :: func(n: int) -> (int, bool)
+	return n, true
+;
+load :: func() -> (int, Error)
+	return 1, nil
+;
+three :: func() -> (int, int, bool)
+	return 1, 1, true
+;
+yes :: func() -> bool => true
+nothing :: proc()
+;
+Main :: proc()
+	a := half(1) or_else "x"
+	b := load() or_else 1
+	c := three() or_else 1
+	d := yes() or_else false
+	e := nothing() or_else 1
+	f := 5 or_else 1
+	g, ok := half(1) or_else 2
+	h := [*]int{1}
+	i := h[0] or_else 1
+	j := half("x") or_else 1
+	s: Shape
+	k := s or_else nil
+	half(1) or_else 1
+;
+`}}, {
+		"/main.nido:17:23: error: expected an `int`, got a `string`",
+		"/main.nido:18:7: error: `or_else` would drop the `Error` of `load`",
+		"/main.nido:19:7: error: expected a value that can be missing before `or_else`, got the results `(int, int, bool)`",
+		"/main.nido:20:7: error: expected a value that can be missing before `or_else`, got a `bool`",
+		"/main.nido:21:7: error: expected a value, got a call that returns nothing",
+		"/main.nido:22:7: error: expected a value that can be missing before `or_else`, got an `int`",
+		"/main.nido:23:2: error: expected 2 values, got 1",
+		"/main.nido:25:7: error: expected a value that can be missing before `or_else`, got an `int`",
+		"/main.nido:26:12: error: expected an `int`, got a `string`",
+		"/main.nido:28:7: error: expected a value that can be missing before `or_else`, got a `Shape`",
+		"/main.nido:29:2: error: only calls can be used as statements",
+	})
+}

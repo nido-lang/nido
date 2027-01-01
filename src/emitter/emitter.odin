@@ -2997,9 +2997,28 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		opf(e, -1, "call %s", generated_name(e, {.Is if t.kind == .Tuple else .As, checker.type_of(e.info, n.expr), to}))
 
 	case ^ast.Or_Else_Expr:
+		index, of_map := n.expr.(^ast.Index_Expr)
+		if !of_map {
+			// The value and a `bool`, which decides between the value and the fallback.
+			given := checker.type_of(e.info, n.expr)
+			temp := new_temp(e, e.proc_decl, "__given", given)
+			write_expr(e, n.expr)
+			opf(e, -1, "stloc %d", temp)
+			opf(e, +1, "ldloca %d", temp)
+			opf(e, 0, "ldfld !1 %s::Item2", tuple_type(e, given))
+			missing, done := new_label(e), new_label(e)
+			opf(e, -1, "brfalse L%d", missing)
+			opf(e, +1, "ldloca %d", temp)
+			opf(e, 0, "ldfld !0 %s::Item1", tuple_type(e, given))
+			opf(e, 0, "br L%d", done)
+			write_label(e, missing)
+			e.stack -= 1 // this path arrives without the value
+			write_expr(e, n.fallback)
+			write_label(e, done)
+			return
+		}
 		// The key is looked up once, and the fallback only worked out if it
 		// isn't there.
-		index := n.expr.(^ast.Index_Expr)
 		m := checker.map_in(checker.type_of(e.info, index.expr))
 		it, place := new_temp(e, e.proc_decl, "__map", m), new_temp(e, e.proc_decl, "__place", checker.t_int)
 		write_map(e, index.expr)

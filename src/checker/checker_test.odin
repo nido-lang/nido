@@ -2184,9 +2184,9 @@ or_else_and_delete :: proc(t: ^testing.T) {
 	}
 	bad(t, "x := ages[\"a\"] or_else \"x\"", 2, 25, "expected an `int`, got a `string`")
 	bad(t, "x := coins[.Penny] or_else 256", 2, 29, "`256` doesn't fit in `u8`")
-	bad(t, "x := ages or_else {}", 2, 7, "expected the value of a map's key before `or_else`, got a `map[string]int`")
-	bad(t, "l := []int{1}\n\tx := l[0] or_else 2", 3, 7, "expected the value of a map's key before `or_else`, got an `int`")
-	bad(t, "x := zero or_else 2", 2, 7, "expected the value of a map's key before `or_else`, got `zero`")
+	bad(t, "x := ages or_else {}", 2, 7, "expected a value that can be missing before `or_else`, got a `map[string]int`")
+	bad(t, "l := []int{1}\n\tx := l[0] or_else 2", 3, 7, "expected a value that can be missing before `or_else`, got an `int`")
+	bad(t, "x := zero or_else 2", 2, 7, "expected a value that can be missing before `or_else`, got `zero`")
 	bad(t, "x, y := ages[\"a\"] or_else 2", 2, 2, "expected 2 values, got 1")
 	bad(t, "ages[\"a\"] or_else 2", 2, 2, "only calls can be used as statements")
 	bad(t, "ages[\"a\"] or_else 2 = 3", 2, 2, "expected a variable on the left of `=`")
