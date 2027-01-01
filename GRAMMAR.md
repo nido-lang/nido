@@ -409,15 +409,15 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 - The root package must declare `Main`; without it, building is an error.
 - The project's own folders, Nido's own packages (`core:strings`) and the .NET bindings (`dotnet:System`) can be imported; `github:` paths are errors at the `import`.
-- `ForeignDecl` (milestone 8a) is allowed only in a binding, a folder in Nido's own `dotnet/`, which can hold nothing else but imports. A class with nothing in it can close on its own line: `Math :: class ;`. In a project, `foreign`, `class` and `static` are errors, and so are procedure groups until milestone 10.
+- `ForeignDecl` (milestone 8a) is allowed only in a binding, a folder in Nido's own `dotnet/`, which can hold nothing else but imports. A class with nothing in it can close on its own line: `Math :: class ;`. In a project, `foreign`, `class` and `static` are errors, and so are procedure groups for now.
 - Because a line starting with `.` continues the line before (see "Newlines"), a block's first line can't start with `.`: it would join the proc's header line. No statement can start with `.`, so this only affects invalid code, but the error then points at the header.
 
 ## Planned sections
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`) in ordinary code.
-- **Milestone 11a, generic procs:** `$T` in a parameter's type, and `where` before the body.
+- **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures.
+- **Milestone 11a, generic procs:** `$T` in a parameter's type, and `where` before the body; perhaps procedure groups (`proc{A, B}`) in ordinary code.
 - **Milestone 11b, generic types:** type parameters after `struct`, and types with arguments (`Stack(string)`).
 - **Milestone 12, `defer`:** `defer` and the call it runs when the proc returns.
 
