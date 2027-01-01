@@ -183,6 +183,10 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 			if checker.package_of(info, t.pos) == pkg {
 				write_enum(&e, t)
 				strings.write_byte(&e.b, '\n')
+				if t in info.implements {
+					write_enum_holder(&e, t)
+					strings.write_byte(&e.b, '\n')
+				}
 			}
 		}
 		for t in info.distincts {
@@ -502,14 +506,82 @@ interface_method :: proc(e: ^Emitter, m: ^ast.Proc_Decl) -> string {
 	return strings.to_string(b)
 }
 
+// box_type is the type a plain value has inside an interface: its own, or an enum's
+// holder, since a .NET enum can't have methods.
+box_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	if t.kind == .Enum {
+		return fmt.aprintf("valuetype %s.'__in_%s'", class_at(e, t.pos), t.declared, allocator = e.allocator)
+	}
+	return il_type(e, t)
+}
+
+// write_enum_holder writes what holds an enum inside an interface: a struct with the
+// enum's methods, which call the real ones.
+write_enum_holder :: proc(e: ^Emitter, t: ^checker.Type) {
+	ty, holder := il_type(e, t), box_type(e, t)
+	fmt.sbprintf(&e.b, ".class private sequential ansi sealed beforefieldinit %s\n  extends [System.Runtime]System.ValueType\n", strings.trim_prefix(holder, "valuetype "))
+	write_implements(e, t)
+	fmt.sbprintf(&e.b, "{{\n  .field assembly %s 'value'\n\n  .method public hidebysig specialname rtspecialname instance void .ctor(%s v) cil managed\n  {{\n", ty, ty)
+	fmt.sbprintf(&e.b, "    .maxstack 8\n    ldarg.0\n    ldarg.1\n    stfld %s %s::'value'\n    ret\n  }}\n", ty, holder)
+	for m in t.methods {
+		overrides := overrides_of(e, m)
+		if overrides == "" {
+			continue
+		}
+		result, params := e.info.results[m], e.info.params[m]
+		result_il := il_type(e, result) if result != nil else "void"
+		types := strings.builder_make(e.allocator)
+		for param, i in params {
+			fmt.sbprintf(&types, "%s%s", ", " if i > 0 else "", param_type(e, param))
+		}
+		fmt.sbprintf(&e.b, "\n  .method assembly hidebysig newslot virtual final instance %s '%s'(%s) cil managed\n  {{\n%s    .maxstack %d\n", result_il, m.name.name, strings.to_string(types), overrides, max(8, len(params) + 1))
+		fmt.sbprintf(&e.b, "    ldarg 0\n    ldflda %s %s::'value'\n", ty, holder)
+		for _, i in params {
+			fmt.sbprintf(&e.b, "    ldarg %d\n", i + 1)
+		}
+		fmt.sbprintf(&e.b, "    call %s %s::", result_il, class_at(e, t.pos))
+		write_quoted(&e.b, enum_method_name(e, m))
+		fmt.sbprintf(&e.b, "(%s&%s%s)\n    ret\n  }}\n", ty, ", " if len(params) > 0 else "", strings.to_string(types))
+	}
+	strings.write_string(&e.b, "}\n")
+}
+
+// write_implements writes the interfaces a type fits, in the header of its class.
+write_implements :: proc(e: ^Emitter, t: ^checker.Type) {
+	all := e.info.implements[t] // a copy: looping over a missing key would crash
+	for i, n in all {
+		fmt.sbprintf(&e.b, "%s%s", "  implements " if n == 0 else ", ", type_name(e, i))
+	}
+	if len(all) > 0 {
+		strings.write_byte(&e.b, '\n')
+	}
+}
+
+// overrides_of ties a method to those of the interfaces that need it.
+overrides_of :: proc(e: ^Emitter, d: ^ast.Proc_Decl) -> string {
+	b := strings.builder_make(e.allocator)
+	if receiver := e.info.receivers[d]; receiver != nil {
+		all := e.info.implements[receiver]
+		for i in all {
+			if checker.find_method(i, d.name.name) != nil {
+				fmt.sbprintf(&b, "    .override %s::'%s'\n", type_name(e, i), d.name.name)
+			}
+		}
+	}
+	return strings.to_string(b)
+}
+
 // write_into_interface puts the value on the stack, of type `from`, into an interface:
 // a `^T` is its box already, and a plain struct is copied to a new one.
 write_into_interface :: proc(e: ^Emitter, from, to: ^checker.Type) {
 	if from.kind == .Pointer {
 		opf(e, 0, "castclass %s", type_name(e, to))
-	} else {
-		opf(e, 0, "box %s", il_type(e, from))
+		return
 	}
+	if from.kind == .Enum {
+		opf(e, 0, "newobj instance void %s::.ctor(%s)", box_type(e, from), il_type(e, from))
+	}
+	opf(e, 0, "box %s", box_type(e, from))
 }
 
 // write_struct writes a struct as a .NET value type in its package's
@@ -520,11 +592,8 @@ write_struct :: proc(e: ^Emitter, t: ^checker.Type) {
 	fmt.sbprintf(&e.b, ".class %s sequential ansi sealed beforefieldinit ", "public" if is_public(t.declared) else "private")
 	strings.write_string(&e.b, type_name(e, t))
 	strings.write_string(&e.b, "\n  extends [System.Runtime]System.ValueType\n")
-	fits := e.info.implements[t] // a copy: looping over a missing key would crash
-	for i, n in fits {
-		fmt.sbprintf(&e.b, "%s%s", "  implements " if n == 0 else ", ", type_name(e, i))
-	}
-	strings.write_string(&e.b, "\n{\n" if len(fits) > 0 else "{\n")
+	write_implements(e, t)
+	strings.write_string(&e.b, "{\n")
 	if len(t.fields) == 0 {
 		strings.write_string(&e.b, "  .pack 0\n  .size 1\n")
 	}
@@ -606,8 +675,9 @@ write_wrapper :: proc(e: ^Emitter, t: ^checker.Type) {
 	inner := il_kind_type(e, t)
 	fmt.sbprintf(&e.b, ".class %s sequential ansi sealed beforefieldinit ", "public" if is_public(t.declared) else "private")
 	strings.write_string(&e.b, type_name(e, t))
-	strings.write_string(&e.b, "\n  extends [System.Runtime]System.ValueType\n{\n")
-	fmt.sbprintf(&e.b, "  .field assembly %s 'value'\n\n", inner)
+	strings.write_string(&e.b, "\n  extends [System.Runtime]System.ValueType\n")
+	write_implements(e, t)
+	fmt.sbprintf(&e.b, "{{\n  .field assembly %s 'value'\n\n", inner)
 	fmt.sbprintf(&e.b, "  .method public hidebysig specialname rtspecialname instance void .ctor(%s v) cil managed\n  {{\n", inner)
 	fmt.sbprintf(&e.b, "    .maxstack 8\n    ldarg.0\n    ldarg.1\n    stfld %s %s::'value'\n    ret\n  }}\n", inner, ty)
 	for m in t.methods {
@@ -683,16 +753,9 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	receiver := e.info.receivers[d]
 	of_enum := receiver != nil && receiver.kind == .Enum
 	// A method that an interface needs is found through it, by the `.override` below.
-	overrides := strings.builder_make(e.allocator)
-	if receiver != nil {
-		fits := e.info.implements[receiver]
-		for i in fits {
-			if checker.find_method(i, name) != nil {
-				fmt.sbprintf(&overrides, "    .override %s::'%s'\n", type_name(e, i), name)
-			}
-		}
-	}
-	if strings.builder_len(overrides) > 0 {
+	// An enum's methods are static ones, which its holder calls.
+	overrides := "" if of_enum else overrides_of(e, d)
+	if overrides != "" {
 		strings.write_string(&e.b, " hidebysig newslot virtual final")
 	}
 	strings.write_string(&e.b, " instance " if receiver != nil && !of_enum else " static ")
@@ -714,7 +777,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 		write_name(e, param.name)
 	}
 	strings.write_string(&e.b, ") cil managed\n  {\n")
-	strings.write_string(&e.b, strings.to_string(overrides))
+	strings.write_string(&e.b, overrides)
 	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
 	all_locals := make([dynamic]Temp, e.allocator)
 	for local in locals {
@@ -2442,7 +2505,7 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 		opf(e, 0, "call %s", generated_name(e, {.Text, slice_type(e, t.elem), nil}))
 	case .Interface:
 		if !inside {
-			for s in e.info.structs {
+			for s in e.info.structs { // the others don't need a method to print
 				if fits(e, s, t) {
 					e.texts[s] = true
 				}
@@ -2549,12 +2612,16 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		opf(e, +1, "ldloc %d", temp)
 		return
 	}
-	if from := e.info.boxed[checker.expr_key(expr)]; from != nil && t.kind == .Interface {
+	if from := e.info.boxed[checker.expr_key(expr)]; from.type != nil && t.kind == .Interface {
 		// Written as the type it has itself, and then put in the interface.
-		e.info.types[checker.expr_key(expr)] = from
-		write_owned(e, expr)
-		e.info.types[checker.expr_key(expr)] = t
-		write_into_interface(e, from, t)
+		if from.value != nil {
+			write_constant(e, from.value, from.type)
+		} else {
+			e.info.types[checker.expr_key(expr)] = from.type
+			write_owned(e, expr)
+			e.info.types[checker.expr_key(expr)] = t
+		}
+		write_into_interface(e, from.type, t)
 		return
 	}
 	if value, is_constant := checker.value_of(e.info, expr); is_constant {
@@ -2760,6 +2827,16 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		case .Cmp_And, .Cmp_Or:
 			write_logical(e, n)
 		case .Cmp_Eq, .Not_Eq, .Lt, .Lt_Eq, .Gt, .Gt_Eq:
+			if left_type.kind == .Interface && !is_empty_lit(n.left) && !is_empty_lit(n.right) {
+				write_expr(e, n.left)
+				write_expr(e, n.right)
+				opf(e, -1, "call %s", generated_name(e, {.Equal, left_type, nil}))
+				if n.op.kind == .Not_Eq {
+					op(e, "ldc.i4 0", +1)
+					op(e, "ceq", -1)
+				}
+				return
+			}
 			if left_type.kind == .String {
 				write_string_comparison(e, n)
 				return
@@ -5056,7 +5133,7 @@ end_each_place :: proc(e: ^Emitter, t: ^checker.Type, loop: Place_Loop) {
 	opf(e, -2, "blt L%d", loop.again)
 }
 
-// fits reports whether a struct's `^T` fits an interface.
+// fits reports whether a type fits an interface, a struct by reference or not.
 fits :: proc(e: ^Emitter, s, i: ^checker.Type) -> bool {
 	all := e.info.implements[s]
 	return slice.contains(all[:], i)
@@ -5067,22 +5144,22 @@ fits :: proc(e: ^Emitter, s, i: ^checker.Type) -> bool {
 // name for a message.
 write_interface_text :: proc(e: ^Emitter, t: ^checker.Type, how: enum u8 {Whole, Short, Name}) {
 	done := new_label(e)
-	for s in e.info.structs {
+	for s in checker.types_with_methods(e.info, e.allocator) {
 		if !fits(e, s, t) {
 			continue
 		}
 		next := new_label(e)
 		op(e, "ldarg 0", +1)
-		opf(e, 0, "isinst %s", il_type(e, s))
+		write_is_inside(e, s)
 		opf(e, -1, "brfalse L%d", next)
 		name := printed_name(e, s)
-		switch how {
-		case .Whole:
+		switch {
+		case how == .Whole || how == .Short && s.kind != .Struct:
 			op(e, "ldarg 0", +1)
-			opf(e, 0, "unbox.any %s", il_type(e, s))
-			write_text(e, s)
-		case .Short: opf(e, +1, "ldstr %s", il_string_literal(strings.concatenate({name, "{...}"}, e.allocator), e.allocator))
-		case .Name:  opf(e, +1, "ldstr %s", il_string_literal(checker.with_article(name, e.allocator), e.allocator))
+			write_take_out(e, s)
+			write_text(e, s, inside = how == .Short)
+		case how == .Short: opf(e, +1, "ldstr %s", il_string_literal(strings.concatenate({name, "{...}"}, e.allocator), e.allocator))
+		case: opf(e, +1, "ldstr %s", il_string_literal(checker.with_article(name, e.allocator), e.allocator))
 		}
 		opf(e, 0, "br L%d", done)
 		write_label(e, next)
@@ -5095,7 +5172,46 @@ write_interface_text :: proc(e: ^Emitter, t: ^checker.Type, how: enum u8 {Whole,
 // write_is_inside replaces an interface value with itself if what is inside has the
 // type `to`, and with null if not. A struct's `^T` and plain `T` are the same there.
 write_is_inside :: proc(e: ^Emitter, to: ^checker.Type) {
-	opf(e, 0, "isinst %s", il_type(e, to.elem if to.kind == .Pointer else to))
+	opf(e, 0, "isinst %s", box_type(e, to.elem if to.kind == .Pointer else to))
+}
+
+// is_empty_lit reports whether an expression is `nil` or `zero`.
+is_empty_lit :: proc(expr: ast.Expr) -> bool {
+	return checker.is_nil(expr) || checker.is_zero(expr)
+}
+
+// write_interface_equal writes the body of `==` for an interface: the same box, or for
+// enums and distinct numbers and strings, the same value.
+write_interface_equal :: proc(e: ^Emitter, t: ^checker.Type) {
+	for s in checker.types_with_methods(e.info, e.allocator) {
+		if !checker.goes_in_by_value(s) || !fits(e, s, t) {
+			continue
+		}
+		next := new_label(e)
+		for arg in 0..<2 {
+			opf(e, +1, "ldarg %d", arg)
+			write_is_inside(e, s)
+			opf(e, -1, "brfalse L%d", next)
+		}
+		for arg in 0..<2 {
+			opf(e, +1, "ldarg %d", arg)
+			write_take_out(e, s)
+			unwrap(e, s)
+			if s.kind == .String {
+				call_helper(e, .Str)
+			}
+		}
+		if s.kind == .String {
+			op(e, "call bool [System.Runtime]System.String::op_Equality(string, string)", -1)
+		} else {
+			op(e, "ceq", -1)
+		}
+		op(e, "ret", -1)
+		write_label(e, next)
+	}
+	op(e, "ldarg 0", +1)
+	op(e, "ldarg 1", +1)
+	op(e, "ceq", -1)
 }
 
 // write_take_out replaces an interface value, known to hold a `to`, with what is inside.
@@ -5105,6 +5221,9 @@ write_take_out :: proc(e: ^Emitter, to: ^checker.Type) {
 	case .Pointer: // it is the box
 	case .Interface:
 		opf(e, 0, "castclass %s", type_name(e, to))
+	case .Enum:
+		opf(e, 0, "unbox %s", box_type(e, to))
+		opf(e, 0, "ldfld %s %s::'value'", il_type(e, to), box_type(e, to))
 	case:
 		opf(e, 0, "unbox.any %s", il_type(e, to))
 		if holds_list(to) {
@@ -5645,6 +5764,8 @@ write_generated :: proc(e: ^Emitter) {
 			}
 			write_text(e, g.type)
 			op(e, "call string [System.Runtime]System.String::Concat(string, string)", -1)
+		case g.kind == .Equal && g.type.kind == .Interface:
+			write_interface_equal(e, g.type)
 		case g.kind == .Equal:
 			// The lengths, which a fixed array's type settles, then each pair of
 			// elements until two differ.
@@ -5709,7 +5830,7 @@ write_generated :: proc(e: ^Emitter) {
 			case .String: op(e, "call bool [System.Runtime]System.String::op_Equality(string, string)", -1)
 			case .Rune:   op(e, "call bool " + RUNE + "::op_Equality(" + RUNE + ", " + RUNE + ")", -1)
 			case .Struct: opf(e, -1, "call bool %s", equals_name(e, g.type.elem))
-			case .List, .Array, .Map: opf(e, -1, "call %s", generated_name(e, {.Equal, g.type.elem, nil}))
+			case .List, .Array, .Map, .Interface: opf(e, -1, "call %s", generated_name(e, {.Equal, g.type.elem, nil}))
 			case:         op(e, "ceq", -1)
 			}
 			opf(e, -1, "brfalse L%d", differ)
@@ -6174,7 +6295,7 @@ write_equals :: proc(e: ^Emitter, t: ^checker.Type) {
 				fmt.sbprintf(b, "    %s %d\n    ldflda %s\n", ldarg, arg, field_name(e, t, &f))
 			}
 			fmt.sbprintf(b, "    call %s\n    brfalse L0\n", generated_name(e, {.Equal, f.type, nil}))
-		case .List, .Map:
+		case .List, .Map, .Interface:
 			for arg in 0..<2 {
 				fmt.sbprintf(b, "    %s %d\n    ldfld %s\n", ldarg, arg, field_name(e, t, &f))
 				if is_untyped_field(e, t, &f) {

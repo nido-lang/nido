@@ -109,6 +109,13 @@ find_property :: proc(t: ^Type, name: string) -> ^Property {
 	return nil
 }
 
+// A Boxed value goes into an interface. It isn't a constant there, so a constant keeps
+// its value here.
+Boxed :: struct {
+	type:  ^Type,
+	value: Constant,
+}
+
 // A Group is several procs under one name. A call picks the one its arguments fit
 // (pick_member).
 Group :: struct {
@@ -618,11 +625,12 @@ Info :: struct {
 	distincts: [dynamic]^Type,                   // every distinct number and string type
 	enums: [dynamic]^Type,                       // every enum, by package, in the order declared
 	interfaces: [dynamic]^Type, // every interface
-	// The interfaces that a struct's `^T` fits, in the whole program.
+	// The interfaces that each type fits, in the whole program; for a struct, those its
+	// `^T` fits.
 	implements: map[^Type][dynamic]^Type,
 	// For a value that goes into an interface, whose type is then the interface: the
 	// type it has itself.
-	boxed: map[rawptr]^Type,
+	boxed: map[rawptr]Boxed,
 	classes: [dynamic]^Type, // the .NET classes that bindings declare
 	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
 	group_names: map[^ast.Proc_Decl]string, // the .NET name of a proc in a binding that gets it from its group
@@ -800,7 +808,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	info.classes = make([dynamic]^Type, allocator)
 	info.interfaces = make([dynamic]^Type, allocator)
 	info.implements = make(map[^Type][dynamic]^Type, allocator)
-	info.boxed = make(map[rawptr]^Type, allocator)
+	info.boxed = make(map[rawptr]Boxed, allocator)
 	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
 	info.group_names = make(map[^ast.Proc_Decl]string, allocator)
 	info.globals = make([dynamic]^Entity, allocator)
@@ -899,9 +907,9 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		}
 	}
 	if len(errors) == 0 {
-		for s in info.structs {
+		for s in types_with_methods(info, allocator) {
 			for i in info.interfaces {
-				if why_not_fits(&c, s, i, by_reference = true) == "" {
+				if could_fit(&c, s, i) {
 					if s not_in info.implements {
 						info.implements[s] = make([dynamic]^Type, allocator)
 					}
@@ -1989,8 +1997,8 @@ order_globals :: proc(c: ^Checker) {
 
 	// A call through an interface may reach the method of any type that fits it.
 	for i in c.info.interfaces {
-		for s in c.info.structs {
-			if package_of(c.info, s.pos) != c.pkg || why_not_fits(c, s, i, by_reference = true) != "" {
+		for s in types_with_methods(c.info, c.allocator) {
+			if package_of(c.info, s.pos) != c.pkg || !could_fit(c, s, i) {
 				continue
 			}
 			for m in i.methods {
@@ -3566,7 +3574,7 @@ assign_to :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 assign_to_interface :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 	by_reference := vt.kind == .Pointer
 	s := vt.elem if by_reference else vt
-	if s.kind != .Struct {
+	if s.kind != .Struct && (by_reference || !goes_in_by_value(s)) {
 		errorf(c, ast.expr_pos(e), "expected %s, got %s", a_type(c, target), a_type(c, vt))
 		return t_invalid
 	}
@@ -3578,12 +3586,34 @@ assign_to_interface :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Typ
 	if t := c.info.types[key]; t != nil && t.kind == .Tuple {
 		return target // one of several results, which the emitter takes apart
 	}
-	c.info.boxed[key] = vt
+	c.info.boxed[key] = {vt, c.info.values[key]}
+	delete_key(&c.info.values, key)
 	c.info.types[key] = target
 	return target
 }
 
-// why_not_fits says why a struct doesn't fit an interface: the first method that
+// goes_in_by_value reports whether a type other than a struct can go into an interface:
+// an enum, or a distinct number or string. There is no `^T` to one, and two that are
+// equal are equal there too.
+goes_in_by_value :: proc(t: ^Type) -> bool {
+	return t.kind == .Enum || is_wrapped(t)
+}
+
+// types_with_methods lists every type that could fit an interface.
+types_with_methods :: proc(info: ^Info, allocator: mem.Allocator) -> []^Type {
+	all := make([dynamic]^Type, allocator)
+	append(&all, ..info.structs[:])
+	append(&all, ..info.distincts[:])
+	append(&all, ..info.enums[:])
+	return all[:]
+}
+
+// could_fit reports whether a type fits an interface, a struct by reference or not.
+could_fit :: proc(c: ^Checker, t, i: ^Type) -> bool {
+	return why_not_fits(c, t, i, by_reference = t.kind == .Struct) == ""
+}
+
+// why_not_fits says why a type doesn't fit an interface: the first method that
 // isn't as it must be. It is "" for one that fits. A plain struct goes in as a copy,
 // so it fits only if no method can change it.
 why_not_fits :: proc(c: ^Checker, s, i: ^Type, by_reference: bool) -> string {
@@ -3606,6 +3636,9 @@ why_not_fits :: proc(c: ^Checker, s, i: ^Type, by_reference: bool) -> string {
 	}
 	if !by_reference {
 		for wanted in i.methods {
+			if !wanted.is_func && goes_in_by_value(s) {
+				return fmt.aprintf("`%s` is a `proc`, and %s goes in as a copy", wanted.name.name, a_type(c, s), allocator = c.allocator)
+			}
 			if !wanted.is_func {
 				return fmt.aprintf("`%s` is a `proc`, so only a `^%s` fits", wanted.name.name, s.name, allocator = c.allocator)
 			}
@@ -6287,6 +6320,23 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		lt, rt = other, other
 	}
 
+	// An interface and a type that fits it: whether that is what is inside.
+	if (kind == .Cmp_Eq || kind == .Not_Eq) && (lt.kind == .Interface) != (rt.kind == .Interface) {
+		i, t, value := lt, rt, right
+		if rt.kind == .Interface {
+			i, t, value = rt, lt, left
+		}
+		if t.kind == .Struct {
+			errorf(c, ast.expr_pos(value), "a `%s` is never equal to a `%s`, which holds a copy or a `^%s`", t.name, i.name, t.name)
+			return t_invalid
+		}
+		if t.kind == .Pointer && t.elem.kind == .Struct || goes_in_by_value(t) {
+			return t_bool if assign_to(c, value, t, i) != t_invalid else t_invalid
+		}
+		errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op_text, a_type(c, rt))
+		return t_invalid
+	}
+
 	// Strings: `+` joins them, and comparisons order them by character code.
 	// A string constant beside a distinct string takes its type.
 	if lt.kind == .String {
@@ -6731,11 +6781,11 @@ check_can_hold :: proc(c: ^Checker, i, to: ^Type, pos: lexer.Pos) -> bool {
 	if s.kind == .Interface {
 		return true // something in it may fit both
 	}
-	if s.kind != .Struct {
+	if s.kind != .Struct && !(goes_in_by_value(s) && to.kind != .Pointer) {
 		errorf(c, pos, "%s never fits `%s`", a_type(c, to), i.name)
 		return false
 	}
-	if why := why_not_fits(c, s, i, by_reference = true); why != "" {
+	if why := why_not_fits(c, s, i, by_reference = s.kind == .Struct); why != "" {
 		errorf(c, pos, "%s never fits `%s`: %s", a_type(c, to), i.name, why)
 		return false
 	}
@@ -6781,7 +6831,7 @@ check_type_switch :: proc(c: ^Checker, s: ^ast.Switch_Stmt) {
 					errorf(c, pos, "`%s` is already covered on line %d", text, other.line)
 					continue types
 				}
-				if other.type != nil && other.type.kind == .Interface && to != nil && to.kind == .Struct && why_not_fits(c, to, other.type, by_reference = true) == "" {
+				if other.type != nil && other.type.kind == .Interface && to != nil && to.kind != .Interface && could_fit(c, to, other.type) {
 					errorf(c, pos, "`%s` is already covered on line %d, by `%s`", text, other.line, other.text)
 					continue types
 				}

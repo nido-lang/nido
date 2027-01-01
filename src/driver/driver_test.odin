@@ -7134,7 +7134,7 @@ Main :: proc()
 		"/main.nido:49:13: error: expected a `Sized`, got a `^Loud`: its `Area` is a `proc`, not a `func`",
 		"/main.nido:50:13: error: expected a `Taker`, got a `^Square`: its `Take` is a `proc(int, string) -> (int, bool)`, not a `proc(&int, string) -> (int, bool)`",
 		"/main.nido:51:13: error: expected a `Shape`, got an `int`",
-		"/main.nido:52:13: error: expected a `Shape`, got a `Level`",
+		"/main.nido:52:13: error: expected a `Shape`, got a `Level`: it has no method `Area`",
 		"/main.nido:53:13: error: expected a `Shape`, got a `{…}` literal",
 		"/main.nido:54:13: error: expected a `Shape`, got `new {…}`",
 		"/main.nido:56:4: error: `Shape` has no method `Nope`",
@@ -7386,4 +7386,185 @@ Main :: proc()
 		_, stderr, code, ok := run_files(t, {{"main.nido", strings.concatenate({DECLS, c[0], "\n;\n"}, context.temp_allocator)}})
 		testing.expectf(t, !ok || code == 2 && strings.contains(stderr, c[1]), "exit code %d, stderr: %s", code, stderr)
 	}
+}
+
+@(test)
+build_and_run_enums_in_interfaces :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "load"
+Word as distinct string
+Word.Message :: func -> string => string(self) + "!"
+Word.Pad :: func(n: int, s: string) -> string => s + string(self)
+Meters as distinct f64
+Meters.Message :: func -> string => "m"
+Big as distinct u64
+Big.Message :: func -> string => "big"
+Level :: enum u8
+	Low
+	High = 200
+;
+Level.Message :: func -> string => $"level {self}"
+Level.Pad :: func(n: int, s: string) -> string => $"{s}{self}{n}"
+Padder :: interface
+	Pad :: func(n: int, s: string) -> string
+;
+Text :: struct
+	s: string
+;
+Text.Message :: func -> string => self.s
+Holder :: struct
+	p: load.Problem
+	n: int
+;
+DEFAULT :: Level.High
+const TOP := Level.High
+first: load.Problem = Level.Low
+describe :: func(p: load.Problem) -> string
+	switch x in p
+	case load.LoadError do return x == .Empty ? "empty" : "not found"
+	case Word do return "word " + string(x)
+	case Level do return $"level {int(x)}"
+	case nil do return "fine"
+	case else do return "other"
+	;
+;
+Main :: proc()
+	for name in []string{"", "e", "c", "ok"}
+		text, err := load.Load(name)
+		println(text, err, err == nil ? "-" : err.Message())
+		if err == load.LoadError.NotFound do println("no such file")
+		if load.LoadError.Empty == err do println("empty file")
+		if err != nil && err != load.Code(7) do println("not code 7")
+	;
+	a: load.Problem = Level.High
+	b: load.Problem = Level.High
+	println(a == b, a == TOP, a == DEFAULT, a == Level.Low, a != b, a == load.Code(200), first)
+	w: load.Problem = Word("hi")
+	v: load.Problem = Word("h" + "i")
+	println(w == v, w == a, w != nil, nil == w, w, describe(w), describe(a), describe(nil), describe(load.LoadError.Empty))
+	m: load.Problem = Meters(1.5)
+	println(m, m == Meters(1.5), m == Meters(2), m == nil)
+	u: load.Problem = Big(18446744073709551615)
+	println(u, u == Big(18446744073709551615))
+	t := new Text{"t"}
+	s1: load.Problem = t
+	s2: load.Problem = t
+	s3: load.Problem = Text{"t"}
+	s4: load.Problem = Text{"t"}
+	println(s1 == s2, s1 == t, s3 == s4, s3 == s3, s1 != new Text{"t"})
+	h := Holder{a, 1}
+	println(h == Holder{b, 1}, h == Holder{w, 1}, h, [*]load.Problem{a, w, m, s1, nil, load.Code(3)})
+	println([*]load.Problem{a, w} == [*]load.Problem{b, v}, [2]load.Problem{a, nil} == [2]load.Problem{b, nil}, map[int]load.Problem{1 = a} == map[int]load.Problem{1 = b})
+	p: Padder = Level.High
+	q: Padder = Word("w")
+	println(p.Pad(3, "<"), q.Pad(1, ">"), p)
+	l, ok := p.(Level)
+	println(l, ok, p.(Level) == .High, q.(Word))
+	l, ok = q.(Level)
+	println(l, ok)
+	unset: [1]Word
+	e: load.Problem = unset[0]
+	println(e == Word(""), $"[{e}]", e.Message())
+;
+`}, {"load/l.nido", `Problem :: interface
+	Message :: func -> string
+;
+LoadError :: enum
+	NotFound
+	Empty
+;
+LoadError.Message :: func() -> string
+	switch self
+	case .NotFound do return "the file doesn't exist"
+	case .Empty do return "the file is empty"
+	;
+;
+Code as distinct int
+Code.Message :: func -> string => $"code {int(self)}"
+Load :: proc(name: string) -> (string, Problem)
+	switch name
+	case "" do return "", LoadError.NotFound
+	case "e" do return "", LoadError.Empty
+	case "c" do return "", Code(7)
+	;
+	return $"<{name}>", nil
+;
+`}}, ` NotFound the file doesn't exist
+no such file
+not code 7
+ Empty the file is empty
+empty file
+not code 7
+ 7 code 7
+<ok> nil -
+true true true false false false Low
+true false true false hi word hi level 200 fine empty
+1.5 true false false
+18446744073709551615 true
+true true false true true
+true false Holder{p = .High, n = 1} [.High, "hi", 1.5, Text{...}, nil, 3]
+true true true
+<High3 >w High
+High true true w
+Low false
+true [] !
+`)
+	expect_problems(t, {{"main.nido", `P :: interface
+	Message :: func -> string
+;
+C :: interface
+	Message :: func -> string
+	Change :: proc()
+;
+Level :: enum
+	Low
+;
+Level.Message :: func -> string => "l"
+Level.Change :: proc()
+	self = .Low
+;
+HP as distinct int
+HP.Message :: func -> string => "l"
+Other :: enum
+	One
+;
+T :: struct
+;
+T.Message :: func -> string => "t"
+Main :: proc()
+	a: C = Level.Low
+	b: P = Other.One
+	c: P = HP(5)
+	d := c == T{}
+	e := c == new T{}
+	f := c == 5
+	g := c == Other.One
+	h := c == .Low
+	i := c < HP(5)
+	j := "x" == c
+	k: P = 5
+	l := c.(^Level)
+	m := c.(Other)
+	switch x in c
+	case Level, Level do println(x)
+	;
+	n: HP = c
+	o := c == HP
+;
+`}}, {
+		"/main.nido:24:9: error: expected a `C`, got a `Level`: `Change` is a `proc`, and a `Level` goes in as a copy",
+		"/main.nido:25:9: error: expected a `P`, got an `Other`: it has no method `Message`",
+		"/main.nido:27:12: error: a `T` is never equal to a `P`, which holds a copy or a `^T`",
+		"/main.nido:29:12: error: expected a `P` on the right of `==`, got an `int`",
+		"/main.nido:30:12: error: expected a `P`, got an `Other`: it has no method `Message`",
+		"/main.nido:31:12: error: expected a `P` on the right of `==`, got `.Low`",
+		"/main.nido:32:7: error: expected a number on the left of `<`, got a `P`",
+		"/main.nido:33:14: error: expected a `string` on the right of `==`, got a `P`",
+		"/main.nido:34:9: error: expected a `P`, got an `int`",
+		"/main.nido:35:11: error: expected a struct, list, fixed array or map type after `^`, got the type `Level`",
+		"/main.nido:36:10: error: an `Other` never fits `P`: it has no method `Message`",
+		"/main.nido:38:14: error: `Level` is already covered on line 38",
+		"/main.nido:40:10: error: expected an `HP`, got a `P`",
+		"/main.nido:41:12: error: expected a value, got the type `HP`",
+	})
 }
