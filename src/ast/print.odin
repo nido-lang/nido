@@ -432,6 +432,10 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		strings.write_byte(b, ' ')
 		write_expr(b, e.type)
 		strings.write_byte(b, ')')
+	case ^Or_Return_Expr:
+		strings.write_string(b, "(or_return ")
+		write_expr(b, e.expr)
+		strings.write_byte(b, ')')
 	case ^Or_Else_Expr:
 		strings.write_string(b, "(or_else ")
 		write_expr(b, e.expr)

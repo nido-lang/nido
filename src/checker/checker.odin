@@ -624,7 +624,8 @@ Info :: struct {
 	structs: [dynamic]^Type,                     // every struct type, by package, in the order declared, distinct structs last
 	distincts: [dynamic]^Type,                   // every distinct number and string type
 	enums: [dynamic]^Type,                       // every enum, by package, in the order declared
-	interfaces: [dynamic]^Type, // every interface
+	interfaces: [dynamic]^Type, // every interface that is used
+	error: ^Type, // the built-in interface `Error`
 	// The interfaces that each type fits, in the whole program; for a struct, those its
 	// `^T` fits.
 	implements: map[^Type][dynamic]^Type,
@@ -676,6 +677,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.Binary_Expr:   return n
 	case ^ast.Ternary_Expr:  return n
 	case ^ast.Or_Else_Expr:  return n
+	case ^ast.Or_Return_Expr: return n
 	case ^ast.Type_Check_Expr: return n
 	case ^ast.Composite_Lit: return n
 	case ^ast.New_Expr:      return n
@@ -855,6 +857,24 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	}) {
 		declare(&c, c.universe, new_entity(&c, .Type, b.name, {}, b.type))
 	}
+
+	// `Error`, an interface that every package shares. It joins the others once the
+	// program uses it.
+	message := new(ast.Proc_Decl, allocator)
+	message.name = new(ast.Ident, allocator)
+	message.name.name = "Message"
+	message.is_func = true
+	message.in_interface = new(ast.Interface_Decl, allocator)
+	info.error = new(Type, allocator)
+	info.error^ = {kind = .Interface, name = "Error", declared = "__Error", interface_decl = message.in_interface}
+	info.error.methods = make([dynamic]^ast.Proc_Decl, allocator)
+	append(&info.error.methods, message)
+	message.receiver = new(ast.Ident, allocator)
+	message.receiver.name = "Error"
+	info.params[message] = make([dynamic]^Entity, allocator)
+	info.results[message] = t_string
+	info.receivers[message] = info.error
+	declare(&c, c.universe, new_entity(&c, .Type, "Error", {}, info.error))
 
 	Builtin_Proc :: struct {
 		name:    string,
@@ -1076,6 +1096,9 @@ name_with_package :: proc(c: ^Checker, structs, distincts, enums, interfaces: []
 	name := package_name(c, c.pkg)
 	for list in ([][]^Type{structs, distincts, enums, interfaces}) {
 		for t in list {
+			if t == c.info.error {
+				continue // it belongs to no package
+			}
 			t.name = strings.concatenate({name, ".", t.declared}, c.allocator)
 		}
 	}
@@ -2514,18 +2537,30 @@ check_return :: proc(c: ^Checker, s: ^ast.Return_Stmt) {
 check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 	switch s in stmt {
 	case ^ast.Expr_Stmt:
-		call, is_call := s.expr.(^ast.Call_Expr)
+		expr := s.expr
+		passing, passes := expr.(^ast.Or_Return_Expr)
+		if passes {
+			expr = passing.expr
+		}
+		call, is_call := expr.(^ast.Call_Expr)
 		if !is_call {
 			error_at(c, ast.expr_pos(s.expr), "only calls can be used as statements")
 			return
 		}
-		if check_call(c, call) {
+		if passes {
+			if _, _, ok := check_or_return(c, passing, -1); !ok {
+				return
+			}
+		}
+		if passes || check_call(c, call) {
 			// A func has no side effects, so a call that drops its result
 			// can't do anything.
 			if target, is_builtin := c.info.calls[call].(Builtin); is_builtin && (target == .Len || target == .Make || target == .Min || target == .Max) {
 				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", selector_text(c, call.callee))
 			}
-			if target, is_proc := c.info.calls[call].(^ast.Proc_Decl); is_proc && target.is_func && result_of(c, target) != nil {
+			if target, is_proc := c.info.calls[call].(^ast.Proc_Decl); is_proc && !passes && last_result(result_of(c, target)) == c.info.error {
+				errorf(c, call.pos, "the `Error` of `%s` must be used", selector_text(c, call.callee))
+			} else if is_proc && target.is_func && !(passes && result_of(c, target) == c.info.error) && result_of(c, target) != nil {
 				name := proc_name(c, target) if target.foreign_block == nil else selector_text(c, call.callee)
 				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", name)
 			}
@@ -3050,6 +3085,11 @@ check_local_decl :: proc(c: ^Checker, d: ^ast.Var_Decl) {
 // expression to report it at and its type, and whether the numbers match.
 // There may be no values at all (`a, b: int`).
 check_values_for :: proc(c: ^Checker, exprs: []ast.Expr, want: int, pos: lexer.Pos) -> (values: []ast.Expr, types: []^Type, counts_match: bool) {
+	if len(exprs) == 1 {
+		if n, passes := exprs[0].(^ast.Or_Return_Expr); passes {
+			return check_or_return(c, n, want)
+		}
+	}
 	if len(exprs) == 1 && want > 1 {
 		vt := check_value_or_tuple(c, exprs[0])
 		if vt == t_invalid {
@@ -3225,6 +3265,9 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	if entity.type.kind == .Class {
 		report_class(c, e, entity.type)
 		return t_invalid
+	}
+	if entity.type == c.info.error && !slice.contains(c.info.interfaces[:], entity.type) {
+		append(&c.info.interfaces, entity.type)
 	}
 	return entity.type
 }
@@ -5557,6 +5600,9 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	case ^ast.Or_Else_Expr:
 		return check_or_else(c, n)
 
+	case ^ast.Or_Return_Expr:
+		panic("checker: an `or_return` that isn't the value of a statement")
+
 	case ^ast.Type_Check_Expr:
 		return check_type_check(c, n)
 
@@ -6780,6 +6826,56 @@ compare_utf16 :: proc(a, b: string) -> int {
 }
 
 // --- Conditional expressions ------------------------------------------------
+
+// last_result is the last of a proc's or a call's results, or nil if there are none.
+last_result :: proc(t: ^Type) -> ^Type {
+	if t == nil || t.kind != .Tuple {
+		return t
+	}
+	return t.elems[len(t.elems) - 1]
+}
+
+// check_or_return checks `f() or_return`, and returns what is left of the call's results
+// without the `Error`, which must be `want` values; any number if it is -1. The other
+// results are typed together, as a call's are.
+check_or_return :: proc(c: ^Checker, n: ^ast.Or_Return_Expr, want: int) -> (values: []ast.Expr, types: []^Type, ok: bool) {
+	if _, is_call := n.expr.(^ast.Call_Expr); !is_call {
+		error_at(c, ast.expr_pos(n.expr), "expected a call before `or_return`")
+		return
+	}
+	vt := check_value_or_tuple(c, n.expr)
+	switch {
+	case vt == t_invalid:
+		return
+	case c.proc_decl == nil:
+		error_at(c, n.word, "`or_return` can only be used in a proc")
+		return
+	case last_result(vt) != c.info.error:
+		errorf(c, ast.expr_pos(n.expr), "expected a call whose last result is an `Error` before `or_return`, got %s", a_type(c, vt) if vt.kind != .Tuple else fmt.aprintf("the results `%s`", vt.name, allocator = c.allocator))
+		return
+	case last_result(c.info.results[c.proc_decl]) != c.info.error:
+		errorf(c, n.word, "`or_return` needs an `Error` as the last result of `%s`", proc_name(c, c.proc_decl))
+		return
+	}
+	rest: []^Type
+	if vt.kind == .Tuple {
+		rest = vt.elems[:len(vt.elems) - 1]
+	}
+	if want >= 0 && len(rest) != want {
+		errorf(c, ast.expr_pos(n.expr), "expected %s besides the `Error`, got %s", count_of(c, want, "value"), number_or_none(c, len(rest)))
+		return
+	}
+	switch len(rest) {
+	case 0:
+	case 1: c.info.types[n] = rest[0]
+	case:   c.info.types[n] = new_tuple(c, rest)
+	}
+	values = make([]ast.Expr, len(rest), c.allocator)
+	for &v in values {
+		v = n
+	}
+	return values, rest, true
+}
 
 // check_type_check checks `s.(^Circle)`, which gives what is inside an interface.
 check_type_check :: proc(c: ^Checker, n: ^ast.Type_Check_Expr) -> ^Type {

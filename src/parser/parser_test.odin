@@ -1189,3 +1189,13 @@ type_switches :: proc(t: ^testing.T) {
 	expect_message(t, in_main("switch x in s\n\tcase ^T f()\n\t;"), 3, 10, "expected a new line or `do` after the types of `case`, got `f`")
 	expect_message(t, in_main("switch x in\n\tcase ^T do f()\n\t;"), 2, 13, "expected an expression, got a new line")
 }
+
+@(test)
+or_return_values :: proc(t: ^testing.T) {
+	expect_ast(t, in_main("x := f() or_return"), main_tree("(var x = (or_return (call f)))"))
+	expect_ast(t, in_main("a.b += f(1,\n\t2) or_return"), main_tree("(+= (. a b) (or_return (call f 1 2)))"))
+	expect_ast(t, in_main("a, b = f() or_return\n\tf() or_return"), main_tree("(= (a b) (or_return (call f))) (or_return (call f))"))
+	expect_message(t, in_main("f(g() or_return)"), 2, 8, "`or_return` must come last on its line")
+	expect_message(t, in_main("x := f() or_return + 1"), 2, 11, "`or_return` must come last on its line")
+	expect_message(t, in_main("return f() or_return"), 2, 13, "`or_return` can only end a declaration, an assignment or a call on its own")
+}

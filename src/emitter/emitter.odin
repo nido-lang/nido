@@ -956,8 +956,23 @@ WRITE_STRING :: "call void [System.Console]System.Console::Write(string)"
 WRITE_LINE_EMPTY :: "call void [System.Console]System.Console::WriteLine()"
 
 write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
+	// `or_return` ends its statement, so nothing else is on the stack yet.
+	values: []ast.Expr
+	#partial switch s in stmt {
+	case ^ast.Var_Decl:    values = s.values[:]
+	case ^ast.Assign_Stmt: values = s.values[:]
+	}
+	if len(values) == 1 {
+		if n, passes := values[0].(^ast.Or_Return_Expr); passes {
+			write_or_return(e, n, d)
+		}
+	}
 	switch s in stmt {
 	case ^ast.Expr_Stmt:
+		if passing, passes := s.expr.(^ast.Or_Return_Expr); passes {
+			write_or_return(e, passing, d)
+			return
+		}
 		call := s.expr.(^ast.Call_Expr)
 		write_call(e, call)
 		if target, is_proc := e.info.calls[call].(^ast.Proc_Decl); is_proc && e.info.results[target] != nil {
@@ -1073,6 +1088,74 @@ write_loop_check :: proc(e: ^Emitter, l: Ref_Loop) {
 	opf(e, +1, "ldloc %d", l.before)
 	params := "class '__Map'<!0, !1>&, class '__Map'<!0, !1>, int32" if l.type.kind == .Map else "valuetype '__List'<!0>&, valuetype '__Slice'<!0>, int32"
 	opf(e, -3, "call void %s::'check_loop'(%s)", il_type(e, l.type), params)
+}
+
+// write_or_return writes `f() or_return`: the call, and if it gave an error, a `return`
+// with that error and nothing else. Otherwise the call's other results go to a hidden
+// local, which stands for the expression in the statement it ends.
+write_or_return :: proc(e: ^Emitter, n: ^ast.Or_Return_Expr, d: ^ast.Proc_Decl) {
+	call := n.expr.(^ast.Call_Expr)
+	t := checker.type_of(e.info, call)
+	given := new_temp(e, d, "__given", t)
+	write_call(e, call)
+	opf(e, -1, "stloc %d", given)
+	count := len(t.elems) if t.kind == .Tuple else 1
+
+	push_result :: proc(e: ^Emitter, t: ^checker.Type, given, i: int) {
+		if t.kind != .Tuple {
+			opf(e, +1, "ldloc %d", given)
+			return
+		}
+		opf(e, +1, "ldloca %d", given)
+		part, index := t, i
+		for index >= MAX_TUPLE {
+			opf(e, 0, "ldflda !%d %s::Rest", MAX_TUPLE, tuple_type(e, part))
+			part, index = tuple_rest(e, part), index - MAX_TUPLE
+		}
+		opf(e, 0, "ldfld !%d %s::Item%d", index, tuple_type(e, part), index + 1)
+	}
+
+	fine := new_label(e)
+	push_result(e, t, given, count - 1)
+	opf(e, -1, "brfalse L%d", fine)
+	result := e.info.results[d]
+	if result.kind == .Tuple {
+		for elem in result.elems[:len(result.elems) - 1] {
+			opf(e, +1, "ldloc %d", new_temp(e, d, "__empty", elem)) // never set
+		}
+	}
+	push_result(e, t, given, count - 1)
+	if result.kind == .Tuple {
+		write_new_tuple(e, result)
+	}
+	for loop in e.ref_loops {
+		write_loop_check(e, loop)
+	}
+	op(e, "ret", -1)
+	write_label(e, fine)
+	if count == 1 {
+		return
+	}
+
+	for i in 0..<count - 1 {
+		push_result(e, t, given, i)
+	}
+	type := checker.type_of(e.info, n)
+	if type == nil {
+		// A statement, which drops them.
+		for _ in 0..<count - 1 {
+			op(e, "pop", -1)
+		}
+		return
+	}
+	if from := e.info.boxed[n]; from.type != nil && type != from.type {
+		write_into_interface(e, from.type, type)
+	} else if count > 2 {
+		write_new_tuple(e, type)
+	}
+	value := new_temp(e, d, "__value", type)
+	opf(e, -1, "stloc %d", value)
+	e.hoisted[n] = value
 }
 
 // write_for writes a loop: the condition is tested at the top, and the body
@@ -5465,6 +5548,8 @@ is_fresh :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 	#partial switch n in expr {
 	case ^ast.Basic_Lit, ^ast.Composite_Lit:
 		return true
+	case ^ast.Or_Return_Expr:
+		return is_fresh(e, n.expr)
 	case ^ast.Selector_Expr:
 		return !is_reference(e, n.expr) && is_fresh(e, n.expr)
 	case ^ast.Ternary_Expr:

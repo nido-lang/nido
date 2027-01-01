@@ -7668,3 +7668,285 @@ f :: proc(s: Shape) => println(s)
 		"/main.nido:17:4: error: expected a `Shape`, got a `Named`: it has no method `Grow`",
 	})
 }
+
+// --- Errors -----------------------------------------------------------------
+
+@(test)
+build_and_run_errors :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "disk"
+Shape :: interface
+	Area :: func -> int
+;
+Square :: struct
+	side: int
+	tags: [*]string
+;
+Square.Area :: func -> int => self.side * self.side
+Bad :: struct
+	line: int
+;
+Bad.Message :: func -> string => $"line {self.line}"
+Word as distinct string
+Word.Message :: func -> string => string(self)
+number :: func(s: string) -> (int, Error)
+	n := 0
+	for r in s
+		if r < '0' || r > '9' do return 99, Bad{len(s)}
+		n = n * 10 + (r - '0')
+	;
+	return n, nil
+;
+square :: func(s: string) -> (^Square, Error)
+	n := number(s) or_return
+	return new Square{side = n}, nil
+;
+plain :: func(s: string) -> (Square, Error)
+	side := number(s) or_return
+	return Square{side, {"t"}}, nil
+;
+twice :: func(s: string) -> (n: int, name: string, sq: Square, p: ^Square, err: Error)
+	n, name = 5, "half done"
+	sq.side = 9
+	n = number(s) or_return
+	n *= 2
+	return
+;
+save :: proc(text: string) -> Error
+	disk.Write(text) or_return
+	println("saved")
+	return nil
+;
+total :: proc(all: []string) -> (sum: int, err: Error)
+	for s in all
+		sum += number(s) or_return
+	;
+	return sum, nil
+;
+spread :: proc(n: int) -> (string, Error)
+	a, b, c := disk.Three(n) or_return
+	append(&c, 7)
+	_, b, _ = disk.Three(n + 1) or_return
+	disk.Three(n + 2) or_return
+	return $"{a} {b} {c}", nil
+;
+shapes :: proc(s: string) -> (Shape, Error)
+	a: Shape = square(s) or_return
+	b: Shape
+	b = plain(s) or_return
+	l: [*]Shape
+	append(&l, a)
+	l[0] = square(s + "0") or_return
+	m: map[string]int
+	m[s] = number(s) or_return
+	println(a, b, l[0], m)
+	return b, nil
+;
+loop :: proc(s: string) -> Error
+	nums := [*]int{1, 2}
+	for &n in nums
+		n = number(s) or_return
+	;
+	println(nums)
+	return nil
+;
+many :: proc(bad: bool) -> (a, b, c, d, e, f, g, h: int, i: string, err: Error)
+	if bad do return 1, 2, 3, 4, 5, 6, 7, 8, "i", Word("w")
+	return 1, 2, 3, 4, 5, 6, 7, 8, "i", nil
+;
+all :: proc(bad: bool) -> (a, b, c, d, e, f, g, h: int, i: string, err: Error)
+	a, b, c, d, e, f, g, h, i = many(bad) or_return
+	a = 100
+	return
+;
+show :: proc(err: Error)
+	switch e in err
+	case nil do println("fine")
+	case Bad do println("bad", e.line)
+	case disk.DiskError do println("disk", e == .Full, e.Message())
+	case else do println("other", e.Message())
+	;
+;
+Main :: proc()
+	p, e := square("12")
+	println(p, e)
+	p, e = square("1x")
+	println(p, e)
+	println(e == nil, e.Message())
+	n, name, sq, q, err := twice("7")
+	println(n, name, sq, q, err)
+	n, name, sq, q, err = twice("oops")
+	println(n, name == "", sq, q, err)
+	show(save("a"))
+	show(save(""))
+	_ = save("")
+	sum, e2 := total({"1", "2", "3"})
+	println(sum, e2)
+	sum, e2 = total({"1", "", "x"})
+	println(sum, e2)
+	t, e3 := spread(1)
+	println(t, e3)
+	t, e3 = spread(-2)
+	println(t == "", e3)
+	s, e4 := shapes("3")
+	println(s, e4)
+	s, e4 = shapes("z")
+	println(s, e4)
+	show(loop("5"))
+	show(loop("y"))
+	a, b, c, d, f, g, h, i, j, e5 := all(false)
+	println(a, b, c, d, f, g, h, i, j, e5)
+	a, b, c, d, f, g, h, i, j, e5 = all(true)
+	println(a, b, c, d, f, g, h, i, j, e5)
+	show(e5)
+	println(e5 == Word("w"), disk.DiskError.Full == save(""))
+;
+`}, {"disk/d.nido", `DiskError :: enum
+	Full
+	Gone
+;
+DiskError.Message :: func() -> string
+	switch self
+	case .Full do return "the disk is full"
+	case .Gone do return "the disk is gone"
+	;
+;
+Write :: proc(text: string) -> Error
+	if text == "" do return DiskError.Full
+	println("wrote", text)
+	return nil
+;
+Three :: proc(n: int) -> (int, string, [*]int, Error) => three(n)
+three :: proc(n: int) -> (int, string, [*]int, Error)
+	if n < 0 do return 1, "x", {1}, DiskError.Gone
+	return n, $"<{n}>", {n, n}, nil
+;
+`}}, `^Square{side = 12, tags = []} nil
+nil Bad{line = 2}
+false line 2
+14 half done Square{side = 9, tags = []} nil nil
+0 true Square{side = 0, tags = []} nil Bad{line = 4}
+wrote a
+saved
+fine
+disk true the disk is full
+6 nil
+0 Bad{line = 1}
+1 <2> [1, 1, 7] nil
+true Gone
+Square{side = 3, tags = []} Square{side = 3, tags = ["t"]} Square{side = 30, tags = []} {"3" = 3}
+Square{side = 3, tags = ["t"]} nil
+nil Bad{line = 1}
+[5, 5]
+fine
+bad 1
+100 2 3 4 5 6 7 8 i nil
+0 0 0 0 0 0 0 0  w
+other w
+true true
+`)
+	expect_problems(t, {{"main.nido", `Bad :: struct
+	n: int
+;
+Bad.Message :: func -> string => "bad"
+Worse :: struct
+	n: int
+;
+load :: proc() -> (int, Error) => inner()
+inner :: proc() -> (int, Error)
+	return 1, nil
+;
+save :: proc() -> Error
+	return nil
+;
+check :: func() -> Error
+	return nil
+;
+pair :: proc() -> (int, int, Error)
+	return 1, 2, nil
+;
+okay :: proc() -> (int, bool)
+	return 1, true
+;
+plain :: proc() -> int
+	x := load() or_return
+	return x
+;
+none :: proc()
+	save() or_return
+;
+fine :: proc() -> (int, Error)
+	a := pair() or_return
+	b, c := load() or_return
+	d := okay() or_return
+	e := 5 or_return
+	f := save() or_return
+	g := plain() or_return
+	h: string = load() or_return
+	i := 1 + load() or_return
+	nope() or_return
+	load()
+	save()
+	check()
+	check() or_return
+	pair() or_return
+	println("x") or_return
+	return 0, Worse{1}
+;
+top := load() or_return
+Main :: proc()
+	err: Error = Bad{1}
+	err = zero
+	println(err == nil)
+;
+`}}, {
+		"/main.nido:25:14: error: `or_return` needs an `Error` as the last result of `plain`",
+		"/main.nido:29:9: error: `or_return` needs an `Error` as the last result of `none`",
+		"/main.nido:32:7: error: expected 1 value besides the `Error`, got 2",
+		"/main.nido:33:10: error: expected 2 values besides the `Error`, got 1",
+		"/main.nido:34:7: error: expected a call whose last result is an `Error` before `or_return`, got the results `(int, bool)`",
+		"/main.nido:35:7: error: expected a call before `or_return`",
+		"/main.nido:36:7: error: expected 1 value besides the `Error`, got none",
+		"/main.nido:37:7: error: expected a call whose last result is an `Error` before `or_return`, got an `int`",
+		"/main.nido:38:14: error: expected a `string`, got an `int`",
+		"/main.nido:39:7: error: expected a call before `or_return`",
+		"/main.nido:40:2: error: `nope` is not declared",
+		"/main.nido:41:2: error: the `Error` of `load` must be used",
+		"/main.nido:42:2: error: the `Error` of `save` must be used",
+		"/main.nido:43:2: error: the `Error` of `check` must be used",
+		"/main.nido:46:2: error: expected a value, got a call that returns nothing",
+		"/main.nido:47:12: error: expected an `Error`, got a `Worse`: it has no method `Message`",
+		"/main.nido:49:15: error: `or_return` can only be used in a proc",
+		"/main.nido:52:8: error: expected an `Error`, got `zero`",
+	})
+	expect_problems(t, {{"main.nido", `f :: proc() -> (int, Error)
+	draw(1, g() or_return)
+	x := 1 + g() or_return + 1
+	a, b := g() or_return, 2
+	a, b = 1, g() or_return
+	if n := g() or_return, n > 5 do f()
+	if g() or_return do f()
+	return g() or_return
+	y := (g() or_return)
+	const z := g() or_return
+	g() or_return // fine
+;
+`}}, {
+		"/main.nido:2:14: error: `or_return` must come last on its line",
+		"/main.nido:3:15: error: `or_return` must come last on its line",
+		"/main.nido:4:14: error: `or_return` must come last on its line",
+		"/main.nido:5:16: error: expected one call before `or_return`, got 2 values",
+		"/main.nido:6:14: error: `or_return` must come last on its line",
+		"/main.nido:7:9: error: expected a new line or `do` after the condition of `if`, got `or_return`",
+		"/main.nido:8:13: error: `or_return` can only end a declaration, an assignment or a call on its own",
+		"/main.nido:9:12: error: `or_return` must come last on its line",
+		"/main.nido:10:17: error: `or_return` can only end a declaration, an assignment or a call on its own",
+	})
+	// A type of the program's own can have the name.
+	OWN :: "Error :: struct\n\tn: int\n;\nMain :: proc() => println(Error{1})\n"
+	expect_problems(t, {{"main.nido", OWN}}, {"/main.nido:1:1: warning: `Error` hides the built-in type of the same name"})
+	expect_output(t, {{"main.nido", OWN}}, "Error{n = 1}\n")
+	// Leaving a loop with & is checked here too.
+	_, stderr, code, ok := run_files(t, {{"main.nido", "f :: proc() -> Error\n\treturn E{}\n;\nE :: struct\n;\nE.Message :: func -> string => \"e\"\ng :: proc() -> Error\n\tl := [*]int{1}\n\tfor &x in l\n\t\tappend(&l, 2)\n\t\tx = 5\n\t\tf() or_return\n\t;\n\treturn nil\n;\nMain :: proc() => println(g())\n"}})
+	testing.expectf(t, !ok || code == 2 && strings.contains(stderr, "the list was resized or replaced inside a loop over it"), "exit code %d, stderr: %s", code, stderr)
+}

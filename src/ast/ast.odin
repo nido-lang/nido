@@ -314,6 +314,7 @@ Expr :: union {
 	^Binary_Expr,
 	^Ternary_Expr,
 	^Or_Else_Expr,
+	^Or_Return_Expr,
 	^Type_Check_Expr,
 	^Composite_Lit,
 	^New_Expr,
@@ -487,6 +488,14 @@ Type_Check_Expr :: struct {
 	type: Expr,
 }
 
+// f() or_return: only as the one value of a declaration or an assignment, or as a
+// statement of its own.
+Or_Return_Expr :: struct {
+	pos:  Pos,
+	expr: Expr,
+	word: Pos, // `or_return`
+}
+
 // `ages["sam"] or_else 0`
 Or_Else_Expr :: struct {
 	pos:      lexer.Pos,
@@ -512,6 +521,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Binary_Expr:   return n.pos
 	case ^Ternary_Expr:  return n.pos
 	case ^Or_Else_Expr:  return n.pos
+	case ^Or_Return_Expr: return n.pos
 	case ^Type_Check_Expr: return n.pos
 	case ^Composite_Lit: return n.pos
 	case ^New_Expr:      return n.pos

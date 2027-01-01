@@ -140,7 +140,9 @@ expect_line_end :: proc(p: ^Parser, after: string, in_block := false) {
 	case .EOF:
 		// fine
 	case:
-		error_here(p, fmt.aprintf("expected a new line after %s, got %s", after, describe(p, p.tok), allocator = p.allocator))
+		if p.tok.kind == .Or_Return {
+			error_here(p, "`or_return` can only end a declaration, an assignment or a call on its own")
+		} else do error_here(p, fmt.aprintf("expected a new line after %s, got %s", after, describe(p, p.tok), allocator = p.allocator))
 		if in_block {
 			skip_statement(p)
 		} else {
@@ -384,11 +386,37 @@ parse_var_decl :: proc(p: ^Parser) -> ^ast.Var_Decl {
 		append(&d.values, value)
 		return d
 	}
-	if !parse_expr_list(p, &d.values) {
+	if !parse_expr_list(p, &d.values) || !parse_or_return(p, &d.values) {
 		return nil
 	}
 	return d
 }
+
+// parse_or_return parses the `or_return` that can end a declaration, an assignment or a
+// call on its own. `values` is what comes before it. It is the last thing on its line,
+// where the end of a proc is easy to see.
+parse_or_return :: proc(p: ^Parser, values: ^[dynamic]ast.Expr) -> bool {
+	if p.tok.kind != .Or_Return {
+		return true
+	}
+	if len(values) > 1 {
+		error_here(p, fmt.aprintf("expected one call before `or_return`, got %d values", len(values), allocator = p.allocator))
+		return false
+	}
+	if next_kind := peek_kind(p, 1); next_kind != .Newline && next_kind != .EOF {
+		error_here(p, OR_RETURN_LAST)
+		return false
+	}
+	n := new_node(p, ast.Or_Return_Expr)
+	n.pos = ast.expr_pos(values[0])
+	n.expr = values[0]
+	n.word = p.tok.pos
+	next(p) // or_return
+	values[0] = n
+	return true
+}
+
+OR_RETURN_LAST :: "`or_return` must come last on its line"
 
 // parse_expr_list parses `Expr { "," Expr }` into `list`.
 parse_expr_list :: proc(p: ^Parser, list: ^[dynamic]ast.Expr) -> bool {
@@ -1751,7 +1779,7 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 		a.op = p.tok
 		next(p)
 		if a.op.kind == .Eq {
-			if !parse_expr_list(p, &a.values) {
+			if !parse_expr_list(p, &a.values) || !parse_or_return(p, &a.values) {
 				return nil
 			}
 		} else {
@@ -1760,9 +1788,18 @@ parse_statement :: proc(p: ^Parser) -> ast.Stmt {
 				return nil
 			}
 			append(&a.values, value)
+			if !parse_or_return(p, &a.values) {
+				return nil
+			}
 		}
 		return a
 	}
+	values := make([dynamic]ast.Expr, 0, 1, p.allocator)
+	append(&values, expr)
+	if !parse_or_return(p, &values) {
+		return nil
+	}
+	expr = values[0]
 	s := new_node(p, ast.Expr_Stmt)
 	s.expr = expr
 	return s
@@ -1937,6 +1974,10 @@ parse_or_else_expr :: proc(p: ^Parser) -> ast.Expr {
 	}
 	if p.bracket_depth > 0 {
 		skip_newlines(p)
+	}
+	if p.tok.kind == .Or_Return && p.bracket_depth > 0 {
+		error_here(p, OR_RETURN_LAST)
+		return nil
 	}
 	if p.tok.kind != .Or_Else {
 		return expr

@@ -351,13 +351,14 @@ CaseValue    = Expr [ ( "..<" | "..=" ) Expr ] .
 CaseBody     = BlockBody | "do" Statement NL .
 Setup        = NameList ( ":=" ExprList | "::" ExprList | ":" [ Type ] ( "=" ExprList | ":" ExprList | ) ) "," .
 BlockBody    = NL { Statement NL } .
-AssignStmt   = ExprList "=" ExprList | Expr assign_op Expr .
+AssignStmt   = ExprList "=" ExprList | Expr assign_op Expr | ( ExprList "=" | Expr assign_op ) Expr "or_return" .
 assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "~=" | "&~=" | "<<=" | ">>=" .
-ExprStmt     = Expr .
+ExprStmt     = Expr [ "or_return" ] .
 ```
 
 - A statement starting with `const`, or with a list of names followed by `:=`, `::` or `:`, is a declaration.
 - An assignment with several targets (`a, b = b, a`) uses `=`; a compound form such as `+=` changes one variable.
+- `or_return` (milestone 9b) can end a declaration inside a proc (`VarDecl` with one expression), an assignment of one expression, or a call on its own, and is the last thing on its line.
 - An expression statement must be a call, and the left side of an assignment must be a variable or a field of one (`a.opened.Day = 1`); the checker enforces both, not the grammar.
 - Declarations and assignments were added in milestone 2; `if`, `for`, `break`, `again` and setups in milestone 3; `return`, several names and `_` in milestone 4; and assignments to fields in milestone 5a.
 - `for cond` repeats while `cond` is true; a bare `for` repeats until a `break`; `for i in start ..< end` (or `..=`, optionally with `step`) counts through a range. A `for` followed by a name, or two separated by a comma, and `in` is a range loop or goes through a value: `for r in s` and `for r, i in s`, over a string's characters, a slice or a list, and `for &v in s` and `for &v, i in s`, over a slice or a list, were added in milestone 7a. `for k in m`, `for k, v in m` and `for k, &v in m` go over a map (milestone 7d). No condition can start with `&`. The parser tells them apart by the `..<` or `..=` after the first expression.
@@ -414,7 +415,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 9b, errors:** `or_return` at the end of a declaration, an assignment or a call on its own, and `or_else` after a call or a type check.
+- **Milestone 9b, errors:** `or_else` after a call or a type check.
 - **Milestone 9c, `defer`, and nicer calls and text:** `defer`, variadic parameters (`..args`), default values (`limit: int = 0`), named arguments (`limit = 2`) and options for values in strings (`{price:.2}`).
 - **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`) in ordinary code.
 - **Milestone 11a, generic procs:** `$T` in a parameter's type, and `where` before the body.
