@@ -61,9 +61,9 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 7c | Enums and `.Name`, `switch` (with setups) (see "Milestone 7c: enums and `switch`") | A vending machine that moves between states (done) |
 | 7d | Maps and loops over them, with enums and structs as keys too; maps are values, copied when stored and shared through `new`, as lists are; `or_else` for a missing key (see "Milestone 7d: maps") | Word count (done) |
 | 8a | **.NET bindings: calling .NET** (parts 5 and 6; see "Milestones 8a and 8b: .NET bindings"): `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, static members, constants, .NET enums, procedure groups for overloads, `&` for `ref` and `out`; most of the first binding, `System`, and a test that checks bindings against .NET | The average of numbers typed in (done) |
-| 8b | **.NET bindings: .NET's own objects:** classes and structs, `New` constructors, instance members, properties, .NET methods that take or return arrays, aliases of .NET types, bindings that import each other; the rest of `System` | A number-guessing program |
+| 8b | **.NET bindings: .NET's own objects:** classes, `New` constructors, instance members and properties; the rest of `System` | A number-guessing program |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), default values and named arguments (`Split(line, limit = 2)`) (revisit when decimals switch to exponent form; see "Decisions"); options for values in strings (`{price:.2}`) | Shapes behind an interface |
-| 9b | Errors as values, `or_return`, `or_else` for errors, `try`, `defer` (Go's rules), `Main :: proc() -> Error`; a small `core:` package for reading and writing files, over a `System.IO` binding, and `u8"…"` strings for raw bytes | A config file parser |
+| 9b | Errors as values, `or_return`, `or_else` for errors, `try`, `defer` (Go's rules), `Main :: proc() -> Error`; a small `core:` package for reading and writing files, over a `System.IO` binding, with .NET arrays for bytes, and `u8"…"` strings for raw bytes | A config file parser |
 | 10 | Proc values, closures and procedure groups; passing a proc to .NET as a delegate, wrapped in the crash catch-all, and .NET members in bindings that take one | Sorting with a callback |
 | 11a | **Generic procs** (NIDO_DESIGN.md, "Generics"): `proc(items: []$T)`, compiled to .NET's own generic methods; settling how a proc requires `==` or `<` of its `T` | Settled when the milestone starts |
 | 11b | **Generic types** (NIDO_DESIGN.md, "Generics"): structs that take types, such as `Stack($T)`, with methods, compiled to .NET's own generic types; the exact syntax is settled when the milestone starts | Settled when the milestone starts |
@@ -82,6 +82,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 - **Plan review after milestone 7b** (finished 2026-12-29). Two small fixes come before 7c, in a commit each: constants in the branches of `? :` take the type their surroundings give (NIDO_DESIGN.md, "Syntax basics", "Conditional expression"), and a position in the middle of a character reads as `�` instead of a panic, close to C# (NIDO_DESIGN.md, "Strings"). Milestone 7c was split: enums and `switch` stay, and maps are 7d, since word count tests only maps, and the two halves need nothing from each other. Reading a missing key of a map is now a panic, as in C#, instead of zero.
 - **Plan review after milestone 7c** (finished 2026-12-31). The milestones ahead keep their order. A `switch` that gives a value, as in C#, was dropped for now, since none of the examples needed one. `or_else` arrives in 7d instead of 9b, for map keys that are missing, and binds tighter than arithmetic. A `switch` on an enum from .NET must always have a `case else`, since .NET lets an enum hold numbers with no name (8).
 - **Plan review after milestone 7d** (finished 2026-12-31). A small fix comes before milestone 8: a loop with `&` over a list or map is also checked when `break`, `again` or `return` leaves it, so a change can't be lost there. Dropping `&` from loops, as C#'s `foreach` has none, was considered and kept for later: it wouldn't close the gap for `&` parameters and `self` (NIDO_DESIGN.md, "Known weak spots"). Another is `max(.Low, .High)`, which now takes its enum from its surroundings. Numbers still need a written conversion, unlike in C# (NIDO_DESIGN.md, "Procedures and methods"). Milestone 8 was split into 8a, calling .NET with ordinary Nido values, and 8b, .NET's own objects.
+- **Plan review after milestone 8a** (finished 2026-12-31). Every .NET member is a `proc`, except plain arithmetic in the bindings that ship with Nido (NIDO_DESIGN.md, "Procedures and methods"). Letting a `func` call `Int32.TryParse` with its own variable was turned down: its answer depends on the computer's language, and the standard library can read a number in Nido. Milestone 8b keeps only what Nido's own library is likely to use: classes, constructors, methods and properties. Moving it after the generics was considered, and it stays next.
 - **Milestones 8a and 8b work around one later feature:** a .NET call that throws is a panic until `try` arrives in 9b. `try` belongs to the call, not to the binding, so bindings are complete without it.
 - **A short metadata experiment came right after milestone 2** (done 2026-12-21): reading .NET's reference assemblies from Odin, through a C# helper like the planned one, to find problems in the riskiest piece while they are cheap to fix. Its code was throwaway; its findings are in "Findings from the metadata experiment".
 
@@ -915,7 +916,7 @@ more than once: {"the" = 5, "cat" = 3}
 
 Agreed 2026-12-27, ahead of milestones 6 to 7d; the language decisions are in NIDO_DESIGN.md, ".NET bindings" and ".NET interop and CIL mapping". It comes after packages (6), because a binding is a package, and after sequences and enums (7a to 7d), so bindings can use them from the start.
 
-**Split in two** on 2026-12-31, in the plan review after milestone 7d, since it held more new parts than any milestone before it. 8b follows straight after 8a, so bindings are complete before anything else is built on them.
+**Split in two** on 2026-12-31, in the plan review after milestone 7d, since it held more new parts than any milestone before it.
 
 - **8a, calling .NET:** everything about reaching .NET with ordinary Nido values. Programs can read what someone types (`Console.ReadLine`) from here on.
 - **8b, .NET's own objects:** everything about values of .NET's types.
@@ -984,45 +985,40 @@ Main :: proc()
 	r := System.Random.New(42)
 	secret := r.Next(1, 101)
 
-	low: i32 = 1
-	high: i32 = 100
-	tries := 0
+	low, high, tries := 1, 100, 0
 	for
 		tries += 1
 		guess := (low + high) / 2
 		if guess == secret
+			System.Console.ForegroundColor = .Green
 			println("found", guess, "in", tries, "tries")
+			System.Console.ResetColor()
 			break
 		;
 		if guess < secret do low = guess + 1
 		if guess > secret do high = guess - 1
 	;
-
-	n: i32
-	if System.Int32.TryParse("64", &n) do println("root of", n, "is", System.Math.Sqrt(f64(n)))
-	println(System.Math.Max(3, 7), System.Math.Abs(-2.5), System.Int32.MaxValue)
-
-	c := System.ConsoleColor.Green
-	println(c, int(c))
-	System.Console.WriteLine(System.String.Join(", ", []string{"red", "green", "blue"}))
 ;
 ```
 
+It prints `found 67 in 7 tries`, in green in a terminal; .NET leaves the color out when the output goes to a file.
+
 A seeded `Random` gives the same numbers on every run, so its `expected.txt` stays fixed (`New(42)` then `Next(1, 101)` gives 67 on .NET 10). .NET doesn't promise the same numbers in a later version, so moving to one may change it.
 
-**The first binding, `System`** (`<nido>/dotnet/System/`). `Console`'s properties, `string.nido` and `random.nido` come in 8b, and the rest in 8a:
+**The first binding, `System`** (`<nido>/dotnet/System/`). `Console`'s properties and `random.nido` come in 8b, and the rest is done:
 
 - `console.nido` (assembly `System.Console`): `Console`, with the `Write` and `WriteLine` groups (`string`, `bool`, `i32`, `i64`, `f64`, and `WriteLine` with no arguments), `ReadLine`, `Clear` and `ResetColor`, and the `Title` and `ForegroundColor` properties; the enum `ConsoleColor`.
 - `math.nido` (`System.Runtime`): `Math`, with `PI` and `E`, the `func`s `Sqrt` and `Floor`, the `Abs`, `Min` and `Max` groups over `i32`, `i64` and `f64`, and the `Round` group (to a whole number, to some digits, and with a `MidpointRounding`); the enum `MidpointRounding`.
 - `int32.nido` (`System.Runtime`): `Int32.TryParse`, `MaxValue` and `MinValue`.
-- `string.nido` (`System.Runtime`): the static `String.Join`, which takes an array.
 - `random.nido` (`System.Runtime`): `Random`, with the `New` group (with and without a seed), the `Next` group (no arguments, a maximum, a range) and `NextDouble`.
 
-It covers a namespace spread over two assemblies, a static class, an instance class, an enum, constructors, groups, `func`s, properties, constants, an array parameter and an `&` for an `out` parameter. Colors don't fit an `expected.txt`, so `Title` and `ForegroundColor` get tests of their own. So do .NET structs and read-only properties, which `System` doesn't use yet, through a binding folder inside the test's program (`own_bindings` in the driver's tests).
+It covers a namespace spread over two assemblies, a static class, an instance class, an enum, constructors, groups, `func`s, properties, constants and an `&` for an `out` parameter. Colors don't fit an `expected.txt`, so `Title` and `ForegroundColor` get tests of their own. So do read-only properties, which `System` doesn't use yet, through a binding folder inside the test's program (`own_bindings` in the driver's tests).
 
 **In scope for 8a:** finding `<nido>/dotnet/` and loading a binding as a package; `foreign` blocks and their assemblies, with an `.assembly extern` written for each assembly a program uses (today these are fixed text); `class` declarations for their static members, as `proc`s, `func`s and groups, with `= "Name"`; constants; enums that may hold numbers with no name, so a `switch` on one needs a `case else` (the emitter's shortcut of writing the last case of a fully covered enum without a comparison is only for Nido's own); `&` for `ref` and `out`; procedure groups in bindings, with the agreed matching rules; a test that checks every type and member the shipped bindings declare against .NET; and the errors for binding-only syntax used elsewhere.
 
-**In scope for 8b:** values of .NET classes, always as `^T`, and `struct` declarations; instance members; constructors with `new`; properties, static ones too, with `readonly`; .NET array parameters and results; aliases of .NET types (`Builder as Text.StringBuilder`); bindings that import each other in a cycle; and the test and the errors for all of these.
+**In scope for 8b:** values of .NET classes, always as `^T`; instance members; constructors with `new`; properties, static ones too, with `readonly`; and the test and the errors for all of these.
+
+**Left out of 8b** (2026-12-31, in the plan review after milestone 8a): what Nido itself won't use. Bindings are a foundation to build on, not meant to be complete. .NET arrays wait for 9b, whose file package can read and write bytes; .NET structs and bindings that import each other wait until something needs them. Short names for .NET classes (`Console as System.Console`) are a possible future feature of their own (NIDO_DESIGN.md). `String.Join` is gone from the binding, since joining strings belongs in Nido's own library.
 
 **Not in scope:** printing .NET values with `println`, except enums, which print their name like Nido's, or their number when it has no name; `try` (9b); procedure groups in ordinary code (10); base classes, generics, indexers and `in` parameters (possible future features).
 
@@ -1032,7 +1028,7 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 - An inherited method can be called through the derived class (`StringWriter::WriteLine`, declared on `TextWriter`), so a binding can list inherited members without naming the base class.
 - A member that doesn't exist still assembles, and fails only when the code calling it runs (`MissingMethodException`). That is why the bindings need a test of their own.
 
-**Still to settle when 8b starts:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array, NIDO_DESIGN.md "Slices and lists").
+**To settle in 9b, with .NET arrays:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array, NIDO_DESIGN.md "Slices and lists"). How strings inside an array lose their hidden `null`s belongs there too.
 
 **Build order for 8a** (agreed 2026-12-31, all done), one commit each, tests first:
 
@@ -1043,7 +1039,7 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 5. The check of every binding against .NET. It needs a small C# program, only for the compiler's own tests, to ask .NET what it has. Until then each member gets a test that calls it.
 6. The example and the docs
 
-**Build order for 8b:** agreed when it starts. How strings inside an array lose their hidden `null`s is settled there too.
+**Build order for 8b:** agreed when it starts.
 
 ### Findings from the metadata experiment
 
