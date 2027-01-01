@@ -626,7 +626,7 @@ Info :: struct {
 	distincts: [dynamic]^Type,                   // every distinct number and string type
 	enums: [dynamic]^Type,                       // every enum, by package, in the order declared
 	interfaces: [dynamic]^Type, // every interface that is used
-	error: ^Type, // the built-in interface `Error`
+	error: ^Type, // the built-in interface `error`
 	// The interfaces that each type fits, in the whole program; for a struct, those its
 	// `^T` fits.
 	implements: map[^Type][dynamic]^Type,
@@ -861,7 +861,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		declare(&c, c.universe, new_entity(&c, .Type, b.name, {}, b.type))
 	}
 
-	// `Error`, an interface that every package shares. It joins the others once the
+	// `error`, an interface that every package shares. It joins the others once the
 	// program uses it.
 	message := new(ast.Proc_Decl, allocator)
 	message.name = new(ast.Ident, allocator)
@@ -869,15 +869,15 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	message.is_func = true
 	message.in_interface = new(ast.Interface_Decl, allocator)
 	info.error = new(Type, allocator)
-	info.error^ = {kind = .Interface, name = "Error", declared = "__Error", interface_decl = message.in_interface}
+	info.error^ = {kind = .Interface, name = "error", declared = "__error", interface_decl = message.in_interface}
 	info.error.methods = make([dynamic]^ast.Proc_Decl, allocator)
 	append(&info.error.methods, message)
 	message.receiver = new(ast.Ident, allocator)
-	message.receiver.name = "Error"
+	message.receiver.name = "error"
 	info.params[message] = make([dynamic]^Entity, allocator)
 	info.results[message] = t_string
 	info.receivers[message] = info.error
-	declare(&c, c.universe, new_entity(&c, .Type, "Error", {}, info.error))
+	declare(&c, c.universe, new_entity(&c, .Type, "error", {}, info.error))
 
 	Builtin_Proc :: struct {
 		name:    string,
@@ -930,7 +930,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		}
 	}
 	if len(errors) == 0 {
-		// `Error` too, for what holds a .NET exception.
+		// `error` too, for what holds a .NET exception.
 		all := slice.concatenate([][]^Type{types_with_methods(info, allocator), {info.error}}, allocator)
 		for s in all {
 			for i in info.interfaces {
@@ -946,7 +946,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	// Only in a program without errors, where every use has been seen.
 	if len(errors) == 0 {
 		for lost in c.lost_errors {
-			warnf(&c, lost.pos, "the `Error` in `%s` is replaced before it is read", lost.name)
+			warnf(&c, lost.pos, "the `error` in `%s` is replaced before it is read", lost.name)
 		}
 		for e in c.can_be_unused {
 			if !e.used {
@@ -1156,7 +1156,7 @@ warnf :: proc(c: ^Checker, pos: lexer.Pos, format: string, args: ..any) {
 // program with errors too, since they may come from it.
 check_hidden_type :: proc(c: ^Checker, name: string, pos: lexer.Pos) {
 	if e, found := c.universe.names[name]; found && e.kind == .Type {
-		warnf(c, pos, "`%s` hides the built-in type of the same name", name)
+		warnf(c, pos, "`%s` is the name of a built-in type", name)
 	}
 }
 
@@ -1497,7 +1497,7 @@ check_group :: proc(c: ^Checker, d: ^ast.Group_Decl) {
 	}
 }
 
-// can_fail reports whether a proc in a binding gives an `Error` for an exception.
+// can_fail reports whether a proc in a binding gives an `error` for an exception.
 can_fail :: proc(info: ^Info, d: ^ast.Proc_Decl) -> bool {
 	return d.foreign_block != nil && info.results[d] != nil && last_result(info.results[d]) == info.error
 }
@@ -2298,7 +2298,7 @@ check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		if d.foreign_block != nil && ok {
 			fails := len(elems) == 2 && elems[1] == c.info.error
 			if !fails && !(len(elems) == 2 && elems[0] == t_string && elems[1] == t_bool) {
-				error_at(c, ast.expr_pos(d.results[0].type), "a member of a .NET type has one result, after which an `Error` can come, or a `bool` after a `string`")
+				error_at(c, ast.expr_pos(d.results[0].type), "a member of a .NET type has one result, after which an `error` can come, or a `bool` after a `string`")
 			} else {
 				check_constructor(c, d, elems[0])
 			}
@@ -2584,7 +2584,7 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", selector_text(c, call.callee))
 			}
 			if target, is_proc := c.info.calls[call].(^ast.Proc_Decl); is_proc && !passes && last_result(result_of(c, target)) == c.info.error {
-				errorf(c, call.pos, "the `Error` of `%s` must be used", selector_text(c, call.callee))
+				errorf(c, call.pos, "`%s` gives an `error`, which must be used", selector_text(c, call.callee))
 			} else if is_proc && target.is_func && !(passes && result_of(c, target) == c.info.error) && result_of(c, target) != nil {
 				name := proc_name(c, target) if target.foreign_block == nil else selector_text(c, call.callee)
 				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", name)
@@ -2847,7 +2847,7 @@ check_block :: proc(c: ^Checker, b: ^ast.Block) {
 	c.scope = saved
 }
 
-// check_statements checks the statements of a block. It also notes each `Error` that a
+// check_statements checks the statements of a block. It also notes each `error` that a
 // call put in a variable and that the next value replaces before anything reads it. It
 // looks only at the statements of one block, so it never follows a branch or a loop.
 check_statements :: proc(c: ^Checker, stmts: []ast.Stmt) {
@@ -2893,7 +2893,7 @@ check_statements :: proc(c: ^Checker, stmts: []ast.Stmt) {
 	}
 }
 
-// A Lost_Error is where a variable with an `Error` nobody read gets another value.
+// A Lost_Error is where a variable with an `error` nobody read gets another value.
 Lost_Error :: struct {
 	pos:  lexer.Pos,
 	name: string,
@@ -6914,7 +6914,7 @@ last_result :: proc(t: ^Type) -> ^Type {
 }
 
 // check_or_return checks `f() or_return`, and returns what is left of the call's results
-// without the `Error`, which must be `want` values; any number if it is -1. The other
+// without the `error`, which must be `want` values; any number if it is -1. The other
 // results are typed together, as a call's are.
 check_or_return :: proc(c: ^Checker, n: ^ast.Or_Return_Expr, want: int) -> (values: []ast.Expr, types: []^Type, ok: bool) {
 	if _, is_call := n.expr.(^ast.Call_Expr); !is_call {
@@ -6929,10 +6929,10 @@ check_or_return :: proc(c: ^Checker, n: ^ast.Or_Return_Expr, want: int) -> (valu
 		error_at(c, n.word, "`or_return` can only be used in a proc")
 		return
 	case last_result(vt) != c.info.error:
-		errorf(c, ast.expr_pos(n.expr), "expected a call whose last result is an `Error` before `or_return`, got %s", a_type(c, vt) if vt.kind != .Tuple else fmt.aprintf("the results `%s`", vt.name, allocator = c.allocator))
+		errorf(c, ast.expr_pos(n.expr), "expected a call whose last result is an `error` before `or_return`, got %s", a_type(c, vt) if vt.kind != .Tuple else fmt.aprintf("the results `%s`", vt.name, allocator = c.allocator))
 		return
 	case last_result(c.info.results[c.proc_decl]) != c.info.error:
-		errorf(c, n.word, "`or_return` needs an `Error` as the last result of `%s`", proc_name(c, c.proc_decl))
+		errorf(c, n.word, "`or_return` needs an `error` as the last result of `%s`", proc_name(c, c.proc_decl))
 		return
 	}
 	rest: []^Type
@@ -6940,7 +6940,7 @@ check_or_return :: proc(c: ^Checker, n: ^ast.Or_Return_Expr, want: int) -> (valu
 		rest = vt.elems[:len(vt.elems) - 1]
 	}
 	if want >= 0 && len(rest) != want {
-		errorf(c, ast.expr_pos(n.expr), "expected %s besides the `Error`, got %s", count_of(c, want, "value"), number_or_none(c, len(rest)))
+		errorf(c, ast.expr_pos(n.expr), "expected %s besides the `error`, got %s", count_of(c, want, "value"), number_or_none(c, len(rest)))
 		return
 	}
 	switch len(rest) {
@@ -7080,7 +7080,7 @@ check_or_else :: proc(c: ^Checker, n: ^ast.Or_Else_Expr) -> ^Type {
 		return assign_to(c, n.fallback, ft, t)
 	case ^ast.Call_Expr:
 		if last_result(t) == c.info.error {
-			errorf(c, ast.expr_pos(n.expr), "`or_else` would drop the `Error` of `%s`", call_name(c, n.expr))
+			errorf(c, ast.expr_pos(n.expr), "`or_else` would drop the `error` of `%s`", call_name(c, n.expr))
 			return t_invalid
 		}
 		if t.kind == .Tuple && len(t.elems) == 2 && t.elems[1] == t_bool {

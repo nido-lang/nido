@@ -1492,10 +1492,10 @@ unused_variables :: proc(t: ^testing.T) {
 
 @(test)
 hidden_built_in_types :: proc(t: ^testing.T) {
-	HIDES :: "`int` hides the built-in type of the same name"
+	HIDES :: "`int` is the name of a built-in type"
 	expect_warnings(t, with_procs("int := 5\n\tprintln(int)", ""), {"2:2 " + HIDES})
 	expect_warnings(t, with_procs("for int in 0..<3 do println(int)", ""), {"2:6 " + HIDES})
-	expect_warnings(t, with_procs("f(1)", "f :: proc(int: i64) -> (string: i64)\n\treturn int\n;"), {"4:11 " + HIDES, "4:25 `string` hides the built-in type of the same name"})
+	expect_warnings(t, with_procs("f(1)", "f :: proc(int: i64) -> (string: i64)\n\treturn int\n;"), {"4:11 " + HIDES, "4:25 `string` is the name of a built-in type"})
 	expect_warnings(t, "int :: struct\n;\nMain :: proc()\n;", {"1:1 " + HIDES})
 	// A field or method is reached through its value, so it hides nothing.
 	expect_warnings(t, "P :: struct\n\tint: i64\n;\nP.bool :: proc()\n;\nMain :: proc()\n;", {})
@@ -2271,8 +2271,8 @@ zero_and_nil :: proc(t: ^testing.T) {
 
 @(test)
 lost_errors :: proc(t: ^testing.T) {
-	DECLS :: "number :: func(s: string) -> (int, Error) => number(s)\nsave :: proc() -> Error => save()\nshow :: proc(e: Error) => println(e)\n"
-	LOST :: "the `Error` in `err` is replaced before it is read"
+	DECLS :: "number :: func(s: string) -> (int, error) => number(s)\nsave :: proc() -> error => save()\nshow :: proc(e: error) => println(e)\n"
+	LOST :: "the `error` in `err` is replaced before it is read"
 	warns :: proc(t: ^testing.T, body, position: string, loc := #caller_location) {
 		expect_warnings(t, with_procs(body, DECLS), {strings.concatenate({position, " ", LOST}, context.temp_allocator)}, loc = loc)
 	}
@@ -2286,8 +2286,8 @@ lost_errors :: proc(t: ^testing.T) {
 	}
 	fine(t, "a, err := number(\"x\")\n\tif err != nil do return\n\tb, err := number(\"y\")\n\tprintln(a, b, err)")
 	fine(t, "err := save()\n\tshow(err)\n\terr = save()\n\tshow(err)")
-	fine(t, "err: Error\n\terr = save()\n\tshow(err)")
-	fine(t, "err: Error = nil\n\terr = save()\n\tshow(err)")
+	fine(t, "err: error\n\terr = save()\n\tshow(err)")
+	fine(t, "err: error = nil\n\terr = save()\n\tshow(err)")
 	// What happens in a branch or a loop isn't followed.
 	fine(t, "err := save()\n\tif 1 < 2 do err = save()\n\terr = save()\n\tshow(err)")
 	fine(t, "err := save()\n\tfor _ in 0..<2\n\t\tshow(err)\n\t\terr = save()\n\t;")

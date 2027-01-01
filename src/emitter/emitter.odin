@@ -42,7 +42,7 @@ Emitter :: struct {
 	casts:   bool, // it uses a field with an untyped fixed array, so it needs CAST
 	printing: bool, // it prints a slice that can hold itself, so it needs PRINTING
 	generated:   [dynamic]Generated,
-	tries:       [dynamic]^ast.Proc_Decl, // the members of .NET types that are called and give an `Error`
+	tries:       [dynamic]^ast.Proc_Decl, // the members of .NET types that are called and give an `error`
 	slice_types: map[^checker.Type]^checker.Type, // slice_type's, by element type
 
 	// Values already worked out, by expression, and the hidden locals they
@@ -2190,7 +2190,7 @@ write_foreign_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, d: ^ast.Proc_Decl)
 }
 
 // foreign_result is what .NET's own method gives: the result without the `bool` or the
-// `Error` a binding adds, or nil if there is none.
+// `error` a binding adds, or nil if there is none.
 foreign_result :: proc(e: ^Emitter, d: ^ast.Proc_Decl) -> ^checker.Type {
 	result := e.info.results[d]
 	switch {
@@ -2225,7 +2225,7 @@ write_foreign_instruction :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 }
 
 // try_method names the method that calls a member of a .NET type and turns an exception
-// into an `Error`.
+// into an `error`.
 try_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl, index: int) -> string {
 	return fmt.aprintf("%s '%s'::'__try_%d'(%s)", il_type(e, e.info.results[d]), e.name, index, try_params(e, d), allocator = e.allocator)
 }
@@ -2288,8 +2288,8 @@ write_tries :: proc(e: ^Emitter) {
 	}
 }
 
-// write_caught writes the class that is the `Error` for a .NET exception. It fits every
-// interface that `Error` does.
+// write_caught writes the class that is the `error` for a .NET exception. It fits every
+// interface that `error` does.
 write_caught :: proc(e: ^Emitter, b: ^strings.Builder) {
 	EXCEPTION :: "class [System.Runtime]System.Exception"
 	strings.write_string(b, "\n.class private auto ansi sealed beforefieldinit '__Caught'\n  extends [System.Runtime]System.Object\n")

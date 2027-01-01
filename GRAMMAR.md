@@ -89,7 +89,7 @@ union        where        zero
 **Predeclared identifiers** are not keywords. They name built-in types and procedures and are resolved like any other name, so they can be shadowed, as in Go and Odin: `len := 3` is fine. Shadowing a built-in type name (`int := 5`) is allowed but gets a warning, since a later `x: int` in that block would then fail confusingly.
 
 ```
-Types:     int  uint  i8  i16  i32  i64  u8  u16  u32  u64  f32  f64  bool  string  rune  Error
+Types:     int  uint  i8  i16  i32  i64  u8  u16  u32  u64  f32  f64  bool  string  rune  error
 Built-ins: println  print  len  append  pop  delete  clear  make  min  max
 ```
 

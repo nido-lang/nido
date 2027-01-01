@@ -2923,16 +2923,16 @@ warnings_do_not_stop_a_build :: proc(t: ^testing.T) {
 	expect_problems(t, files, {
 		"/combat/c.nido:1:8: warning: `score` is imported but never used",
 		"/main.nido:2:8: warning: `s` is imported but never used",
-		"/main.nido:5:2: warning: `int` hides the built-in type of the same name",
+		"/main.nido:5:2: warning: `int` is the name of a built-in type",
 		"/main.nido:5:2: warning: `int` is declared but never read",
 	})
 	expect_output(t, files, "ok 5\n")
 	expect_problems(t, {{"main.nido", "import int \"score\"\nMain :: proc()\n\tint.F()\n;\n"}, {"score/s.nido", "F :: proc()\n;\n"}}, {
-		"/main.nido:1:8: warning: `int` hides the built-in type of the same name",
+		"/main.nido:1:8: warning: `int` is the name of a built-in type",
 	})
 	// With an error, only what may explain it is reported.
 	expect_problems(t, {{"main.nido", "Main :: proc()\n\tint := 1\n\tx: int = 2\n;\n"}}, {
-		"/main.nido:2:2: warning: `int` hides the built-in type of the same name",
+		"/main.nido:2:2: warning: `int` is the name of a built-in type",
 		"/main.nido:3:5: error: expected a type, got the variable `int`",
 	})
 }
@@ -5768,7 +5768,7 @@ foreign "Y"
 		"/dotnet/X/x.nido:1:1: error: a .NET binding can only hold `foreign` blocks and imports of other bindings",
 		"/dotnet/X/x.nido:6:4: error: `X.A.low` is already declared",
 		"/dotnet/X/x.nido:7:2: error: `B` is not declared",
-		"/dotnet/X/x.nido:8:29: error: a member of a .NET type has one result, after which an `Error` can come, or a `bool` after a `string`",
+		"/dotnet/X/x.nido:8:29: error: a member of a .NET type has one result, after which an `error` can come, or a `bool` after a `string`",
 		"/main.nido:3:6: error: `low` is private to the package `X`",
 	}, own_bindings = true)
 }
@@ -7695,7 +7695,7 @@ Bad :: struct
 Bad.Message :: func -> string => $"line {self.line}"
 Word as distinct string
 Word.Message :: func -> string => string(self)
-number :: func(s: string) -> (int, Error)
+number :: func(s: string) -> (int, error)
 	n := 0
 	for r in s
 		if r < '0' || r > '9' do return 99, Bad{len(s)}
@@ -7703,40 +7703,40 @@ number :: func(s: string) -> (int, Error)
 	;
 	return n, nil
 ;
-square :: func(s: string) -> (^Square, Error)
+square :: func(s: string) -> (^Square, error)
 	n := number(s) or_return
 	return new Square{side = n}, nil
 ;
-plain :: func(s: string) -> (Square, Error)
+plain :: func(s: string) -> (Square, error)
 	side := number(s) or_return
 	return Square{side, {"t"}}, nil
 ;
-twice :: func(s: string) -> (n: int, name: string, sq: Square, p: ^Square, err: Error)
+twice :: func(s: string) -> (n: int, name: string, sq: Square, p: ^Square, err: error)
 	n, name = 5, "half done"
 	sq.side = 9
 	n = number(s) or_return
 	n *= 2
 	return
 ;
-save :: proc(text: string) -> Error
+save :: proc(text: string) -> error
 	disk.Write(text) or_return
 	println("saved")
 	return nil
 ;
-total :: proc(all: []string) -> (sum: int, err: Error)
+total :: proc(all: []string) -> (sum: int, err: error)
 	for s in all
 		sum += number(s) or_return
 	;
 	return sum, nil
 ;
-spread :: proc(n: int) -> (string, Error)
+spread :: proc(n: int) -> (string, error)
 	a, b, c := disk.Three(n) or_return
 	append(&c, 7)
 	_, b, _ = disk.Three(n + 1) or_return
 	disk.Three(n + 2) or_return
 	return $"{a} {b} {c}", nil
 ;
-shapes :: proc(s: string) -> (Shape, Error)
+shapes :: proc(s: string) -> (Shape, error)
 	a: Shape = square(s) or_return
 	b: Shape
 	b = plain(s) or_return
@@ -7748,7 +7748,7 @@ shapes :: proc(s: string) -> (Shape, Error)
 	println(a, b, l[0], m)
 	return b, nil
 ;
-loop :: proc(s: string) -> Error
+loop :: proc(s: string) -> error
 	nums := [*]int{1, 2}
 	for &n in nums
 		n = number(s) or_return
@@ -7756,16 +7756,16 @@ loop :: proc(s: string) -> Error
 	println(nums)
 	return nil
 ;
-many :: proc(bad: bool) -> (a, b, c, d, e, f, g, h: int, i: string, err: Error)
+many :: proc(bad: bool) -> (a, b, c, d, e, f, g, h: int, i: string, err: error)
 	if bad do return 1, 2, 3, 4, 5, 6, 7, 8, "i", Word("w")
 	return 1, 2, 3, 4, 5, 6, 7, 8, "i", nil
 ;
-all :: proc(bad: bool) -> (a, b, c, d, e, f, g, h: int, i: string, err: Error)
+all :: proc(bad: bool) -> (a, b, c, d, e, f, g, h: int, i: string, err: error)
 	a, b, c, d, e, f, g, h, i = many(bad) or_return
 	a = 100
 	return
 ;
-show :: proc(err: Error)
+show :: proc(err: error)
 	switch e in err
 	case nil do println("fine")
 	case Bad do println("bad", e.line)
@@ -7817,13 +7817,13 @@ DiskError.Message :: func() -> string
 	case .Gone do return "the disk is gone"
 	;
 ;
-Write :: proc(text: string) -> Error
+Write :: proc(text: string) -> error
 	if text == "" do return DiskError.Full
 	println("wrote", text)
 	return nil
 ;
-Three :: proc(n: int) -> (int, string, [*]int, Error) => three(n)
-three :: proc(n: int) -> (int, string, [*]int, Error)
+Three :: proc(n: int) -> (int, string, [*]int, error) => three(n)
+three :: proc(n: int) -> (int, string, [*]int, error)
 	if n < 0 do return 1, "x", {1}, DiskError.Gone
 	return n, $"<{n}>", {n, n}, nil
 ;
@@ -7858,17 +7858,17 @@ Bad.Message :: func -> string => "bad"
 Worse :: struct
 	n: int
 ;
-load :: proc() -> (int, Error) => inner()
-inner :: proc() -> (int, Error)
+load :: proc() -> (int, error) => inner()
+inner :: proc() -> (int, error)
 	return 1, nil
 ;
-save :: proc() -> Error
+save :: proc() -> error
 	return nil
 ;
-check :: func() -> Error
+check :: func() -> error
 	return nil
 ;
-pair :: proc() -> (int, int, Error)
+pair :: proc() -> (int, int, error)
 	return 1, 2, nil
 ;
 okay :: proc() -> (int, bool)
@@ -7881,7 +7881,7 @@ plain :: proc() -> int
 none :: proc()
 	save() or_return
 ;
-fine :: proc() -> (int, Error)
+fine :: proc() -> (int, error)
 	a := pair() or_return
 	b, c := load() or_return
 	d := okay() or_return
@@ -7901,31 +7901,31 @@ fine :: proc() -> (int, Error)
 ;
 top := load() or_return
 Main :: proc()
-	err: Error = Bad{1}
+	err: error = Bad{1}
 	err = zero
 	println(err == nil)
 ;
 `}}, {
-		"/main.nido:25:14: error: `or_return` needs an `Error` as the last result of `plain`",
-		"/main.nido:29:9: error: `or_return` needs an `Error` as the last result of `none`",
-		"/main.nido:32:7: error: expected 1 value besides the `Error`, got 2",
-		"/main.nido:33:10: error: expected 2 values besides the `Error`, got 1",
-		"/main.nido:34:7: error: expected a call whose last result is an `Error` before `or_return`, got the results `(int, bool)`",
+		"/main.nido:25:14: error: `or_return` needs an `error` as the last result of `plain`",
+		"/main.nido:29:9: error: `or_return` needs an `error` as the last result of `none`",
+		"/main.nido:32:7: error: expected 1 value besides the `error`, got 2",
+		"/main.nido:33:10: error: expected 2 values besides the `error`, got 1",
+		"/main.nido:34:7: error: expected a call whose last result is an `error` before `or_return`, got the results `(int, bool)`",
 		"/main.nido:35:7: error: expected a call before `or_return`",
-		"/main.nido:36:7: error: expected 1 value besides the `Error`, got none",
-		"/main.nido:37:7: error: expected a call whose last result is an `Error` before `or_return`, got an `int`",
+		"/main.nido:36:7: error: expected 1 value besides the `error`, got none",
+		"/main.nido:37:7: error: expected a call whose last result is an `error` before `or_return`, got an `int`",
 		"/main.nido:38:14: error: expected a `string`, got an `int`",
 		"/main.nido:39:7: error: expected a call before `or_return`",
 		"/main.nido:40:2: error: `nope` is not declared",
-		"/main.nido:41:2: error: the `Error` of `load` must be used",
-		"/main.nido:42:2: error: the `Error` of `save` must be used",
-		"/main.nido:43:2: error: the `Error` of `check` must be used",
+		"/main.nido:41:2: error: `load` gives an `error`, which must be used",
+		"/main.nido:42:2: error: `save` gives an `error`, which must be used",
+		"/main.nido:43:2: error: `check` gives an `error`, which must be used",
 		"/main.nido:46:2: error: expected a value, got a call that returns nothing",
-		"/main.nido:47:12: error: expected an `Error`, got a `Worse`: it has no method `Message`",
+		"/main.nido:47:12: error: expected an `error`, got a `Worse`: it has no method `Message`",
 		"/main.nido:49:15: error: `or_return` can only be used in a proc",
-		"/main.nido:52:8: error: expected an `Error`, got `zero`",
+		"/main.nido:52:8: error: expected an `error`, got `zero`",
 	})
-	expect_problems(t, {{"main.nido", `f :: proc() -> (int, Error)
+	expect_problems(t, {{"main.nido", `f :: proc() -> (int, error)
 	draw(1, g() or_return)
 	x := 1 + g() or_return + 1
 	a, b := g() or_return, 2
@@ -7949,11 +7949,16 @@ Main :: proc()
 		"/main.nido:10:17: error: `or_return` can only end a declaration, an assignment or a call on its own",
 	})
 	// A type of the program's own can have the name.
-	OWN :: "Error :: struct\n\tn: int\n;\nMain :: proc() => println(Error{1})\n"
-	expect_problems(t, {{"main.nido", OWN}}, {"/main.nido:1:1: warning: `Error` hides the built-in type of the same name"})
-	expect_output(t, {{"main.nido", OWN}}, "Error{n = 1}\n")
+	OWN :: "error :: struct\n\tn: int\n;\nMain :: proc() => println(error{1})\n"
+	expect_problems(t, {{"main.nido", OWN}}, {"/main.nido:1:1: warning: `error` is the name of a built-in type"})
+	expect_output(t, {{"main.nido", OWN}}, "error{n = 1}\n")
+	// `Error` is a name like any other, and a variable may be called `error`.
+	expect_problems(t, {{"main.nido", "Error :: struct\n\tn: int\n;\nMain :: proc() => println(Error{1})\n"}}, {})
+	VARIABLE :: "f :: proc() -> error => nil\nMain :: proc()\n\terror := f()\n\tprintln(error)\n;\n"
+	expect_problems(t, {{"main.nido", VARIABLE}}, {"/main.nido:3:2: warning: `error` is the name of a built-in type"})
+	expect_output(t, {{"main.nido", VARIABLE}}, "nil\n")
 	// Leaving a loop with & is checked here too.
-	_, stderr, code, ok := run_files(t, {{"main.nido", "f :: proc() -> Error\n\treturn E{}\n;\nE :: struct\n;\nE.Message :: func -> string => \"e\"\ng :: proc() -> Error\n\tl := [*]int{1}\n\tfor &x in l\n\t\tappend(&l, 2)\n\t\tx = 5\n\t\tf() or_return\n\t;\n\treturn nil\n;\nMain :: proc() => println(g())\n"}})
+	_, stderr, code, ok := run_files(t, {{"main.nido", "f :: proc() -> error\n\treturn E{}\n;\nE :: struct\n;\nE.Message :: func -> string => \"e\"\ng :: proc() -> error\n\tl := [*]int{1}\n\tfor &x in l\n\t\tappend(&l, 2)\n\t\tx = 5\n\t\tf() or_return\n\t;\n\treturn nil\n;\nMain :: proc() => println(g())\n"}})
 	testing.expectf(t, !ok || code == 2 && strings.contains(stderr, "the list was resized or replaced inside a loop over it"), "exit code %d, stderr: %s", code, stderr)
 }
 
@@ -8036,7 +8041,7 @@ one 7
 half :: func(n: int) -> (int, bool)
 	return n, true
 ;
-load :: func() -> (int, Error)
+load :: func() -> (int, error)
 	return 1, nil
 ;
 three :: func() -> (int, int, bool)
@@ -8062,7 +8067,7 @@ Main :: proc()
 ;
 `}}, {
 		"/main.nido:17:23: error: expected an `int`, got a `string`",
-		"/main.nido:18:7: error: `or_else` would drop the `Error` of `load`",
+		"/main.nido:18:7: error: `or_else` would drop the `error` of `load`",
 		"/main.nido:19:7: error: expected a value that can be missing before `or_else`, got the results `(int, int, bool)`",
 		"/main.nido:20:7: error: expected a value that can be missing before `or_else`, got a `bool`",
 		"/main.nido:21:7: error: expected a value, got a call that returns nothing",
@@ -8091,10 +8096,10 @@ Problem :: interface
 	Message :: func -> string
 ;
 Holder :: struct
-	err: Error
+	err: error
 	n: int
 ;
-copy :: proc(from, to: string) -> Error
+copy :: proc(from, to: string) -> error
 	text := IO.File.ReadAllText(from) or_return
 	IO.File.WriteAllText(to, text + "!") or_return
 	IO.File.AppendAllText(to, "\nmore 😀") or_return
@@ -8111,7 +8116,7 @@ Main :: proc()
 	text, err = IO.File.ReadAllText(path)
 	println(text == "", $"{err}" == $"System.IO.FileNotFoundException{{Message = \"{err.Message()}\"}}", len(err.Message()) > 20, copy(path, path) == nil)
 	p: Problem = err
-	println($"{p}" == $"{err}", p == err, [*]Error{err, nil}, Holder{err, 1})
+	println($"{p}" == $"{err}", p == err, [*]error{err, nil}, Holder{err, 1})
 	unset: [1]string
 	text, err = IO.File.ReadAllText(unset[0])
 	println(1 + len(text), err)
@@ -8151,9 +8156,9 @@ Main :: proc()
 @(private = "file")
 READER :: `foreign "System.Runtime"
 	StringReader :: class ;
-	StringReader.New      :: new proc(s: string) -> (^StringReader, Error)
-	StringReader.ReadLine :: proc() -> (string, Error)
-	StringReader.Peek     :: proc() -> (i32, Error)
+	StringReader.New      :: new proc(s: string) -> (^StringReader, error)
+	StringReader.ReadLine :: proc() -> (string, error)
+	StringReader.Peek     :: proc() -> (i32, error)
 	StringReader.Close    :: proc()
 ;
 `
@@ -8162,8 +8167,8 @@ READER :: `foreign "System.Runtime"
 CONVERT :: `foreign "System.Runtime"
 	Convert :: class ;
 	Convert.ToInt32     :: static proc{toInt32Text, toInt32Base}
-	Convert.toInt32Text :: static proc(value: string) -> (i32, Error)
-	Convert.toInt32Base :: static proc(value: string, fromBase: i32) -> (i32, Error)
+	Convert.toInt32Text :: static proc(value: string) -> (i32, error)
+	Convert.toInt32Base :: static proc(value: string, fromBase: i32) -> (i32, error)
 ;
 `
 
@@ -8172,7 +8177,7 @@ errors_from_dotnet_members :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	expect_output(t, {{"main.nido", `import "dotnet:System"
 import "dotnet:System.IO"
-add :: proc(a: i32, s: string) -> (i32, Error)
+add :: proc(a: i32, s: string) -> (i32, error)
 	n := System.Convert.ToInt32(s) or_return
 	return a + n, nil
 ;
@@ -8234,7 +8239,7 @@ problems_with_dotnet_errors :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	expect_problems(t, {{"main.nido", `import "dotnet:System"
 import "dotnet:System.IO"
-f :: func(s: string) -> Error
+f :: func(s: string) -> error
 	IO.StringReader.New(s) or_return
 	return nil
 ;
@@ -8248,10 +8253,10 @@ Main :: proc()
 ;
 `}, {"dotnet/System/c.nido", CONVERT}, {"dotnet/System.IO/r.nido", READER}}, {
 		"/main.nido:4:2: error: `IO.StringReader.New` is a `proc`, and a `func` can only call `func`s",
-		"/main.nido:8:2: error: the `Error` of `IO.StringReader.New` must be used",
+		"/main.nido:8:2: error: `IO.StringReader.New` gives an `error`, which must be used",
 		"/main.nido:9:7: error: expected one value, got the 2 values of `IO.StringReader.New`",
-		"/main.nido:11:2: error: the `Error` of `r2.ReadLine` must be used",
-		"/main.nido:12:12: error: `or_return` needs an `Error` as the last result of `Main`",
-		"/main.nido:13:7: error: `or_else` would drop the `Error` of `System.Convert.ToInt32`",
+		"/main.nido:11:2: error: `r2.ReadLine` gives an `error`, which must be used",
+		"/main.nido:12:12: error: `or_return` needs an `error` as the last result of `Main`",
+		"/main.nido:13:7: error: `or_else` would drop the `error` of `System.Convert.ToInt32`",
 	}, own_bindings = true)
 }

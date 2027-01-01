@@ -5,7 +5,7 @@ Config :: struct
 	width, height: int
 ;
 
-// A ParseError is an Error that says what is wrong in a config file, and where.
+// A ParseError is an error that says what is wrong in a config file, and where.
 ParseError :: struct
 	line: int
 	problem: string
@@ -13,13 +13,13 @@ ParseError :: struct
 
 ParseError.Message :: func -> string => $"line {self.line}: {self.problem}"
 
-load :: proc(path: string) -> (Config, Error)
+load :: proc(path: string) -> (Config, error)
 	text := IO.File.ReadAllText(path) or_return
 	return parse(text)
 ;
 
 // parse reads lines such as `width = 80`. Empty lines are skipped.
-parse :: func(text: string) -> (Config, Error)
+parse :: func(text: string) -> (Config, error)
 	config: Config
 	for line, i in lines(text)
 		if line == "" do again
@@ -35,7 +35,7 @@ parse :: func(text: string) -> (Config, Error)
 ;
 
 // parse_int reads a whole number. `line` is for the error.
-parse_int :: func(text: string, line: int) -> (int, Error)
+parse_int :: func(text: string, line: int) -> (int, error)
 	n := 0
 	for r in text
 		if r < '0' || r > '9' do return 0, ParseError{line, $"\"{text}\" isn't a number"}
