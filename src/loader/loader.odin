@@ -43,7 +43,7 @@ Program :: struct {
 @(private)
 Loader :: struct {
 	dir:         string, // the project's root
-	nido_root:   string, // the folder with the bindings, in `dotnet/`
+	nido_root:   string, // the folder with Nido's own packages, in `core/`, and the bindings, in `dotnet/`
 	program:     ^Program,
 	diagnostics: ^[dynamic]Diagnostic,
 	allocator:   mem.Allocator,
@@ -53,8 +53,8 @@ Loader :: struct {
 
 // load finds, reads and parses the program in `dir`. It carries on after an
 // error, so one run reports the syntax errors of every file; if there are
-// any, the program must not be used further. The .NET bindings are in `dotnet/` in
-// `nido_root`, or if that is "", where find_nido_root says.
+// any, the program must not be used further. Nido's own packages and the .NET bindings
+// are in `core/` and `dotnet/` in `nido_root`, or if that is "", where find_nido_root says.
 load :: proc(dir: string, allocator := context.allocator, nido_root := "") -> (program: Program, diagnostics: [dynamic]Diagnostic) {
 	program.packages = make([dynamic]^ast.Package, allocator)
 	program.paths = make([dynamic]string, allocator)
@@ -100,7 +100,7 @@ load :: proc(dir: string, allocator := context.allocator, nido_root := "") -> (p
 load_package :: proc(l: ^Loader, path: string, file_paths: []string) {
 	pkg := new(ast.Package, l.allocator)
 	pkg.path = path
-	pkg.name = path[strings.last_index_byte(path, '/') + 1:]
+	pkg.name = path[max(strings.last_index_byte(path, '/'), strings.last_index_byte(path, ':')) + 1:]
 	if strings.has_prefix(path, DOTNET) {
 		pkg.namespace = path[len(DOTNET):]
 		pkg.name = pkg.namespace[strings.last_index_byte(pkg.namespace, '.') + 1:]
@@ -138,8 +138,8 @@ load_package :: proc(l: ^Loader, path: string, file_paths: []string) {
 	append(&l.program.packages, pkg)
 }
 
-// load_import loads the package an import names, unless it already is. What
-// is not a folder of the project (`core:strings`) is left to the checker.
+// load_import loads the package an import names, unless it already is. What can't be
+// imported yet (`github:tausy/mylib`) is left to the checker.
 @(private)
 load_import :: proc(l: ^Loader, imp: ^ast.Import) {
 	report :: proc(l: ^Loader, imp: ^ast.Import, format: string, args: ..any) {
@@ -155,10 +155,24 @@ load_import :: proc(l: ^Loader, imp: ^ast.Import) {
 		load_binding(l, imp, path)
 		return
 	}
-	if strings.contains_rune(path, ':') {
+	// A package of Nido's own library can't see the project's.
+	is_core := strings.has_prefix(path, CORE)
+	if !is_core && strings.contains_rune(path, ':') {
 		return
 	}
-	for name in strings.split(path, "/", l.allocator) {
+	if !is_core && strings.has_prefix(l.chain[len(l.chain) - 1], CORE) {
+		report(l, imp, "a `core:` package can only import `core:` packages and .NET bindings")
+		return
+	}
+	root, inside := l.dir, path
+	if is_core {
+		root, inside = strings.concatenate({l.nido_root, "/core"}, l.allocator), path[len(CORE):]
+		if !os.is_directory(root) {
+			report(l, imp, "can't find Nido's own library: there is no folder `%s`", root)
+			return
+		}
+	}
+	for name in strings.split(inside, "/", l.allocator) {
 		if name == "" {
 			report(l, imp, "`%s` is not a valid import path: a folder's name in it is empty", path)
 			return
@@ -183,9 +197,13 @@ load_import :: proc(l: ^Loader, imp: ^ast.Import) {
 		}
 		return
 	}
-	folder := join(l.dir, path, l.allocator)
+	folder := join(root, inside, l.allocator)
 	if !os.is_directory(folder) {
-		report(l, imp, "there is no folder `%s` in the project", path)
+		if is_core {
+			report(l, imp, "there is no package `%s`", path)
+		} else {
+			report(l, imp, "there is no folder `%s` in the project", path)
+		}
 		return
 	}
 	file_paths, problem := find_source_files(folder, l.allocator)
@@ -206,6 +224,7 @@ load_import :: proc(l: ^Loader, imp: ^ast.Import) {
 }
 
 DOTNET :: "dotnet:" // how the path of a .NET binding starts
+CORE   :: "core:"   // and that of a package of Nido's own library, `core:strings`
 
 // load_binding loads the binding for a .NET namespace, which is a package in a
 // folder of Nido's own (NIDO_DESIGN.md, ".NET bindings").
@@ -266,17 +285,20 @@ report_cycle :: proc(l: ^Loader, imp: ^ast.Import, path: string) {
 
 // compiled_name is a package's name in .NET: the program's name, then each
 // folder on its path with its first letter capitalized. `combat/effects` in
-// the program `Game` is `Game.Combat.Effects`.
+// the program `Game` is `Game.Combat.Effects`. A package of Nido's own library has the
+// same name in every program: `core:strings` is `Core.Strings`.
 @(private)
 compiled_name :: proc(l: ^Loader, path: string) -> string {
 	b := strings.builder_make(l.allocator)
-	strings.write_string(&b, l.program.name)
 	start := path != ""
-	if start {
-		strings.write_byte(&b, '.')
+	if !strings.has_prefix(path, CORE) {
+		strings.write_string(&b, l.program.name)
+		if start {
+			strings.write_byte(&b, '.')
+		}
 	}
 	for r in path {
-		if r == '/' {
+		if r == '/' || r == ':' {
 			strings.write_byte(&b, '.')
 			start = true
 			continue

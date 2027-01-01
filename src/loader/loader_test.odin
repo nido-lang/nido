@@ -111,7 +111,7 @@ loads_packages_in_import_order :: proc(t: ^testing.T) {
 	for f in ([][2]string{
 		{"main.nido", "import \"ui\"\nimport \"combat\"\n"},
 		{"ui/ui.nido", "import \"combat/effects\"\n"},
-		{"combat/combat.nido", "import \"combat/effects\"\nimport \"core:fmt\"\n"},
+		{"combat/combat.nido", "import \"combat/effects\"\nimport \"github:ana/fmt\"\n"},
 		{"combat/effects/effects.nido", ""},
 		{"unused/unused.nido", "not Nido\n"}, // never imported, so never read
 	}) {

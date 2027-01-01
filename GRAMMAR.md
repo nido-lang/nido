@@ -408,7 +408,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 ### Notes
 
 - The root package must declare `Main`; without it, building is an error.
-- The project's own folders and the .NET bindings (`dotnet:System`) can be imported; `github:` and `core:` paths are errors at the `import`.
+- The project's own folders, Nido's own packages (`core:strings`) and the .NET bindings (`dotnet:System`) can be imported; `github:` paths are errors at the `import`.
 - `ForeignDecl` (milestone 8a) is allowed only in a binding, a folder in Nido's own `dotnet/`, which can hold nothing else but imports. A class with nothing in it can close on its own line: `Math :: class ;`. In a project, `foreign`, `class` and `static` are errors, and so are procedure groups until milestone 10.
 - Because a line starting with `.` continues the line before (see "Newlines"), a block's first line can't start with `.`: it would join the proc's header line. No statement can start with `.`, so this only affects invalid code, but the error then points at the header.
 

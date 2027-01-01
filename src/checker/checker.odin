@@ -1210,7 +1210,7 @@ check_imports :: proc(c: ^Checker, file: ^ast.File) {
 			}
 		}
 		if imported == nil {
-			error_at(c, imp.pos, "only the project's own folders and .NET bindings can be imported in this version of Nido")
+			error_at(c, imp.pos, "only the project's own folders, `core:` packages and .NET bindings can be imported in this version of Nido")
 			continue
 		}
 

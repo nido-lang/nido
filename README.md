@@ -56,7 +56,7 @@ Nido looks for `ilasm` in this order:
 odin build src/nido -out:nido
 ```
 
-The compiler looks for the .NET bindings that ship with it in `dotnet/`, next to itself. If you move it, set `NIDO_ROOT` to the folder that holds `dotnet/`.
+The compiler looks for Nido's own library in `core/`, and the .NET bindings that ship with it in `dotnet/`, next to itself. If you move it, set `NIDO_ROOT` to the folder that holds both.
 
 ## Using it
 

@@ -103,7 +103,7 @@ duplicate_procs :: proc(t: ^testing.T) {
 unsupported_imports :: proc(t: ^testing.T) {
 	expect_error(t, "import con \"dotnet:System.Console\"\nMain :: proc()\n;", 1, 1)
 	expect_error(t, "import \"combat\"\nMain :: proc()\n;", 1, 1)
-	expect_message(t, "import \"core:strings\"\nMain :: proc()\n;", 1, 1, "only the project's own folders and .NET bindings can be imported in this version of Nido")
+	expect_message(t, "import \"github:ana/strings\"\nMain :: proc()\n;", 1, 1, "only the project's own folders, `core:` packages and .NET bindings can be imported in this version of Nido")
 }
 
 // --- Statements (moved from the emitter's tests) ----------------------------
@@ -119,7 +119,7 @@ statement_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_main("println"), 2, 2, "only calls can be used as statements")
 	expect_error(t, with_main(`"text"`), 2, 2)
 	expect_error(t, with_main("42"), 2, 2)
-	expect_message(t, "import \"core:fmt\"\nMain :: proc()\n;", 1, 1, "only the project's own folders and .NET bindings can be imported in this version of Nido")
+	expect_message(t, "import \"github:ana/fmt\"\nMain :: proc()\n;", 1, 1, "only the project's own folders, `core:` packages and .NET bindings can be imported in this version of Nido")
 	expect_ok(t, with_main("println()\n\tprint(1, \"a\")"))
 	expect_message(t, with_main("print()"), 2, 8, "expected at least 1 argument to `print`, got none")
 	expect_message(t, with_main("x := println(1)"), 2, 7, "expected a value, got a call that returns nothing")

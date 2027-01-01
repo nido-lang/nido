@@ -1,0 +1,84 @@
+// Working with text. Positions are those of `s[i]` and `len(s)`.
+
+// Lines gives each line of `s`, without its line break, which is `\n` or `\r\n`. A
+// break at the very end doesn't start another line.
+Lines :: func(s: string) -> [*]string
+	lines := Split(s, "\n")
+	if lines[len(lines) - 1] == "" do _ = pop(&lines)
+	for &line in lines
+		if EndsWith(line, "\r") do line = line[:len(line) - 1]
+	;
+	return lines
+;
+
+// Split gives the parts of `s` between each `by`. With a `limit`, there are at most that
+// many, and the last one holds the rest. If `by` is empty, `s` is the only part.
+Split :: func(s, by: string, limit: int = 0) -> [*]string
+	parts: [*]string
+	start := 0
+	for by != "" && (limit <= 0 || len(parts) < limit - 1)
+		at, ok := find_from(s, by, start)
+		if !ok do break
+		append(&parts, s[start:at])
+		start = at + len(by)
+	;
+	append(&parts, s[start:])
+	return parts
+;
+
+// Join puts the parts together, with `by` between them.
+Join :: func(parts: []string, by: string) -> string
+	if len(parts) == 0 do return ""
+	if len(parts) == 1 do return parts[0]
+	// Joining each half first copies the text far fewer times than adding one part at a
+	// time would.
+	half := len(parts) / 2
+	return Join(parts[:half], by) + by + Join(parts[half:], by)
+;
+
+// Replace puts `with` in place of every `old`. If `old` is empty, nothing changes.
+Replace :: func(s, old, with: string) -> string
+	parts := Split(s, old)
+	return Join(parts[:], with)
+;
+
+// Trim takes the spaces, tabs and line breaks off both ends.
+Trim :: func(s: string) -> string
+	start, end := 0, len(s)
+	for start < end && is_space(s[start]) do start += 1
+	for end > start && is_space(s[end - 1]) do end -= 1
+	return s[start:end]
+;
+
+// Find gives the position of the first `part`, and whether there is one.
+Find :: func(s, part: string) -> (at: int, ok: bool) => find_from(s, part, 0)
+
+Contains :: func(s, part: string) -> bool
+	_, ok := find_from(s, part, 0)
+	return ok
+;
+
+StartsWith :: func(s, part: string) -> bool => is_at(s, part, 0)
+EndsWith   :: func(s, part: string) -> bool => is_at(s, part, len(s) - len(part))
+
+find_from :: func(s, part: string, start: int) -> (at: int, ok: bool)
+	for i in start..=len(s) - len(part) do if is_at(s, part, i) do return i, true
+	return 0, false
+;
+
+// is_at reports whether `part` is in `s` at that position.
+is_at :: func(s, part: string, at: int) -> bool
+	if at < 0 || at + len(part) > len(s) do return false
+	for i in 0..<len(part) do if s[at + i] != part[i] do return false
+	// The second half of a character reads as `�`, and isn't one.
+	return !(at > 0 && at < len(s) && s[at] == '\ufffd' && s[at - 1] > '\uffff')
+;
+
+// is_space reports whether Unicode calls a character white space.
+is_space :: func(r: rune) -> bool
+	switch r
+	case ' ', '\t'..='\r', '\u0085', '\u00a0', '\u1680', '\u2000'..='\u200a' do return true
+	case '\u2028', '\u2029', '\u202f', '\u205f', '\u3000' do return true
+	case else do return false
+	;
+;

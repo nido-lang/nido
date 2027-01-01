@@ -2671,7 +2671,7 @@ problems_with_imports :: proc(t: ^testing.T) {
 	})
 	// Collections come later.
 	expect_problems(t, {{"main.nido", "import \"github:tausy/mylib\"\nMain :: proc()\n;\n"}}, {
-		"/main.nido:1:1: error: only the project's own folders and .NET bindings can be imported in this version of Nido",
+		"/main.nido:1:1: error: only the project's own folders, `core:` packages and .NET bindings can be imported in this version of Nido",
 	})
 	// Cycles, at the import that closes them, along with syntax errors.
 	expect_problems(t, {{"main.nido", "import \"ui\"\nMain :: proc()\n;\n"}, {"ui/u.nido", "import \"net\"\nBad :=\n"}, {"net/n.nido", "import \"ui\"\nimport \"net\"\n"}}, {
@@ -8424,4 +8424,63 @@ Main :: proc()
 	expect_problems(t, {{"main.nido", "f :: proc(a := 1)\n;\nMain :: proc()\n\tf()\n;\n"}}, {
 		"/main.nido:1:13: error: expected `,` or `:` after the parameter `a`, got `:=`",
 	})
+}
+
+@(test)
+strings_package :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "core:strings"
+show :: proc(parts: [*]string) => println(len(parts), parts)
+Main :: proc()
+	show(strings.Lines("a\nb\r\n\nc\n"))
+	show(strings.Lines(""))
+	show(strings.Split("a,b,c", ","))
+	show(strings.Split("a=b=c", "=", limit = 2))
+	show(strings.Split("", ","))
+	show(strings.Split("ab", ""))
+	show(strings.Split(",a,", ","))
+	show(strings.Split("aaa", "aa"))
+	println(strings.Join({"a", "b", "c"}, ", "), strings.Join({}, "x") == "", strings.Join({"a"}, "x"))
+	println("[" + strings.Trim(" \t hi there \r\n\u00a0") + "]", strings.Trim("   ") == "")
+	println(strings.Replace(s = "cat and cat", with = "dog", old = "cat"), strings.Replace("abc", "", "x"))
+	at, ok := strings.Find("a#b", "#")
+	println(at, ok, strings.Find("abc", "#") or_else 7)
+	println(strings.Contains("abc", "bc"), strings.Contains("abc", "x"), strings.Contains("", ""))
+	println(strings.StartsWith("http:", "http"), strings.EndsWith("a.txt", ".txt"), strings.EndsWith("t", "txt"))
+	println(strings.Contains("😀", "�"), strings.EndsWith("😀", "�"), strings.Find("x😀y", "y") or_else -1, strings.Split("a😀b😀", "😀"))
+;
+`}}, `4 ["a", "b", "", "c"]
+0 []
+3 ["a", "b", "c"]
+2 ["a", "b=c"]
+1 [""]
+1 ["ab"]
+3 ["", "a", ""]
+2 ["", "a"]
+a, b, c true a
+[hi there] true
+dog and dog abc
+1 true 7
+true false true
+true true false
+false false 3 ["a", "b", ""]
+`)
+	// A project's own package of the same name, through an alias.
+	expect_output(t, {{"main.nido", "import \"strings\"\nimport text \"core:strings\"\nMain :: proc() => println(strings.Trim(\" a \"), text.Trim(\" a \"))\n"}, {"strings/s.nido", "Trim :: func(s: string) -> string => s + \"!\"\n"}}, " a ! a\n")
+}
+
+@(test)
+core_imports :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	MAIN :: "Main :: proc()\n;\n"
+	expect_problems(t, {{"main.nido", "import \"core:nope\"\nimport \"core:\"\nimport \"github:ana/vec\"\n" + MAIN}}, {
+		"/main.nido:1:8: error: there is no package `core:nope`",
+		"/main.nido:2:8: error: `core:` is not a valid import path: a folder's name in it is empty",
+	})
+	// Nido's own packages can import each other, but nothing of the project.
+	expect_problems(t, {{"main.nido", "import \"core:a\"\n" + MAIN}, {"core/a/a.nido", "import \"core:b\"\nimport \"combat\"\n"}, {"core/b/b.nido", "import \"core:a\"\n"}, {"combat/c.nido", ""}}, {
+		"/core/b/b.nido:1:8: error: import cycle: `core:a` -> `core:b` -> `core:a`",
+		"/core/a/a.nido:2:8: error: a `core:` package can only import `core:` packages and .NET bindings",
+	}, own_bindings = true)
+	expect_output(t, {{"main.nido", "import \"core:a\"\nMain :: proc() => println(a.Twice(4), a.P{1})\n"}, {"core/a/a.nido", "import \"core:b/deep\"\nP :: struct\n\tX: int\n;\nTwice :: func(n: int) -> int => deep.Double(n)\n"}, {"core/b/deep/b.nido", "Double :: func(n: int) -> int => n * 2\n"}}, "8 a.P{X = 1}\n", own_bindings = true)
 }
