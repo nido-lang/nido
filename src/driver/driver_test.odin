@@ -7146,7 +7146,6 @@ Main :: proc()
 		"/main.nido:62:7: error: expected a struct, slice, list, fixed array or map type before `{`, got the type `Shape`",
 		"/main.nido:63:14: error: expected a `Circle`, got a `Shape`",
 		"/main.nido:64:15: error: expected a `^Circle`, got a `Shape`",
-		"/main.nido:65:13: error: expected a `Sized`, got a `Shape`",
 		"/main.nido:66:7: error: expected a number on the left of `<`, got a `Shape`",
 		"/main.nido:69:16: error: expected a `Shape`, got a `Circle`: `Scale` is a `proc`, so only a `^Circle` fits",
 		"/main.nido:70:6: error: expected a `Shape`, got a `Circle`: `Scale` is a `proc`, so only a `^Circle` fits",
@@ -7566,5 +7565,106 @@ Main :: proc()
 		"/main.nido:38:14: error: `Level` is already covered on line 38",
 		"/main.nido:40:10: error: expected an `HP`, got a `P`",
 		"/main.nido:41:12: error: expected a value, got the type `HP`",
+	})
+}
+
+@(test)
+build_and_run_interfaces_in_interfaces :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "geo"
+Shape :: interface
+	Name :: func -> string
+	Area :: func -> f64
+	Grow :: proc()
+;
+Named :: interface
+	Name :: func -> string
+;
+Square :: struct
+	side: f64
+;
+Square.Name :: func -> string => "square"
+Square.Area :: func -> f64 => self.side * self.side
+Square.Grow :: proc()
+	self.side += 1
+;
+Kind :: enum
+	Round
+;
+Kind.Name :: func -> string => "round"
+Kind.Area :: func -> f64 => 1
+Both :: interface
+	Area :: func -> f64
+	Name :: func -> string
+;
+pick :: proc(s: Shape) -> (Shape, int)
+	return s, 1
+;
+Main :: proc()
+	q := new Square{2}
+	s: Shape = q
+	n: Named = s
+	g: geo.Grower = s
+	g.Grow()
+	println(n.Name(), n, geo.Double(s), geo.Double(g), q.side)
+	println(s == n, n == s, n == g.(Named), n != q, s == q)
+	none: Shape
+	n = none
+	println(n, n == nil)
+	b: Both = Kind.Round
+	n = b
+	println(n == Kind.Round, n, n.Name(), geo.Double(b), b == n)
+	k := 0
+	n, k = pick(s)
+	println(n, k)
+	list := [*]Named{s, b, q, Kind.Round}
+	println(list, list[1] == list[3], list[0] == list[2])
+	back := n.(Shape)
+	back.Grow()
+	println(q)
+	switch x in n
+	case geo.Grower do println("grows", x.Area())
+	;
+;
+`}, {"geo/g.nido", `Sized :: interface
+	Area :: func -> f64
+;
+Grower :: interface
+	Area :: func -> f64
+	Grow :: proc()
+;
+Double :: func(s: Sized) -> f64 => s.Area() * 2
+`}}, `square Square{side = 3} 18 18 3
+true true true false true
+nil true
+true Round round 2 true
+Square{side = 3} 1
+[Square{...}, .Round, Square{...}, .Round] true true
+^Square{side = 4}
+grows 16
+`)
+	expect_problems(t, {{"main.nido", `Shape :: interface
+	Name :: func -> string
+	Grow :: proc()
+;
+Named :: interface
+	Name :: func -> string
+;
+Other :: interface
+	Name :: proc() -> string
+;
+Main :: proc()
+	n: Named
+	s: Shape = n
+	o: Other = n
+	n = o
+	println(n == o, s == n)
+	f(n)
+;
+f :: proc(s: Shape) => println(s)
+`}}, {
+		"/main.nido:13:13: error: expected a `Shape`, got a `Named`: it has no method `Grow`",
+		"/main.nido:15:6: error: expected a `Named`, got an `Other`: its `Name` is a `proc`, not a `func`",
+		"/main.nido:17:4: error: expected a `Shape`, got a `Named`: it has no method `Grow`",
 	})
 }

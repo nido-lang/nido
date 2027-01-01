@@ -572,9 +572,10 @@ overrides_of :: proc(e: ^Emitter, d: ^ast.Proc_Decl) -> string {
 }
 
 // write_into_interface puts the value on the stack, of type `from`, into an interface:
-// a `^T` is its box already, and a plain struct is copied to a new one.
+// a `^T` is its box already, another interface holds one, and a plain value is copied to
+// a new one.
 write_into_interface :: proc(e: ^Emitter, from, to: ^checker.Type) {
-	if from.kind == .Pointer {
+	if from.kind == .Pointer || from.kind == .Interface {
 		opf(e, 0, "castclass %s", type_name(e, to))
 		return
 	}
@@ -2612,7 +2613,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		opf(e, +1, "ldloc %d", temp)
 		return
 	}
-	if from := e.info.boxed[checker.expr_key(expr)]; from.type != nil && t.kind == .Interface {
+	if from := e.info.boxed[checker.expr_key(expr)]; from.type != nil && t != from.type {
 		// Written as the type it has itself, and then put in the interface.
 		if from.value != nil {
 			write_constant(e, from.value, from.type)

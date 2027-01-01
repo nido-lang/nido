@@ -3574,11 +3574,13 @@ assign_to :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 assign_to_interface :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 	by_reference := vt.kind == .Pointer
 	s := vt.elem if by_reference else vt
-	if s.kind != .Struct && (by_reference || !goes_in_by_value(s)) {
+	if s.kind != .Struct && (by_reference || !goes_in_by_value(s) && s.kind != .Interface) {
 		errorf(c, ast.expr_pos(e), "expected %s, got %s", a_type(c, target), a_type(c, vt))
 		return t_invalid
 	}
-	if why := why_not_fits(c, s, target, by_reference); why != "" {
+	// What is in another interface went in as it had to for its methods, and those
+	// include the ones needed here.
+	if why := why_not_fits(c, s, target, by_reference || s.kind == .Interface); why != "" {
 		errorf(c, ast.expr_pos(e), "expected %s, got %s: %s", a_type(c, target), a_type(c, vt), why)
 		return t_invalid
 	}
@@ -6335,6 +6337,17 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 		}
 		errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op_text, a_type(c, rt))
 		return t_invalid
+	}
+
+	if (kind == .Cmp_Eq || kind == .Not_Eq) && lt.kind == .Interface && rt.kind == .Interface && lt != rt {
+		if why_not_fits(c, lt, rt, by_reference = true) == "" {
+			assign_to(c, left, lt, rt)
+			return t_bool
+		}
+		if why_not_fits(c, rt, lt, by_reference = true) == "" {
+			assign_to(c, right, rt, lt)
+			return t_bool
+		}
 	}
 
 	// Strings: `+` joins them, and comparisons order them by character code.
