@@ -17,7 +17,7 @@ The compiler is a native Odin program. Each part is its own Odin package, listed
 | 7 | **Checker** | Name resolution, type checking, overload resolution, interface matching, `func` purity, `&` and `::` rules, copy-from-.NET errors, global initialization order | AST + .NET view → typed program |
 | 8 | **Emitter** | Writes IL text, including the generated pieces: entry point, `__init()`s, crash catch-all wrappers, the built-in `error` | typed program → `.il` file |
 | 9 | **Assembler** | Finds Microsoft's `ilasm` and runs it; provides the `.runtimeconfig.json` | `.il` → runnable program |
-| 10 | **Procs as values, and closures:** giving a proc to another one, and procs written inside a call; how much of such a proc's types can be left out, as in C#, is settled when the milestone starts | Sorting with a callback |
+| 10 | **Driver** | Runs the stages in order (`check`, `emit`, `build`); the `nido` command (`build`, `run`, `check`, `emit`) is a thin wrapper around it | command line → all of the above |
 
 - **The lexer and parser are separate** so each can be tested on its own.
 - **The AST has its own package** because every later stage reads it; it doesn't belong to the parser.
@@ -1311,6 +1311,92 @@ Left out: a `Cut` that splits in two, since `Split` with `limit = 2` does it, an
 2. `core:` imports, and the functions of `core:strings` that take text apart, put it together and look inside it
 3. `ParseInt` and `Decimals`
 4. The example, the config example with `core:strings`, and the docs
+
+### Milestone 10: procs as values, and closures
+
+Design agreed 2027-01-01.
+
+**Target program:** a scoreboard (agreed 2027-01-01). It gives procs to other procs: an ordinary `func` by its name, one written inside the call, and a closure that reads a variable outside it. A proc in a variable changes one.
+
+```odin
+import "core:strings" {Join}
+
+Player :: struct
+	name: string
+	score: int
+;
+
+Before as func(a, b: Player) -> bool
+
+// sort puts the players in the order that `before` gives.
+sort :: proc(players: []Player, before: Before)
+	for i in 1..<len(players)
+		j := i
+		for j > 0 && before(players[j], players[j - 1])
+			players[j], players[j - 1] = players[j - 1], players[j]
+			j -= 1
+		;
+	;
+;
+
+// pick gives the players that are wanted.
+pick :: func(players: []Player, wanted: func(p: Player) -> bool) -> [*]Player
+	picked: [*]Player
+	for p in players do if wanted(p) do append(&picked, p)
+	return picked
+;
+
+names :: func(players: []Player) -> string
+	all: [*]string
+	for p in players do append(&all, p.name)
+	return Join(all[:], ", ")
+;
+
+best_first :: func(a, b: Player) -> bool => a.score > b.score
+
+Main :: proc()
+	players := [*]Player{{"Cy", 5}, {"Ann", 3}, {"Bob", 9}}
+
+	sort(players[:], best_first)
+	println("best first:", names(players[:]))
+
+	sort(players[:], func(a, b) => a.name < b.name)
+	println("by name:", names(players[:]))
+
+	limit := 5
+	good := pick(players[:], func(p) => p.score >= limit)
+	println($"{limit} or more:", names(good[:]))
+
+	total := 0
+	add := proc(p: Player)
+		total += p.score
+	;
+	for p in players do add(p)
+	println("total:", total)
+;
+```
+
+It must print:
+
+```
+best first: Bob, Cy, Ann
+by name: Ann, Bob, Cy
+5 or more: Bob, Cy
+total: 17
+```
+
+**The rules** are in NIDO_DESIGN.md, "Proc values and closures": what can be left out of a proc written inside a call, which outside variables a `proc` and a `func` can use, and what works on a proc value.
+
+**Needs its own tests,** since the program doesn't have it: `nil`, comparing and printing proc values; procs in struct fields, lists and globals, and as results; `&` parameters in a proc type; a loop variable used by a closure; a closure inside another; two closures that share a variable; and proc values in the order globals are set up.
+
+**Not in scope:** generic procs and procedure groups in ordinary code (11a); passing procs to .NET (12); procs with a block inside a call (looked at again in 12); methods as values.
+
+**Build order,** one commit each, tests first:
+
+1. Proc types, and procs used by their name as values: calling one, `nil`, `==` with `nil`, printing, and the order globals are set up
+2. Procs written where a value goes, with their types left out inside a call
+3. Closures: the variables a `proc` shares, and the ones a `func` can read
+4. The example and the docs
 
 ### Findings from the metadata experiment
 
