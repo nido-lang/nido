@@ -64,13 +64,13 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 8b | **.NET bindings: .NET's own objects:** classes, `New` constructors, instance members and properties; the rest of `System` | A number-guessing program (done) |
 | 9a | Interfaces, type switches, type checks (`s.(^Circle)`) (see "Milestone 9a: interfaces") | Shapes behind an interface (done) |
 | 9b | **Errors** as values: `Error`, `or_return`, `or_else` for a second `bool`, .NET calls that give an `Error`; a `System.IO` binding for reading and writing text files | A config file parser (see "Milestone 9b: errors") (done) |
-| 9c | **`defer`** (Go's rules), and **nicer calls and text:** default values and named arguments (`Split(line, limit = 2)`), variadic parameters (`..args`), options for values in strings (`{price:.2}`), and whether `any` is needed (revisit when decimals switch to exponent form; see "Decisions") | Settled when the milestone starts |
+| 9c | **`core:text`,** the first package of Nido's own library: splitting, trimming, finding, replacing and joining text, reading whole numbers, and writing a decimal with a chosen number of digits, all `func`s; and **default values and named arguments** (`Split(line, limit = 2)`) | Settled when the milestone starts |
 | 10 | Proc values, closures and procedure groups; passing a proc to .NET as a delegate, wrapped in the crash catch-all, and .NET members in bindings that take one | Sorting with a callback |
 | 11a | **Generic procs** (NIDO_DESIGN.md, "Generics"): `proc(items: []$T)`, compiled to .NET's own generic methods; settling how a proc requires `==` or `<` of its `T` | Settled when the milestone starts |
 | 11b | **Generic types** (NIDO_DESIGN.md, "Generics"): structs that take types, such as `Stack($T)`, with methods, compiled to .NET's own generic types; the exact syntax is settled when the milestone starts | Settled when the milestone starts |
-| 11c | **The standard library:** the first `core:` packages beyond files, such as text, number parsing and math, written in Nido, over bindings where they need .NET; raw bytes, with .NET arrays in bindings and `u8"…"` strings; which packages and what they hold is settled when the milestone starts | Settled when the milestone starts |
+| 11c | **The standard library:** the `core:` packages after `core:text` (9c), such as sorting, math and sets, written in Nido, over bindings where they need .NET; raw bytes, with .NET arrays in bindings and `u8"…"` strings; which packages and what they hold is settled when the milestone starts | Settled when the milestone starts |
 | 11d | **Libraries from GitHub** (NIDO_DESIGN.md, "Libraries"): `github:` imports, a library's own root, `nido.deps`, and `nido get` with its rules for choosing versions | A small game using two libraries that share a third |
-| 12 | **Concurrency** (NIDO_DESIGN.md, "Open questions"): `core:task`, with groups that wait for their tasks, and locks; settling what happens when a task fails, whether a group that is never waited for is an error, and channels | Counting primes with the range split across tasks |
+| 12 | **`defer`** (Go's rules), unless something needs it sooner, such as reading a file piece by piece; and **concurrency** (NIDO_DESIGN.md, "Open questions"): `core:task`, with groups that wait for their tasks, and locks; settling what happens when a task fails, whether a group that is never waited for is an error, and channels | Counting primes with the range split across tasks |
 
 - **The checker arrives in milestone 2** because the emitter can't write IL for anything past string literals without types: `a + b` is the `add` instruction for numbers but `String.Concat` for strings, `println(x)` calls a different `WriteLine` for each type, and .NET requires every local's type up front. It starts small and each later milestone adds its own rules.
 - **Plan review after milestone 4** (2026-12-22): milestones 5 and 9 were each split in two (5a/5b, 9a/9b) to keep milestones a similar size. `core:fmt` moved from milestone 7 to 9a, since writing `Println` in Nido needs `any` and variadic parameters. `defer` settled in 9b, now with Go's rules. Global variables, `rune` and string loops, `min`/`max`/`append` and procedure groups, which were designed but not scheduled, got milestones, and warnings got a step of their own before 5a. That step was then dropped (2026-12-22), along with the planned indentation warning: Nido doesn't look at indentation, so a missing `;` is found through its error, which names the block left open and the line it starts on. Warnings arrive in milestone 6b, which needs one.
@@ -86,6 +86,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 - **Plan review after milestone 8a** (finished 2026-12-31). Every .NET member is a `proc`, except plain arithmetic in the bindings that ship with Nido (NIDO_DESIGN.md, "Procedures and methods"). Letting a `func` call `Int32.TryParse` with its own variable was turned down: its answer depends on the computer's language, and the standard library can read a number in Nido. Milestone 8b keeps only what Nido's own library is likely to use: classes, constructors, methods and properties. Moving it after the generics was considered, and it stays next.
 - **Plan review after milestone 8** (finished 2026-12-31). Milestone 9a was split: interfaces stay, and default values, named arguments, variadic parameters and options for values in strings are 9c, since none of them needs interfaces. Errors (9b) come before those, because an error is an interface and the first thing that really wants nicer calls is the standard library (11c). Interfaces stay implicit, as in Go; .NET objects don't fit them for now. A small fix comes before 9a: a .NET class can have an alias, `Console as System.Console`, as a .NET enum already could.
 - **Plan review after milestone 9a** (finished 2027-01-01). Milestone 9b keeps errors, and a binding for reading and writing text files, which its config file parser needs. `core:files`, a wrapper that only renamed .NET's calls, was dropped, and `try` with it: a binding gives an `Error` itself. Nido's library holds what Nido does better itself: work on its own lists and maps, text and numbers that a `func` can use and that don't depend on the computer's language. Nothing is wrapped only to rename it. Errors stay values, where C# throws exceptions, but an `Error` can't be dropped silently. While designing 9b, one fix came before it: a reference takes only `nil`, never `zero`. `defer` moved to 9c, since reading a whole file leaves nothing open to clean up, and raw bytes, .NET arrays and `u8"…"` strings to the standard library (11c).
+- **Plan review after milestone 9b** (finished 2027-01-01). Milestone 9c becomes `core:text`, with default values and named arguments, which its calls are the first to want: 29 of the config example's 71 lines were helpers for text and numbers, as C# has ready to use. Text and whole numbers need neither proc values nor generics, which the rest of the library waits for (11c). `defer` moves from 9c to 12, since nothing in Nido stays open yet; locks will need it. Options for values in strings (`{price:.2}`) were dropped: how a number is written is a library's job, done by a `func` in `core:text` (Tausy's decision). Variadic parameters and `any` became possible future features: `sum({1, 2, 3})` works without them, and `println`, which would have needed both, is built in. A small fix comes before 9c: `println` shows the message of an error from .NET (NIDO_DESIGN.md, "Printing").
 - **Milestones 8a and 8b work around one later feature:** a .NET call that throws was a panic until bindings could give an `Error`, in 9b.
 - **A short metadata experiment came right after milestone 2** (done 2026-12-21): reading .NET's reference assemblies from Odin, through a C# helper like the planned one, to find problems in the riskiest piece while they are cheap to fix. Its code was throwaway; its findings are in "Findings from the metadata experiment".
 
@@ -649,7 +650,7 @@ Agreed and finished 2026-12-28; the program is [examples/cipher](examples/cipher
 
 **In scope:** `rune` values, their arithmetic, comparisons and conversions; `[]T` and `[*]T`, with literals, `make`, `len`, indexing, slicing and copying conversions; lists as values, copied when stored and shared through `new [*]T{…}`, also inside structs; `append` (with `..`), `pop`, `delete` and `clear`; changing elements and passing them by reference; loops over strings, slices and lists, with `&` and positions, and the check for a list whose size changes in its own loop; `==` on lists, and `== zero` on both; printing runes, slices and lists; the rule for slices a `func` made; slices of references (`[]^Player`) and of slices; aliases of slice and list types.
 
-**Not in scope:** fixed arrays, `min`, `max` and distinct slices (7b); `u8"…"` strings (11c); maps (7d); variadic procs (9c); indexing strings (a possible future feature); distinct runes and ranges over runes, which are errors for now.
+**Not in scope:** fixed arrays, `min`, `max` and distinct slices (7b); `u8"…"` strings (11c); maps (7d); variadic procs (a possible future feature); indexing strings (a possible future feature); distinct runes and ranges over runes, which are errors for now.
 
 **Build order,** one commit each, tests first:
 
@@ -706,7 +707,7 @@ Agreed and finished 2026-12-28; the program is [examples/tictactoe](examples/tic
 
 **In scope:** fixed arrays `[N]T` as values, with a constant size, `[?]T`, literals, `zero`, `len`, `==`, printing, loops, changing elements and passing them by reference, arrays inside arrays, structs, slices and lists, `new [N]T{…}`, and the copying conversion `[]T(a)`; reading strings by position; values in strings; `min` and `max`.
 
-**Not in scope:** slicing a fixed array, sizes of 0, and `distinct` on arrays, which are errors; `u8"…"` strings (11c); options for values in strings (9c).
+**Not in scope:** slicing a fixed array, sizes of 0, and `distinct` on arrays, which are errors; `u8"…"` strings (11c); options for values in strings (dropped).
 
 **Build order,** one commit each, tests first:
 
@@ -1115,7 +1116,7 @@ something else: rectangle
 a circle with radius 4
 ```
 
-**Not in scope:** `any` and variadic parameters (9c); .NET objects in interfaces, and interfaces that include others (possible future features); interfaces as the keys of maps.
+**Not in scope:** `any`, variadic parameters, .NET objects in interfaces, and interfaces that include others (possible future features); interfaces as the keys of maps.
 
 **Build order,** one commit each, tests first:
 
@@ -1223,7 +1224,7 @@ broken.txt:2: "wide" isn't a number
 missing.txt can't be read
 ```
 
-**Not in scope:** `defer` (9c); what kind of error a .NET one is, beyond its message; raw bytes and .NET arrays (11c).
+**Not in scope:** `defer` (12); what kind of error a .NET one is, beyond its message; raw bytes and .NET arrays (11c).
 
 **Build order,** one commit each, tests first:
 
@@ -1352,7 +1353,7 @@ Changes to the generated code that would make it faster or smaller without chang
 
 - **The checker records its results in side tables** (decided 2026-12-21). It returns tables mapping each AST node to its type and each name to the declaration it refers to, the way Go's `go/types` does, rather than filling in fields on the nodes, as Odin's compiler does. The `ast` package then stays a plain description of the source and never depends on the checker's type definitions; the checker depends on `ast`, never the reverse. A node the checker hasn't typed, for example after an error, has no entry rather than an empty field. The cost is a table lookup where the emitter needs a type.
 
-- **Decimals switch to exponent form following .NET's rule, not Go's** (decided 2026-12-21, to revisit in milestone 9c). `println` writes values up to about 10¹⁵ in full (`1000000`, `123456789012345`) and only very large or small ones as `1e+20` or `1e-05`; Go already switches at a million (`1e+06`). .NET's rule is more readable for everyday values and needs no extra code. Matching Go exactly needs a formatter of Nido's own, to consider alongside the options for values in strings (`{price:.2}`).
+- **Decimals switch to exponent form following .NET's rule, not Go's** (decided 2026-12-21). `println` writes values up to about 10¹⁵ in full (`1000000`, `123456789012345`) and only very large or small ones as `1e+20` or `1e-05`; Go already switches at a million (`1e+06`). .NET's rule is more readable for everyday values and needs no extra code. Matching Go exactly needs a formatter of Nido's own, and a program that wants a certain form asks `core:text` for it (9c).
 
 ## Open decisions
 
