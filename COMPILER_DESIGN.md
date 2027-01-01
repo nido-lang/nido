@@ -61,7 +61,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 7c | Enums and `.Name`, `switch` (with setups) (see "Milestone 7c: enums and `switch`") | A vending machine that moves between states (done) |
 | 7d | Maps and loops over them, with enums and structs as keys too; maps are values, copied when stored and shared through `new`, as lists are; `or_else` for a missing key (see "Milestone 7d: maps") | Word count (done) |
 | 8a | **.NET bindings: calling .NET** (parts 5 and 6; see "Milestones 8a and 8b: .NET bindings"): `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, static members, constants, .NET enums, procedure groups for overloads, `&` for `ref` and `out`; most of the first binding, `System`, and a test that checks bindings against .NET | The average of numbers typed in (done) |
-| 8b | **.NET bindings: .NET's own objects:** classes, `New` constructors, instance members and properties; the rest of `System` | A number-guessing program |
+| 8b | **.NET bindings: .NET's own objects:** classes, `New` constructors, instance members and properties; the rest of `System` | A number-guessing program (done) |
 | 9a | Interfaces, type switches, `any`, variadic parameters (`..args`), default values and named arguments (`Split(line, limit = 2)`) (revisit when decimals switch to exponent form; see "Decisions"); options for values in strings (`{price:.2}`) | Shapes behind an interface |
 | 9b | Errors as values, `or_return`, `or_else` for errors, `try`, `defer` (Go's rules), `Main :: proc() -> Error`; a small `core:` package for reading and writing files, over a `System.IO` binding, with .NET arrays for bytes, and `u8"…"` strings for raw bytes | A config file parser |
 | 10 | Proc values, closures and procedure groups; passing a proc to .NET as a delegate, wrapped in the crash catch-all, and .NET members in bindings that take one | Sorting with a callback |
@@ -912,7 +912,7 @@ dog: true
 more than once: {"the" = 5, "cat" = 3}
 ```
 
-### Milestones 8a and 8b: .NET bindings (8a done, 8b planned)
+### Milestones 8a and 8b: .NET bindings (done)
 
 Agreed 2026-12-27, ahead of milestones 6 to 7d; the language decisions are in NIDO_DESIGN.md, ".NET bindings" and ".NET interop and CIL mapping". It comes after packages (6), because a binding is a package, and after sequences and enums (7a to 7d), so bindings can use them from the start.
 
@@ -976,7 +976,7 @@ spread 12.32
 
 An example folder can hold an `input.txt`, which its test gives to the program as if it were typed. `ConsoleColor`, constants and most of the overload rules get their own tests.
 
-**Target program for 8b** (`examples/guess/main.nido`): the computer finds a seeded random number by halving the range.
+**Target program for 8b,** now [examples/guess](examples/guess/main.nido) (finished 2027-01-01): the computer finds a seeded random number by halving the range.
 
 ```odin
 import "dotnet:System"
@@ -1005,7 +1005,7 @@ It prints `found 67 in 7 tries`, in green in a terminal; .NET leaves the color o
 
 A seeded `Random` gives the same numbers on every run, so its `expected.txt` stays fixed (`New(42)` then `Next(1, 101)` gives 67 on .NET 10). .NET doesn't promise the same numbers in a later version, so moving to one may change it.
 
-**The first binding, `System`** (`<nido>/dotnet/System/`). `Console`'s properties and `random.nido` come in 8b, and the rest is done:
+**The first binding, `System`** (`<nido>/dotnet/System/`). What it holds:
 
 - `console.nido` (assembly `System.Console`): `Console`, with the `Write` and `WriteLine` groups (`string`, `bool`, `i32`, `i64`, `f64`, and `WriteLine` with no arguments), `ReadLine`, `Clear` and `ResetColor`, and the `ForegroundColor` and `BackgroundColor` properties (`Title` was dropped, since .NET can read it only on Windows); the enum `ConsoleColor`.
 - `math.nido` (`System.Runtime`): `Math`, with `PI` and `E`, the `func`s `Sqrt` and `Floor`, the `Abs`, `Min` and `Max` groups over `i32`, `i64` and `f64`, and the `Round` group (to a whole number, to some digits, and with a `MidpointRounding`); the enum `MidpointRounding`.
@@ -1039,7 +1039,7 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 5. The check of every binding against .NET. It needs a small C# program, only for the compiler's own tests, to ask .NET what it has. Until then each member gets a test that calls it.
 6. The example and the docs
 
-**Build order for 8b** (agreed 2026-12-31), one commit each, tests first:
+**Build order for 8b** (agreed 2026-12-31, all done), one commit each, tests first:
 
 1. Classes: `New`, calling methods, objects inside Nido's own values, `nil`, `==` and printing
 2. Properties: static ones and an object's, `+=`, and `readonly`

@@ -1,0 +1,20 @@
+import "dotnet:System"
+
+Main :: proc()
+	r := System.Random.New(42)
+	secret := r.Next(1, 101)
+
+	low, high, tries := 1, 100, 0
+	for
+		tries += 1
+		guess := (low + high) / 2
+		if guess == secret
+			System.Console.ForegroundColor = .Green
+			println("found", guess, "in", tries, "tries")
+			System.Console.ResetColor()
+			break
+		;
+		if guess < secret do low = guess + 1
+		if guess > secret do high = guess - 1
+	;
+;
