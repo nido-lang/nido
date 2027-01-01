@@ -63,12 +63,12 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 8a | **.NET bindings: calling .NET** (parts 5 and 6; see "Milestones 8a and 8b: .NET bindings"): `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, static members, constants, .NET enums, procedure groups for overloads, `&` for `ref` and `out`; most of the first binding, `System`, and a test that checks bindings against .NET | The average of numbers typed in (done) |
 | 8b | **.NET bindings: .NET's own objects:** classes, `New` constructors, instance members and properties; the rest of `System` | A number-guessing program (done) |
 | 9a | Interfaces, type switches, type checks (`s.(^Circle)`) (see "Milestone 9a: interfaces") | Shapes behind an interface (done) |
-| 9b | Errors as values, `or_return`, `or_else` for errors, `try`, `defer` (Go's rules), `Main :: proc() -> Error`; a small `core:` package for reading and writing files, over a `System.IO` binding, with .NET arrays for bytes, and `u8"…"` strings for raw bytes | A config file parser |
-| 9c | **Nicer calls and text:** default values and named arguments (`Split(line, limit = 2)`), variadic parameters (`..args`), options for values in strings (`{price:.2}`), and whether `any` is needed (revisit when decimals switch to exponent form; see "Decisions") | Settled when the milestone starts |
+| 9b | **Errors** as values: `Error`, `or_return`, `or_else` for errors, .NET calls that give an `Error`, `Main :: proc() -> Error`; a `System.IO` binding for reading and writing text files | A config file parser |
+| 9c | **`defer`** (Go's rules), and **nicer calls and text:** default values and named arguments (`Split(line, limit = 2)`), variadic parameters (`..args`), options for values in strings (`{price:.2}`), and whether `any` is needed (revisit when decimals switch to exponent form; see "Decisions") | Settled when the milestone starts |
 | 10 | Proc values, closures and procedure groups; passing a proc to .NET as a delegate, wrapped in the crash catch-all, and .NET members in bindings that take one | Sorting with a callback |
 | 11a | **Generic procs** (NIDO_DESIGN.md, "Generics"): `proc(items: []$T)`, compiled to .NET's own generic methods; settling how a proc requires `==` or `<` of its `T` | Settled when the milestone starts |
 | 11b | **Generic types** (NIDO_DESIGN.md, "Generics"): structs that take types, such as `Stack($T)`, with methods, compiled to .NET's own generic types; the exact syntax is settled when the milestone starts | Settled when the milestone starts |
-| 11c | **The standard library:** the first `core:` packages beyond files, such as text, number parsing and math, written in Nido, over bindings where they need .NET; which packages and what they hold is settled when the milestone starts | Settled when the milestone starts |
+| 11c | **The standard library:** the first `core:` packages beyond files, such as text, number parsing and math, written in Nido, over bindings where they need .NET; raw bytes, with .NET arrays in bindings and `u8"…"` strings; which packages and what they hold is settled when the milestone starts | Settled when the milestone starts |
 | 11d | **Libraries from GitHub** (NIDO_DESIGN.md, "Libraries"): `github:` imports, a library's own root, `nido.deps`, and `nido get` with its rules for choosing versions | A small game using two libraries that share a third |
 | 12 | **Concurrency** (NIDO_DESIGN.md, "Open questions"): `core:task`, with groups that wait for their tasks, and locks; settling what happens when a task fails, whether a group that is never waited for is an error, and channels | Counting primes with the range split across tasks |
 
@@ -85,7 +85,8 @@ Each milestone adds one usable slice of the language through every stage, and is
 - **Plan review after milestone 7d** (finished 2026-12-31). A small fix comes before milestone 8: a loop with `&` over a list or map is also checked when `break`, `again` or `return` leaves it, so a change can't be lost there. Dropping `&` from loops, as C#'s `foreach` has none, was considered and kept for later: it wouldn't close the gap for `&` parameters and `self` (NIDO_DESIGN.md, "Known weak spots"). Another is `max(.Low, .High)`, which now takes its enum from its surroundings. Numbers still need a written conversion, unlike in C# (NIDO_DESIGN.md, "Procedures and methods"). Milestone 8 was split into 8a, calling .NET with ordinary Nido values, and 8b, .NET's own objects.
 - **Plan review after milestone 8a** (finished 2026-12-31). Every .NET member is a `proc`, except plain arithmetic in the bindings that ship with Nido (NIDO_DESIGN.md, "Procedures and methods"). Letting a `func` call `Int32.TryParse` with its own variable was turned down: its answer depends on the computer's language, and the standard library can read a number in Nido. Milestone 8b keeps only what Nido's own library is likely to use: classes, constructors, methods and properties. Moving it after the generics was considered, and it stays next.
 - **Plan review after milestone 8** (finished 2026-12-31). Milestone 9a was split: interfaces stay, and default values, named arguments, variadic parameters and options for values in strings are 9c, since none of them needs interfaces. Errors (9b) come before those, because an error is an interface and the first thing that really wants nicer calls is the standard library (11c). Interfaces stay implicit, as in Go; .NET objects don't fit them for now. A small fix comes before 9a: a .NET class can have an alias, `Console as System.Console`, as a .NET enum already could.
-- **Milestones 8a and 8b work around one later feature:** a .NET call that throws is a panic until `try` arrives in 9b. `try` belongs to the call, not to the binding, so bindings are complete without it.
+- **Plan review after milestone 9a** (finished 2027-01-01). Milestone 9b keeps errors, and a binding for reading and writing text files, which its config file parser needs. `core:files`, a wrapper that only renamed .NET's calls, was dropped, and `try` with it: a binding gives an `Error` itself. Nido's library holds what Nido does better itself: work on its own lists and maps, text and numbers that a `func` can use and that don't depend on the computer's language. Nothing is wrapped only to rename it. Errors stay values, where C# throws exceptions, but an `Error` can't be dropped silently. `defer` moved to 9c, since reading a whole file leaves nothing open to clean up, and raw bytes, .NET arrays and `u8"…"` strings to the standard library (11c).
+- **Milestones 8a and 8b work around one later feature:** a .NET call that throws is a panic until bindings can give an `Error`, in 9b.
 - **A short metadata experiment came right after milestone 2** (done 2026-12-21): reading .NET's reference assemblies from Odin, through a C# helper like the planned one, to find problems in the riskiest piece while they are cheap to fix. Its code was throwaway; its findings are in "Findings from the metadata experiment".
 
 ### Milestone 2: a first checker (done)
@@ -648,7 +649,7 @@ Agreed and finished 2026-12-28; the program is [examples/cipher](examples/cipher
 
 **In scope:** `rune` values, their arithmetic, comparisons and conversions; `[]T` and `[*]T`, with literals, `make`, `len`, indexing, slicing and copying conversions; lists as values, copied when stored and shared through `new [*]T{…}`, also inside structs; `append` (with `..`), `pop`, `delete` and `clear`; changing elements and passing them by reference; loops over strings, slices and lists, with `&` and positions, and the check for a list whose size changes in its own loop; `==` on lists, and `== zero` on both; printing runes, slices and lists; the rule for slices a `func` made; slices of references (`[]^Player`) and of slices; aliases of slice and list types.
 
-**Not in scope:** fixed arrays, `min`, `max` and distinct slices (7b); `u8"…"` strings (9b); maps (7d); variadic procs (9c); indexing strings (a possible future feature); distinct runes and ranges over runes, which are errors for now.
+**Not in scope:** fixed arrays, `min`, `max` and distinct slices (7b); `u8"…"` strings (11c); maps (7d); variadic procs (9c); indexing strings (a possible future feature); distinct runes and ranges over runes, which are errors for now.
 
 **Build order,** one commit each, tests first:
 
@@ -705,7 +706,7 @@ Agreed and finished 2026-12-28; the program is [examples/tictactoe](examples/tic
 
 **In scope:** fixed arrays `[N]T` as values, with a constant size, `[?]T`, literals, `zero`, `len`, `==`, printing, loops, changing elements and passing them by reference, arrays inside arrays, structs, slices and lists, `new [N]T{…}`, and the copying conversion `[]T(a)`; reading strings by position; values in strings; `min` and `max`.
 
-**Not in scope:** slicing a fixed array, sizes of 0, and `distinct` on arrays, which are errors; `u8"…"` strings (9b); options for values in strings (9c).
+**Not in scope:** slicing a fixed array, sizes of 0, and `distinct` on arrays, which are errors; `u8"…"` strings (11c); options for values in strings (9c).
 
 **Build order,** one commit each, tests first:
 
@@ -1020,9 +1021,9 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 
 **In scope for 8b:** values of .NET classes, always as `^T`; instance members; constructors with `new`; properties, static ones too, with `readonly`; and the test and the errors for all of these.
 
-**Left out of 8b** (2026-12-31, in the plan review after milestone 8a): what Nido itself won't use. Bindings are a foundation to build on, not meant to be complete. .NET arrays wait for 9b, whose file package can read and write bytes; .NET structs and bindings that import each other wait until something needs them. `String.Join` is gone from the binding, since joining strings belongs in Nido's own library.
+**Left out of 8b** (2026-12-31, in the plan review after milestone 8a): what Nido itself won't use. Bindings are a foundation to build on, not meant to be complete. .NET arrays wait for 11c, where raw bytes are; .NET structs and bindings that import each other wait until something needs them. `String.Join` is gone from the binding, since joining strings belongs in Nido's own library.
 
-**Not in scope:** `try` (9b); procedure groups in ordinary code (10); base classes, generics, indexers and `in` parameters (possible future features).
+**Not in scope:** .NET exceptions as errors (9b); procedure groups in ordinary code (10); base classes, generics, indexers and `in` parameters (possible future features).
 
 **Tested by hand** (2026-12-27, with ilasm and .NET 10):
 
@@ -1030,7 +1031,7 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 - An inherited method can be called through the derived class (`StringWriter::WriteLine`, declared on `TextWriter`), so a binding can list inherited members without naming the base class.
 - A member that doesn't exist still assembles, and fails only when the code calling it runs (`MissingMethodException`). That is why the bindings need a test of their own.
 
-**To settle in 9b, with .NET arrays:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array, NIDO_DESIGN.md "Slices and lists"). How strings inside an array lose their hidden `null`s belongs there too.
+**To settle in 11c, with .NET arrays:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array, NIDO_DESIGN.md "Slices and lists"). How strings inside an array lose their hidden `null`s belongs there too.
 
 **Build order for 8a** (agreed 2026-12-31, all done), one commit each, tests first:
 

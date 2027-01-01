@@ -220,9 +220,9 @@ Binary operators, from lowest to highest precedence. Operators on the same row a
 | 5 | `+` `-` `\|` `~` | `~` is xor here |
 | 6 | `*` `/` `%` `<<` `>>` `&` `&~` | |
 
-**Unary prefix operators** bind tighter than any binary operator: `-` `+` `!` `~` (bitwise not) and `&` (address-of). `try` is also a prefix, and its operand must be a call to a .NET method.
+**Unary prefix operators** bind tighter than any binary operator: `-` `+` `!` `~` (bitwise not) and `&` (address-of).
 
-**`or_else`** binds tighter than all of these, so its left side is just the map read or the call before it, or a `try` and its call: `counts[word] or_else 0 + 1` is `(counts[word] or_else 0) + 1`. Its right side is one value, which can have a prefix (`or_else -1`); a calculation there needs brackets. It is right-associative: `a[k] or_else b[k] or_else 0` tries `a`, then `b`. (Agreed 2026-12-31; it was to bind more loosely than `||`.)
+**`or_else`** binds tighter than all of these, so its left side is just the map read or the call before it: `counts[word] or_else 0 + 1` is `(counts[word] or_else 0) + 1`. Its right side is one value, which can have a prefix (`or_else -1`); a calculation there needs brackets. It is right-associative: `a[k] or_else b[k] or_else 0` tries `a`, then `b`. (Agreed 2026-12-31; it was to bind more loosely than `||`.)
 
 **Postfix forms** bind tightest of all and apply left to right:
 
@@ -415,8 +415,8 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 9b, errors:** `or_return`, `or_else` after a call, `try` and `defer`, and `u8"…"` strings.
-- **Milestone 9c, nicer calls and text:** variadic parameters (`..args`), default values (`limit: int = 0`), named arguments (`limit = 2`) and options for values in strings (`{price:.2}`).
+- **Milestone 9b, errors:** `or_return`, and `or_else` after a call.
+- **Milestone 9c, `defer`, and nicer calls and text:** `defer`, variadic parameters (`..args`), default values (`limit: int = 0`), named arguments (`limit = 2`) and options for values in strings (`{price:.2}`).
 - **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures, procedure groups (`proc{A, B}`) in ordinary code.
 - **Milestone 11a, generic procs:** `$T` in a parameter's type, and `where` before the body.
 - **Milestone 11b, generic types:** type parameters after `struct`, and types with arguments (`Stack(string)`).
