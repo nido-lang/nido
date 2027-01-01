@@ -1,0 +1,3 @@
+Config{name = "Castle", width = 80, height = 25}
+broken.txt:2: "wide" isn't a number
+missing.txt can't be read

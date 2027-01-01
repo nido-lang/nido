@@ -2037,7 +2037,7 @@ check_example :: proc(t: ^testing.T, name, path: string) {
 	}
 	expected := without_carriage_returns(string(expected_data))
 
-	// Copy the example's .nido files to a temp folder of the same name (the
+	// Copy the example's files to a temp folder of the same name (the
 	// program's name comes from the folder), so building writes nothing into
 	// examples/.
 	parent, temp_err := os.make_directory_temp("", "nido-example-*", context.temp_allocator)
@@ -2056,9 +2056,10 @@ check_example :: proc(t: ^testing.T, name, path: string) {
 		return
 	}
 
+	// It runs in its own folder, where it finds the text files it reads.
 	input, _ := os.open(strings.concatenate({path, "/input.txt"}, context.temp_allocator)) // nil if there is none
 	defer if input != nil do os.close(input)
-	state, stdout, stderr, run_err := os.process_exec({command = {"dotnet", result.dll_path}, stdin = input}, context.temp_allocator)
+	state, stdout, stderr, run_err := os.process_exec({command = {"dotnet", result.dll_path}, stdin = input, working_dir = dir}, context.temp_allocator)
 	if run_err != nil {
 		log.warnf("skipped running example %s: dotnet could not be started: %v", name, run_err)
 		return
@@ -2068,7 +2069,7 @@ check_example :: proc(t: ^testing.T, name, path: string) {
 	testing.expectf(t, got == expected, "example %s: output differs\n--- got ---\n%s--- want ---\n%s", name, got, expected)
 }
 
-// copy_sources copies a folder's .nido files, and those of the folders in it,
+// copy_sources copies a folder's .nido and .txt files, and those of the folders in it,
 // into a new folder `to`.
 copy_sources :: proc(t: ^testing.T, from, to: string) {
 	testing.expect(t, os.make_directory(to) == nil, "make example dir")
@@ -2077,7 +2078,7 @@ copy_sources :: proc(t: ^testing.T, from, to: string) {
 		copy_path := strings.concatenate({to, "/", f.name}, context.temp_allocator)
 		if f.type == .Directory {
 			copy_sources(t, f.fullpath, copy_path)
-		} else if f.type == .Regular && strings.has_suffix(f.name, ".nido") {
+		} else if f.type == .Regular && (strings.has_suffix(f.name, ".nido") || strings.has_suffix(f.name, ".txt")) {
 			data, _ := os.read_entire_file(f.fullpath, context.temp_allocator)
 			testing.expect(t, os.write_entire_file(copy_path, data) == nil, "copy example file")
 		}

@@ -1,0 +1,81 @@
+import "dotnet:System.IO"
+
+Config :: struct
+	name: string
+	width, height: int
+;
+
+// A ParseError is an Error that says what is wrong in a config file, and where.
+ParseError :: struct
+	line: int
+	problem: string
+;
+
+ParseError.Message :: func -> string => $"line {self.line}: {self.problem}"
+
+load :: proc(path: string) -> (Config, Error)
+	text := IO.File.ReadAllText(path) or_return
+	return parse(text)
+;
+
+// parse reads lines such as `width = 80`. Empty lines are skipped.
+parse :: func(text: string) -> (Config, Error)
+	config: Config
+	for line, i in lines(text)
+		if line == "" do again
+		key, value := cut(line, '=')
+		switch key
+		case "name"   do config.name = value
+		case "width"  do config.width = parse_int(value, i + 1) or_return
+		case "height" do config.height = parse_int(value, i + 1) or_return
+		case else     do return config, ParseError{i + 1, $"there is no setting \"{key}\""}
+		;
+	;
+	return config, nil
+;
+
+// parse_int reads a whole number. `line` is for the error.
+parse_int :: func(text: string, line: int) -> (int, Error)
+	n := 0
+	for r in text
+		if r < '0' || r > '9' do return 0, ParseError{line, $"\"{text}\" isn't a number"}
+		n = n * 10 + (r - '0')
+	;
+	return n, nil
+;
+
+lines :: func(text: string) -> [*]string
+	all: [*]string
+	start := 0
+	for r, i in text
+		if r != '\n' do again
+		append(&all, text[start:i])
+		start = i + 1
+	;
+	append(&all, text[start:])
+	return all
+;
+
+// cut splits a line at the first `at`, and takes the spaces off both halves.
+cut :: func(line: string, at: rune) -> (before, after: string)
+	for r, i in line do if r == at do return trim(line[:i]), trim(line[i + 1:])
+	return trim(line), ""
+;
+
+trim :: func(text: string) -> string
+	start, end := 0, len(text)
+	for start < end && text[start]   == ' ' do start += 1
+	for end > start && text[end - 1] == ' ' do end -= 1
+	return text[start:end]
+;
+
+Main :: proc()
+	for path in []string{"config.txt", "broken.txt", "missing.txt"}
+		config, err := load(path)
+		switch e in err
+		case nil        do println(config)
+		case ParseError do println($"{path}:{e.line}: {e.problem}")
+		case else       do println(path, "can't be read")
+		;
+	;
+;

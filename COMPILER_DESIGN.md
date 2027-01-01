@@ -63,7 +63,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 8a | **.NET bindings: calling .NET** (parts 5 and 6; see "Milestones 8a and 8b: .NET bindings"): `dotnet:` imports of the bindings that ship with Nido; `foreign` blocks, static members, constants, .NET enums, procedure groups for overloads, `&` for `ref` and `out`; most of the first binding, `System`, and a test that checks bindings against .NET | The average of numbers typed in (done) |
 | 8b | **.NET bindings: .NET's own objects:** classes, `New` constructors, instance members and properties; the rest of `System` | A number-guessing program (done) |
 | 9a | Interfaces, type switches, type checks (`s.(^Circle)`) (see "Milestone 9a: interfaces") | Shapes behind an interface (done) |
-| 9b | **Errors** as values: `Error`, `or_return`, `or_else` for errors, .NET calls that give an `Error`; a `System.IO` binding for reading and writing text files | A config file parser (see "Milestone 9b: errors") |
+| 9b | **Errors** as values: `Error`, `or_return`, `or_else` for a second `bool`, .NET calls that give an `Error`; a `System.IO` binding for reading and writing text files | A config file parser (see "Milestone 9b: errors") (done) |
 | 9c | **`defer`** (Go's rules), and **nicer calls and text:** default values and named arguments (`Split(line, limit = 2)`), variadic parameters (`..args`), options for values in strings (`{price:.2}`), and whether `any` is needed (revisit when decimals switch to exponent form; see "Decisions") | Settled when the milestone starts |
 | 10 | Proc values, closures and procedure groups; passing a proc to .NET as a delegate, wrapped in the crash catch-all, and .NET members in bindings that take one | Sorting with a callback |
 | 11a | **Generic procs** (NIDO_DESIGN.md, "Generics"): `proc(items: []$T)`, compiled to .NET's own generic methods; settling how a proc requires `==` or `<` of its `T` | Settled when the milestone starts |
@@ -86,7 +86,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 - **Plan review after milestone 8a** (finished 2026-12-31). Every .NET member is a `proc`, except plain arithmetic in the bindings that ship with Nido (NIDO_DESIGN.md, "Procedures and methods"). Letting a `func` call `Int32.TryParse` with its own variable was turned down: its answer depends on the computer's language, and the standard library can read a number in Nido. Milestone 8b keeps only what Nido's own library is likely to use: classes, constructors, methods and properties. Moving it after the generics was considered, and it stays next.
 - **Plan review after milestone 8** (finished 2026-12-31). Milestone 9a was split: interfaces stay, and default values, named arguments, variadic parameters and options for values in strings are 9c, since none of them needs interfaces. Errors (9b) come before those, because an error is an interface and the first thing that really wants nicer calls is the standard library (11c). Interfaces stay implicit, as in Go; .NET objects don't fit them for now. A small fix comes before 9a: a .NET class can have an alias, `Console as System.Console`, as a .NET enum already could.
 - **Plan review after milestone 9a** (finished 2027-01-01). Milestone 9b keeps errors, and a binding for reading and writing text files, which its config file parser needs. `core:files`, a wrapper that only renamed .NET's calls, was dropped, and `try` with it: a binding gives an `Error` itself. Nido's library holds what Nido does better itself: work on its own lists and maps, text and numbers that a `func` can use and that don't depend on the computer's language. Nothing is wrapped only to rename it. Errors stay values, where C# throws exceptions, but an `Error` can't be dropped silently. While designing 9b, one fix came before it: a reference takes only `nil`, never `zero`. `defer` moved to 9c, since reading a whole file leaves nothing open to clean up, and raw bytes, .NET arrays and `u8"…"` strings to the standard library (11c).
-- **Milestones 8a and 8b work around one later feature:** a .NET call that throws is a panic until bindings can give an `Error`, in 9b.
+- **Milestones 8a and 8b work around one later feature:** a .NET call that throws was a panic until bindings could give an `Error`, in 9b.
 - **A short metadata experiment came right after milestone 2** (done 2026-12-21): reading .NET's reference assemblies from Odin, through a C# helper like the planned one, to find problems in the riskiest piece while they are cheap to fix. Its code was throwaway; its findings are in "Findings from the metadata experiment".
 
 ### Milestone 2: a first checker (done)
@@ -1125,11 +1125,11 @@ a circle with radius 4
 4. More than one package: private methods, and going from one interface to another
 5. The example and the docs
 
-### Milestone 9b: errors (planned)
+### Milestone 9b: errors (done)
 
-Agreed 2027-01-01; the language decisions are in NIDO_DESIGN.md, "Error handling".
+Agreed and finished 2027-01-01; the program is [examples/config](examples/config/main.nido). The language decisions are in NIDO_DESIGN.md, "Error handling".
 
-**Target program** (`examples/config/main.nido`), which reads three config files: a good one, one with a mistake, and one that doesn't exist.
+**Target program,** now `examples/config`, which reads three config files: a good one, one with a mistake, and one that doesn't exist.
 
 ```odin
 import "dotnet:System.IO"
@@ -1144,6 +1144,7 @@ ParseError :: struct
 	line: int
 	problem: string
 ;
+
 ParseError.Message :: func -> string => $"line {self.line}: {self.problem}"
 
 load :: proc(path: string) -> (Config, Error)
@@ -1158,10 +1159,10 @@ parse :: func(text: string) -> (Config, Error)
 		if line == "" do again
 		key, value := cut(line, '=')
 		switch key
-		case "name" do config.name = value
-		case "width" do config.width = parse_int(value, i + 1) or_return
+		case "name"   do config.name = value
+		case "width"  do config.width = parse_int(value, i + 1) or_return
 		case "height" do config.height = parse_int(value, i + 1) or_return
-		case else do return config, ParseError{i + 1, $"there is no setting \"{key}\""}
+		case else     do return config, ParseError{i + 1, $"there is no setting \"{key}\""}
 		;
 	;
 	return config, nil
@@ -1197,7 +1198,7 @@ cut :: func(line: string, at: rune) -> (before, after: string)
 
 trim :: func(text: string) -> string
 	start, end := 0, len(text)
-	for start < end && text[start] == ' ' do start += 1
+	for start < end && text[start]   == ' ' do start += 1
 	for end > start && text[end - 1] == ' ' do end -= 1
 	return text[start:end]
 ;
@@ -1206,15 +1207,15 @@ Main :: proc()
 	for path in []string{"config.txt", "broken.txt", "missing.txt"}
 		config, err := load(path)
 		switch e in err
-		case nil do println(config)
+		case nil        do println(config)
 		case ParseError do println($"{path}:{e.line}: {e.problem}")
-		case else do println(path, "can't be read")
+		case else       do println(path, "can't be read")
 		;
 	;
 ;
 ```
 
-Beside it is `config.txt`, with the lines `name = Castle`, `width = 80`, an empty one and `height = 25`, and `broken.txt`, with `name = Cave` and `width = wide`. It looks for them in the folder it is run from, and its test runs it in its own. It must print:
+Beside it is `config.txt`, with the lines `name = Castle`, `width = 80`, an empty one and `height = 25`, and `broken.txt`, with `name = Cave` and `width = wide`. It looks for them in the folder it is run from, so the tests run every example in its own. It must print:
 
 ```
 Config{name = "Castle", width = 80, height = 25}
