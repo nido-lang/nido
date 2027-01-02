@@ -257,10 +257,11 @@ NIDO_ROOT :: #directory + "/../.."
 
 // run_files does the same for a program of several files. `input` is what is
 // typed in. With `own_bindings`, the program's `dotnet/` folder is used in place of
-// the one that ships with Nido.
+// the one that ships with Nido. A skip is logged at `loc`, in the test itself,
+// because test.sh counts the skipped tests by the names in those messages.
 run_files :: proc(t: ^testing.T, files: []File, input := "", own_bindings := false, loc := #caller_location) -> (stdout, stderr: string, exit_code: int, ok: bool) {
 	if _, found, _ := assembler.find_ilasm(context.temp_allocator); !found {
-		log.warn("skipped: Microsoft's ilasm was not found")
+		log.warn("skipped: Microsoft's ilasm was not found", location = loc)
 		return
 	}
 	dir, parent := make_project(t, "prog", files)
@@ -285,7 +286,7 @@ run_files :: proc(t: ^testing.T, files: []File, input := "", own_bindings := fal
 	defer if stdin != nil do os.close(stdin)
 	state, out, err_out, err := os.process_exec({command = {"dotnet", result.dll_path}, stdin = stdin}, context.temp_allocator)
 	if err != nil {
-		log.warnf("skipped running: dotnet could not be started: %v", err)
+		log.warnf("skipped running: dotnet could not be started: %v", err, location = loc)
 		return
 	}
 	return string(out), string(err_out), state.exit_code, true

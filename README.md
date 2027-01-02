@@ -83,10 +83,11 @@ Errors are printed as `file:line:column: error: message`, and warnings, which do
 ```sh
 ./test.sh                 # every test suite
 ./test.sh lexer parser    # only these packages
+./test.sh --allow-skips   # pass even if tests were skipped
 ```
 
 One test compares the .NET bindings in `dotnet/` with .NET itself, through a small C# program, so running the `driver` tests needs the SDK.
 
-It prints one line per package and the full output of any that fails, and exits with 1 if any suite failed. A single suite also runs on its own with `odin test src/<package>`.
+It prints one line per package and the full output of any that fails, then how many tests were skipped, and exits with 1 if any suite failed or any test was skipped. A single suite also runs on its own with `odin test src/<package>`.
 
-The tests that need `ilasm` or `dotnet` skip themselves, with a log message, when the tools aren't installed.
+The tests that need `ilasm` or `dotnet` skip themselves, with a log message, when the tools aren't installed. `--allow-skips` lets `./test.sh` pass without them.
