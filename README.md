@@ -21,6 +21,7 @@ Main :: proc()
 - **[Odin](https://odin-lang.org)**, a recent dev build (developed with `dev-2026-08`), to build the compiler.
 - **The .NET 10 SDK** or runtime, to run compiled programs. On Ubuntu: `sudo apt install dotnet-sdk-10.0`.
 - **Microsoft's `ilasm`**, the IL assembler, version 10. It ships as a NuGet package rather than with the SDK. Mono's older `ilasm` won't do, and Nido skips it if it finds it.
+- **`ilverify`**, version 10.0.15, only to run the compiler's own tests.
 
 ### Getting Microsoft's ilasm
 
@@ -49,6 +50,16 @@ Nido looks for `ilasm` in this order:
 1. The `NIDO_ILASM` environment variable. If it is set, it must name the file: a missing file is an error rather than a reason to look elsewhere.
 2. `ilasm` on your `PATH`, if it is Microsoft's.
 3. The newest version in the NuGet cache (`~/.nuget/packages`, or `NUGET_PACKAGES` if set).
+
+### Getting ilverify
+
+ilverify checks the IL that the compiler writes. The `driver` tests run it on every example and a few more programs:
+
+```sh
+dotnet tool install --global dotnet-ilverify --version 10.0.15
+```
+
+Keep the version: the latest one fails to install on the .NET 10 SDK. The tests look for `ilverify` on your `PATH`, so the folder that `dotnet` installs tools in must be on it: `~/.dotnet/tools`, or `%USERPROFILE%\.dotnet\tools` on Windows.
 
 ## Building the compiler
 
@@ -86,8 +97,8 @@ Errors are printed as `file:line:column: error: message`, and warnings, which do
 ./test.sh --allow-skips   # pass even if tests were skipped
 ```
 
-One test compares the .NET bindings in `dotnet/` with .NET itself, through a small C# program, so running the `driver` tests needs the SDK.
+One test compares the .NET bindings in `dotnet/` with .NET itself, through a small C# program, so running the `driver` tests needs the SDK. Another runs `ilverify` on every example and a few more programs, with the reference assemblies that come with the SDK.
 
 It prints one line per package and the full output of any that fails, then how many tests were skipped, and exits with 1 if any suite failed or any test was skipped. A single suite also runs on its own with `odin test src/<package>`.
 
-The tests that need `ilasm` or `dotnet` skip themselves, with a log message, when the tools aren't installed. `--allow-skips` lets `./test.sh` pass without them.
+The tests that need `ilasm`, `dotnet` or `ilverify` skip themselves, with a log message, when the tools aren't installed. `--allow-skips` lets `./test.sh` pass without them.

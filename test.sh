@@ -75,7 +75,7 @@ if [ -n "$failed" ]; then
 	exit 1
 fi
 if [ "$skipped_total" -gt 0 ] && [ "$allow_skips" = false ]; then
-	echo "failed: tests were skipped (is ilasm or dotnet missing?); --allow-skips accepts that"
+	echo "failed: tests were skipped (is ilasm, dotnet or ilverify missing?); --allow-skips accepts that"
 	exit 1
 fi
 echo "all suites passed"

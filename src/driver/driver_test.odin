@@ -3,8 +3,8 @@ package driver
 // Tests for the driver. Run with: odin test src/driver
 //
 // Most tests build small project folders in the system's temp directory.
-// The end-to-end tests skip themselves (with a log message) when ilasm or
-// dotnet can't be found.
+// The end-to-end tests skip themselves (with a log message) when ilasm,
+// dotnet or ilverify can't be found.
 
 import "core:fmt"
 import "core:log"
@@ -2011,6 +2011,9 @@ a_crash_while_setting_up_globals_is_a_panic :: proc(t: ^testing.T) {
 // quietly stop working as the compiler changes. Adding an example needs no
 // test code: just a folder with its .nido file and expected.txt. An input.txt, if
 // there is one, is given to the program as if it were typed.
+//
+// ilverify also checks each example's .dll against the rules of IL, which .NET
+// doesn't do when it runs a program.
 
 EXAMPLES_DIR :: #directory + "/../../examples"
 
@@ -2045,29 +2048,20 @@ check_example :: proc(t: ^testing.T, name, path: string) {
 	}
 	expected := without_carriage_returns(string(expected_data))
 
-	// Copy the example's files to a temp folder of the same name (the
-	// program's name comes from the folder), so building writes nothing into
-	// examples/.
 	parent, temp_err := os.make_directory_temp("", "nido-example-*", context.temp_allocator)
 	if !testing.expectf(t, temp_err == nil, "example %s: temp dir: %v", name, temp_err) {
 		return
 	}
 	defer os.remove_all(parent)
-	dir := strings.concatenate({parent, "/", name}, context.temp_allocator)
-	copy_sources(t, path, dir)
-
-	result := build(dir, context.temp_allocator, NIDO_ROOT)
-	for d in result.diagnostics {
-		testing.expectf(t, false, "example %s: %s", name, format_diagnostic(d, context.temp_allocator))
-	}
-	if len(result.diagnostics) > 0 {
+	dir, dll_path, ok := build_example(t, name, path, parent)
+	if !ok {
 		return
 	}
 
 	// It runs in its own folder, where it finds the text files it reads.
 	input, _ := os.open(strings.concatenate({path, "/input.txt"}, context.temp_allocator)) // nil if there is none
 	defer if input != nil do os.close(input)
-	state, stdout, stderr, run_err := os.process_exec({command = {"dotnet", result.dll_path}, stdin = input, working_dir = dir}, context.temp_allocator)
+	state, stdout, stderr, run_err := os.process_exec({command = {"dotnet", dll_path}, stdin = input, working_dir = dir}, context.temp_allocator)
 	if run_err != nil {
 		log.warnf("skipped running example %s: dotnet could not be started: %v", name, run_err)
 		return
@@ -2075,6 +2069,20 @@ check_example :: proc(t: ^testing.T, name, path: string) {
 	testing.expectf(t, state.exit_code == 0, "example %s: exit code %d, stderr: %s", name, state.exit_code, string(stderr))
 	got := without_carriage_returns(string(stdout))
 	testing.expectf(t, got == expected, "example %s: output differs\n--- got ---\n%s--- want ---\n%s", name, got, expected)
+}
+
+// build_example copies an example's files to a folder of the same name in
+// `parent` (the program's name comes from the folder), so building writes
+// nothing into examples/, and builds it there.
+build_example :: proc(t: ^testing.T, name, path, parent: string) -> (dir, dll_path: string, ok: bool) {
+	dir = strings.concatenate({parent, "/", name}, context.temp_allocator)
+	copy_sources(t, path, dir)
+
+	result := build(dir, context.temp_allocator, NIDO_ROOT)
+	for d in result.diagnostics {
+		testing.expectf(t, false, "example %s: %s", name, format_diagnostic(d, context.temp_allocator))
+	}
+	return dir, result.dll_path, len(result.diagnostics) == 0
 }
 
 // copy_sources copies a folder's .nido and .txt files, and those of the folders in it,
@@ -2098,6 +2106,186 @@ copy_sources :: proc(t: ^testing.T, from, to: string) {
 without_carriage_returns :: proc(s: string) -> string {
 	out, _ := strings.remove_all(s, "\r", context.temp_allocator)
 	return out
+}
+
+// VERIFIED are programs for ilverify that reach what no example does. The first two
+// are mistakes the emitter made: both used an address in a way IL's rules forbid.
+VERIFIED := [?]File{
+	{"store-through-reference", `P :: struct
+	X, Y: int
+;
+Main :: proc()
+	p := new P{1, 2}
+	p^ = P{3, 4}
+	println(p^)
+;
+`},
+	{"lend-reference", `P :: struct
+	X, Y: int
+;
+Reset :: proc(p: &P)
+	p = P{9, 9}
+;
+Bump :: proc(n: &int)
+	n += 1
+;
+Main :: proc()
+	p := new P{1, 2}
+	Reset(p)
+	Bump(&p.Y)
+	println(p^)
+;
+`},
+	// Messages with a `u64`, fields that hold the struct they are in, and shared
+	// values.
+	{"other-addresses", `Color :: enum
+	Red
+	Green
+;
+Node :: struct
+	n:    int
+	kids: []Node
+	more: [*]Node
+	pair: [2][]Node
+;
+Main :: proc()
+	i: u64 = 1
+	println(Color(i), "abc"[i], "abc"[i:])
+	node: Node
+	node.kids = {{n = 1}}
+	node.more = {{n = 2}}
+	node.pair = {node.kids, node.kids}
+	println(node)
+	m := new map[string]int{"a" = 1}
+	m["b"] = 2
+	a := new [3]int{1, 2, 3}
+	a[i] += 1
+	l := new [*]int{1}
+	append(l, 2)
+	println(m^, a^, l^)
+;
+`},
+}
+
+@(test)
+examples_pass_ilverify :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	if _, found, _ := assembler.find_ilasm(context.temp_allocator); !found {
+		log.warn("skipped: Microsoft's ilasm was not found")
+		return
+	}
+	if _, _, _, err := os.process_exec({command = {"ilverify", "--version"}}, context.temp_allocator); err != nil {
+		log.warnf("skipped: ilverify could not be started: %v", err)
+		return
+	}
+	_, sdks, _, sdks_err := os.process_exec({command = {"dotnet", "--list-sdks"}}, context.temp_allocator)
+	if sdks_err != nil {
+		log.warnf("skipped: dotnet could not be started: %v", sdks_err)
+		return
+	}
+	references, found := reference_assemblies(string(sdks))
+	if !testing.expectf(t, found, "can't find the reference assemblies of the .NET 10 SDK: looked in `%s`, and `dotnet --list-sdks` printed:\n%s", references, string(sdks)) {
+		return
+	}
+
+	parent, temp_err := os.make_directory_temp("", "nido-ilverify-*", context.temp_allocator)
+	if !testing.expectf(t, temp_err == nil, "temp dir: %v", temp_err) {
+		return
+	}
+	defer os.remove_all(parent)
+	entries, err := os.read_all_directory_by_path(EXAMPLES_DIR, context.temp_allocator)
+	if !testing.expectf(t, err == nil, "can't read %s: %v", EXAMPLES_DIR, err) {
+		return
+	}
+	command := make([dynamic]string, context.temp_allocator)
+	append(&command, "ilverify")
+	for entry in entries {
+		if entry.type != .Directory {
+			continue
+		}
+		if _, dll_path, ok := build_example(t, entry.name, entry.fullpath, parent); ok {
+			append(&command, dll_path)
+		}
+	}
+	if !testing.expect(t, len(command) > 1, "want at least one example") {
+		return
+	}
+	for program in VERIFIED {
+		dir := strings.concatenate({parent, "/", program.name}, context.temp_allocator)
+		testing.expect(t, os.make_directory(dir) == nil, "make program dir")
+		testing.expect(t, os.write_entire_file(strings.concatenate({dir, "/main.nido"}, context.temp_allocator), program.text) == nil, "write file")
+		result := build(dir, context.temp_allocator, NIDO_ROOT)
+		for d in result.diagnostics {
+			testing.expectf(t, false, "%s: %s", program.name, format_diagnostic(d, context.temp_allocator))
+		}
+		if len(result.diagnostics) == 0 {
+			append(&command, result.dll_path)
+		}
+	}
+
+	// ilverify expands the `*` itself, so this needs no shell.
+	append(&command, "--system-module", "System.Runtime", "--reference", strings.concatenate({references, "/*.dll"}, context.temp_allocator))
+	state, stdout, stderr, run_err := os.process_exec({command = command[:]}, context.temp_allocator)
+	if !testing.expectf(t, run_err == nil, "ilverify could not be started: %v", run_err) {
+		return
+	}
+	testing.expectf(t, state.exit_code == 0, "ilverify: exit code %d\n%s%s", state.exit_code, string(stdout), string(stderr))
+}
+
+// reference_assemblies finds the folder with .NET 10's reference assemblies, which
+// come with the SDK, from what `dotnet --list-sdks` prints. If it isn't there,
+// `folder` is where it looked, or "" if there is no .NET 10 SDK.
+reference_assemblies :: proc(sdks: string) -> (folder: string, ok: bool) {
+	root := dotnet_folder(sdks) or_return
+	packs := strings.concatenate({root, "/packs/Microsoft.NETCore.App.Ref"}, context.temp_allocator)
+	entries, err := os.read_all_directory_by_path(packs, context.temp_allocator)
+	if err != nil {
+		return packs, false
+	}
+	versions := make([dynamic]string, context.temp_allocator)
+	for entry in entries {
+		if strings.has_prefix(entry.name, "10.") {
+			append(&versions, entry.name)
+		}
+	}
+	version, found := assembler.newest_version(versions[:])
+	if !found {
+		return packs, false
+	}
+	folder = strings.concatenate({packs, "/", version, "/ref/net10.0"}, context.temp_allocator)
+	return folder, os.exists(folder)
+}
+
+// dotnet_folder finds the folder .NET is installed in from what
+// `dotnet --list-sdks` prints: a line such as `10.0.116 [/usr/lib/dotnet/sdk]`
+// for each SDK. Only a .NET 10 one counts.
+dotnet_folder :: proc(sdks: string) -> (folder: string, ok: bool) {
+	rest := sdks
+	for line in strings.split_lines_iterator(&rest) {
+		open := strings.index(line, " [")
+		if !strings.has_prefix(line, "10.") || open < 0 || !strings.has_suffix(line, "]") {
+			continue
+		}
+		sdk := line[open + 2:len(line) - 1]
+		if slash := strings.last_index_any(sdk, "/\\"); slash >= 0 {
+			return sdk[:slash], true
+		}
+	}
+	return "", false
+}
+
+@(test)
+dotnet_folder_from_the_list_of_sdks :: proc(t: ^testing.T) {
+	for one in ([][2]string{
+		{"10.0.116 [/usr/lib/dotnet/sdk]\n", "/usr/lib/dotnet"},
+		{"9.0.100 [/opt/old/sdk]\n10.0.116 [/home/sam/my tools/dotnet/sdk]\n", "/home/sam/my tools/dotnet"},
+		{"9.0.308 [C:\\old\\sdk]\r\n10.0.101 [C:\\Program Files\\dotnet\\sdk]\r\n", "C:\\Program Files\\dotnet"},
+		{"9.0.100 [/usr/lib/dotnet/sdk]\n", ""},
+		{"", ""},
+	}) {
+		folder, ok := dotnet_folder(one[0])
+		testing.expectf(t, folder == one[1] && ok == (one[1] != ""), "%q: got %q, %v", one[0], folder, ok)
+	}
 }
 
 @(test)
