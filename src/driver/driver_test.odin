@@ -3239,6 +3239,9 @@ slice_panics :: proc(t: ^testing.T) {
 		{"s := \"abc\"\n\ti := 3\n\tprintln(s[i])", "expected an index from 0 to 2, got 3"},
 		{"s := \"abc\"\n\ti := -1\n\tprintln(s[i])", "expected an index from 0 to 2, got -1"},
 		{"s := \"abc\"\n\ti: u64 = 18000000000000000000\n\tprintln(s[i])", "expected an index from 0 to 2, got 18000000000000000000"},
+		{"s := \"abc\"\n\ti: u64 = 18446744073709551615\n\tprintln(s[i])", "expected an index from 0 to 2, got 18446744073709551615"},
+		{"s := \"abc\"\n\ti: i64 = -4294967296\n\tprintln(s[i:])", "expected a start from 0 to 3, got -4294967296"},
+		{"s := []int{1, 2}\n\ti: u64 = 18446744073709551615\n\t_ = s[:i]", "expected an end from 0 to 2, got 18446744073709551615"},
 		{"s: string\n\tprintln(s[0])", "got index 0, but the string is empty"},
 		{"s := \"abc\"\n\ti := 4\n\tprintln(s[:i])", "expected an end from 0 to 3, got 4"},
 		{"s := \"abc\"\n\ti := 4\n\tprintln(s[i:])", "expected a start from 0 to 3, got 4"},
@@ -3257,7 +3260,9 @@ slice_panics :: proc(t: ^testing.T) {
 	}) {
 		_, stderr, code, ok := run_program(t, strings.concatenate({"Main :: proc()\n\t", c.body, "\n;\nColor :: enum\n\tRed\n\tGreen\n\tBlue\n;\nCode :: enum\n\tNone\n\tBad = -1\n;\nBig :: enum u64\n\tZero\n\tMost = 18446744073709551615\n;\n"}, context.temp_allocator))
 		if ok {
-			testing.expectf(t, code != 0 && strings.contains(stderr, c.message), "exit code %d\nwant: %s\ngot: %s", code, c.message, stderr)
+			// A message of Nido's own is all there is after the error's type.
+			want := c.message if c.message == "NullReferenceException" else strings.concatenate({"Exception: ", c.message, "\n"}, context.temp_allocator)
+			testing.expectf(t, code != 0 && strings.contains(without_carriage_returns(stderr), want), "exit code %d\nwant: %s\ngot: %s", code, want, stderr)
 		}
 	}
 }

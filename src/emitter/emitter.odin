@@ -660,7 +660,7 @@ write_to_enum :: proc(e: ^Emitter, t: ^checker.Type) {
 	}
 	fmt.sbprintf(b, "    ldstr %s\n    ldarg.1\n    brtrue UNSIGNED\n", il_string_literal(fmt.aprintf("`%s` has no value that is ", printed_name(e, t), allocator = e.allocator), e.allocator))
 	strings.write_string(b, "    ldarga 0\n    " + INVARIANT + "\n    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)\n    br FAIL\n")
-	strings.write_string(b, "  UNSIGNED:\n    ldarga 0\n    " + INVARIANT + "\n    call instance string [System.Runtime]System.UInt64::ToString(class [System.Runtime]System.IFormatProvider)\n")
+	strings.write_string(b, "  UNSIGNED:\n    ldarg.0\n    " + INVARIANT + "\n    " + WRITE_U64 + "\n")
 	strings.write_string(b, "  FAIL:\n    call string [System.Runtime]System.String::Concat(string, string)\n    newobj instance void [System.Runtime]System.OverflowException::.ctor(string)\n    throw\n")
 	conv := "conv.i4"
 	#partial switch t.elem.kind {
@@ -881,6 +881,11 @@ INVARIANT :: "call class [System.Runtime]System.Globalization.CultureInfo [Syste
 // UNSAFE is .NET's class for working with addresses in ways that can't be verified.
 // ilverify accepts every call to it, so each use says why it is safe.
 UNSAFE :: "[System.Runtime]System.Runtime.CompilerServices.Unsafe"
+
+// WRITE_U64 writes the bits of an `int64` as the `u64` they were, in the culture on top
+// of the stack. It takes the value, since IL's `UInt64.ToString` needs the address
+// of a `uint64`.
+WRITE_U64 :: "call string [System.Runtime]System.Convert::ToString(uint64, class [System.Runtime]System.IFormatProvider)"
 
 // RUNE is the .NET type of a `rune`. NEW_RUNE makes one from its number,
 // which must already be known to be a real character.
@@ -4049,9 +4054,9 @@ SLICE :: `.class private sequential ansi sealed beforefieldinit '__Slice'<T>
     call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)
     br L1
   L0:
-    ldarga 2
+    ldarg.2
     call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()
-    call instance string [System.Runtime]System.UInt64::ToString(class [System.Runtime]System.IFormatProvider)
+    ` + WRITE_U64 + `
   L1:
     call string [System.Runtime]System.String::Concat(string, string, string, string)
     newobj instance void [System.Runtime]System.IndexOutOfRangeException::.ctor(string)
@@ -6442,9 +6447,9 @@ write_helper :: proc(e: ^Emitter, h: Helper) {
 		// in the message.
 		LENGTH_64 :: "    ldarg.0\n    callvirt instance int32 [System.Runtime]System.String::get_Length()\n    conv.i8\n"
 		strings.write_string(b, "  .method assembly static " + RUNE + " '__char_at'(string s, int64 i, int32 is_u64) cil managed\n  {\n    .maxstack 8\n    .locals init (" + RUNE + ")\n")
-		strings.write_string(b, "    ldarg.1\n" + LENGTH_64 + "    blt.un L2\n    ldarga 1\n    " + INVARIANT + "\n    ldarg.2\n    brtrue L0\n")
-		strings.write_string(b, "    call instance string [System.Runtime]System.Int64::ToString(class [System.Runtime]System.IFormatProvider)\n    br L1\n")
-		strings.write_string(b, "  L0:\n    call instance string [System.Runtime]System.UInt64::ToString(class [System.Runtime]System.IFormatProvider)\n")
+		strings.write_string(b, "    ldarg.1\n" + LENGTH_64 + "    blt.un L2\n    ldarg.1\n    " + INVARIANT + "\n    ldarg.2\n    brtrue L0\n")
+		strings.write_string(b, "    call string [System.Runtime]System.Convert::ToString(int64, class [System.Runtime]System.IFormatProvider)\n    br L1\n")
+		strings.write_string(b, "  L0:\n    " + WRITE_U64 + "\n")
 		strings.write_string(b, "  L1:\n" + LENGTH_64 + "    conv.i4\n    ldstr \"string\"\n    call void valuetype '__Slice'<int32>::'bad_index'(string, int32, string)\n")
 		// Half a character is read as `\uFFFD`, as in a loop.
 		strings.write_string(b, "  L2:\n    ldarg.0\n    ldarg.1\n    conv.i4\n    ldloca 0\n    call bool " + RUNE + "::TryGetRuneAt(string, int32, " + RUNE + "&)\n    brtrue L3\n")

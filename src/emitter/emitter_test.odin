@@ -994,6 +994,26 @@ untyped_fields_emit :: proc(t: ^testing.T) {
 }
 
 @(test)
+unsigned_numbers_in_messages_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	// A number kept as an `int64` that was a `u64` is written by value, with
+	// `Convert.ToString`: `UInt64.ToString` needs the address of a `uint64`.
+	WRITE :: "    " + INVARIANT + "\n    call string [System.Runtime]System.Convert::ToString(uint64, class [System.Runtime]System.IFormatProvider)\n"
+	src := "Color :: enum\n\tRed\n;\nMain :: proc()\n\ti: u64 = 0\n\ts := \"abc\"\n\tprintln(s[i], s[i:], Color(i))\n;\n"
+	il := emit_src(t, src)
+	for want in ([]string{
+		"  L0:\n    ldarg.2\n" + WRITE + "  L1:\n", // bad_bound
+		"    ldarg.1\n    " + INVARIANT + "\n    ldarg.2\n    brtrue L0\n", // __char_at
+		"  L0:\n    call string [System.Runtime]System.Convert::ToString(uint64, class [System.Runtime]System.IFormatProvider)\n  L1:\n",
+		"  UNSIGNED:\n    ldarg.0\n" + WRITE + "  FAIL:\n", // __to_Color
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+}
+
+@(test)
 by_reference_emit :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	defer free_all(context.temp_allocator)
