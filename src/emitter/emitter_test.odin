@@ -894,22 +894,28 @@ through_references_emit :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	defer free_all(context.temp_allocator)
 
-	// A field or method is reached through `unbox`, which gives the address
-	// of the struct inside the box; `p^` copies it out with `ldobj` and
-	// replaces it with `stobj`.
+	// A field or method is reached through `Unsafe.Unbox`, which gives the
+	// address of the struct inside the box; `p^` copies it out with `ldobj`
+	// and replaces it with `stobj`. The address `unbox` gives may not be
+	// stored through or passed as a `&` parameter.
 	P :: "valuetype 'Hello'.'Point'"
-	src := "Main :: proc()\n\tp := new Point{}\n\tp.X = 1\n\tx := p.X\n\tp.Move()\n\ts := p^\n\tp^ = s\n;\n" +
+	UNBOX :: "    ldloc 0\n    call !!0& [System.Runtime]System.Runtime.CompilerServices.Unsafe::Unbox<" + P + ">(object)\n"
+	src := "Main :: proc()\n\tp := new Point{}\n\tp.X = 1\n\tx := p.X\n\tp.Move()\n\ts := p^\n\tp^ = s\n\tset(p)\n\tbump(&p.X)\n;\n" +
+		"set :: proc(p: &Point)\n\tp = zero\n;\nbump :: proc(n: &int)\n\tn += 1\n;\n" +
 		"Point :: struct\n\tX: int\n;\nPoint.Move :: proc()\n\tself.X += 1\n;\n"
 	il := emit_src(t, src)
 	for want in ([]string{
-		"    ldloc 0\n    unbox " + P + "\n    ldc.i4 1\n    stfld int32 " + P + "::'X'\n",
-		"    ldloc 0\n    unbox " + P + "\n    ldfld int32 " + P + "::'X'\n    stloc 1\n",
-		"    ldloc 0\n    unbox " + P + "\n    call instance void " + P + "::'Move'()\n",
-		"    ldloc 0\n    unbox " + P + "\n    ldobj " + P + "\n    stloc 2\n",
-		"    ldloc 0\n    unbox " + P + "\n    ldloc 2\n    stobj " + P + "\n",
+		UNBOX + "    ldc.i4 1\n    stfld int32 " + P + "::'X'\n",
+		UNBOX + "    ldfld int32 " + P + "::'X'\n    stloc 1\n",
+		UNBOX + "    call instance void " + P + "::'Move'()\n",
+		UNBOX + "    ldobj " + P + "\n    stloc 2\n",
+		UNBOX + "    ldloc 2\n    stobj " + P + "\n",
+		UNBOX + "    call void 'Hello'::'set'(" + P + "&)\n",
+		UNBOX + "    ldflda int32 " + P + "::'X'\n    call void 'Hello'::'bump'(int32&)\n",
 	}) {
 		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
 	}
+	testing.expectf(t, !strings.contains(il, "    unbox "), "want no `unbox` in the IL:\n%s", il)
 }
 
 @(test)

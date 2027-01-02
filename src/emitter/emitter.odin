@@ -878,6 +878,10 @@ il_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 // INVARIANT pushes the culture that writes numbers the same on every computer.
 INVARIANT :: "call class [System.Runtime]System.Globalization.CultureInfo [System.Runtime]System.Globalization.CultureInfo::get_InvariantCulture()"
 
+// UNSAFE is .NET's class for working with addresses in ways that can't be verified.
+// ilverify accepts every call to it, so each use says why it is safe.
+UNSAFE :: "[System.Runtime]System.Runtime.CompilerServices.Unsafe"
+
 // RUNE is the .NET type of a `rune`. NEW_RUNE makes one from its number,
 // which must already be known to be a real character.
 RUNE :: "valuetype [System.Runtime]System.Text.Rune"
@@ -3257,8 +3261,7 @@ is_reference :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 }
 
 // write_struct_address pushes the address of the struct a field or method is
-// reached through: inside the box for a `^T` (`unbox`), or the struct's own
-// address.
+// reached through: inside the box for a `^T`, or the struct's own address.
 write_struct_address :: proc(e: ^Emitter, expr: ast.Expr) {
 	t := checker.type_of(e.info, expr)
 	if t.kind == .Pointer {
@@ -3266,14 +3269,26 @@ write_struct_address :: proc(e: ^Emitter, expr: ast.Expr) {
 		if t.elem.kind == .Map {
 			// A map is an object itself, so its box holds a HELD.
 			held := held_il(e, il_type(e, t.elem))
-			opf(e, 0, "unbox %s", held)
+			write_unbox(e, held)
 			opf(e, 0, "ldflda !0 %s::'value'", held)
 			return
 		}
-		opf(e, 0, "unbox %s", il_type(e, t.elem))
+		write_unbox(e, il_type(e, t.elem))
 		return
 	}
 	write_address(e, expr)
+}
+
+// write_unbox replaces a box with the address of the value of the IL type `ty` inside
+// it. The address `unbox` gives is only for reading, calling methods and storing
+// fields, but `p^ = v` stores a whole value and a `&` parameter takes any address.
+//
+// Safe: a `^T` is only ever nil or a box holding exactly a `T`, which Nido made with a
+// copy of its own, in `new` or when a struct went into an interface. `Unsafe.Unbox`
+// checks the type and panics on nil just as `unbox` does, and .NET keeps the box alive
+// while its address is in use.
+write_unbox :: proc(e: ^Emitter, ty: string) {
+	opf(e, 0, "call !!0& " + UNSAFE + "::Unbox<%s>(object)", ty)
 }
 
 // write_address pushes the address of a variable, a field or an element,

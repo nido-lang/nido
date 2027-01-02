@@ -1365,24 +1365,31 @@ count: 3 ^Player{Name = "B", pos = Pos{X = 1, Y = 2}, target = ^Player{...}}
 
 @(test)
 nil_reference_panics :: proc(t: ^testing.T) {
+	// Every way through a `nil` gives the same message and trace, with no
+	// .NET method between the panic and the proc it is in.
 	defer free_all(context.temp_allocator)
-	src := `Player :: struct
-	hp: int
-;
-
-Main :: proc()
-	p: ^Player
-	println("before")
-	println(p.hp)
-;
-`
-	stdout, stderr, code, ok := run_program(t, src)
-	if !ok {
-		return
+	for body in ([]string{
+		"println(p.hp)",
+		"p.hp = 1",
+		"p.hp += 1",
+		"p.bag[1] = 2",
+		"p.Hit()",
+		"println(p^.hp)",
+		"p^ = Player{hp = 1}",
+		"Reset(p)",
+		"Bump(&p.hp)",
+		"m: ^map[int]int\n\tm[1] = 1",
+	}) {
+		src := strings.concatenate({"Player :: struct\n\thp: int\n\tbag: [3]int\n;\nPlayer.Hit :: proc()\n\tself.hp -= 1\n;\nReset :: proc(p: &Player)\n\tp = zero\n;\nBump :: proc(n: &int)\n\tn += 1\n;\nMain :: proc()\n\tp: ^Player\n\tprintln(\"before\", p == nil)\n\t", body, "\n;\n"}, context.temp_allocator)
+		stdout, stderr, code, ok := run_program(t, src)
+		if !ok {
+			return
+		}
+		testing.expectf(t, without_carriage_returns(stdout) == "before true\n", "%s\nstdout: %q", body, stdout)
+		testing.expectf(t, code == 2, "%s\nexit code %d, stderr: %s", body, code, stderr)
+		want := "panic: System.NullReferenceException: Object reference not set to an instance of an object.\n   at Prog.Main()\n"
+		testing.expectf(t, strings.has_prefix(without_carriage_returns(stderr), want), "%s\nstderr: %s", body, stderr)
 	}
-	testing.expectf(t, stdout == "before\n", "stdout: %q", stdout)
-	testing.expectf(t, code == 2, "exit code %d, stderr: %s", code, stderr)
-	testing.expectf(t, strings.has_prefix(stderr, "panic: System.NullReferenceException"), "stderr: %s", stderr)
 }
 
 @(test)
