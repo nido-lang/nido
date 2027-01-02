@@ -230,7 +230,10 @@ CORE   :: "core:"   // and that of a package of Nido's own library, `core:string
 // folder of Nido's own (NIDO_DESIGN.md, ".NET bindings").
 @(private)
 load_binding :: proc(l: ^Loader, imp: ^ast.Import, path: string) {
-	if _, seen := l.loaded[path]; seen {
+	if done, seen := l.loaded[path]; seen {
+		if !done {
+			report_cycle(l, imp, path)
+		}
 		return
 	}
 	namespace := path[len(DOTNET):]

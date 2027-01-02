@@ -319,7 +319,6 @@ Places where the compiler doesn't yet follow the design; each says where it will
 
 - **A negative shift count only known while running** gives 0 (or -1 for a negative value shifted right), because the helpers treat the count as unsigned; Go panics instead. A negative constant count is already a compile error. To decide when panics are designed in more detail.
 - **A stack overflow, for example from very deep recursion, isn't a Nido panic.** .NET can't catch it, so the crash catch-all never runs: .NET prints `Stack overflow.` and the repeating stack frames, and the process ends with exit code 134 on Linux, or 3221225725 on Windows, rather than 2. `Main` runs on a stack of 8 MB on every system (about 260,000 calls of a small recursive proc). To revisit with panics; a larger stack would raise the limit, and guaranteed tail calls (NIDO_DESIGN.md, "Possible future features") would remove it for tail-recursive procs.
-- **Two .NET bindings that import each other can crash the compiler.** The loader reports an import cycle between other packages, but lets one between bindings through (`load_binding`), and the checker then crashes if each uses a type of the other. No binding that ships with Nido imports another, and a project can't add one, so no program runs into it. To fix when bindings may import each other (NIDO_DESIGN.md, "Possible future features"), or by reporting the cycle until then.
 
 ## Later optimizations
 

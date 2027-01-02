@@ -1229,3 +1229,59 @@ Main :: proc()
 		"/main.nido:1:6: error: `System` is not declared",
 	})
 }
+
+// Bindings that import each other are a cycle, as for any other package.
+@(test)
+binding_cycles :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	SYSTEM :: "import \"dotnet:System.IO\"\nforeign \"System.Runtime\"\n\tRound :: enum\n\t\tUp\n\t;\n\tA :: class ;\n\tA.Use :: static proc(m: IO.Mode) -> i32\n;\n"
+	IO     :: "import \"dotnet:System\"\nforeign \"System.Runtime\"\n\tMode :: enum\n\t\tOpen\n\t;\n\tB :: class ;\n\tB.Use :: static proc(r: System.Round) -> i32\n;\n"
+	MAIN   :: "Main :: proc()\n;\n"
+	// It is reported at the import that closes it, whichever comes first.
+	expect_problems(t, {{"main.nido", "import \"dotnet:System\"\n" + MAIN}, {"dotnet/System/s.nido", SYSTEM}, {"dotnet/System.IO/i.nido", IO}}, {
+		"/dotnet/System.IO/i.nido:1:8: error: import cycle: `dotnet:System` -> `dotnet:System.IO` -> `dotnet:System`",
+	}, own_bindings = true)
+	expect_problems(t, {{"main.nido", "import \"dotnet:System.IO\"\n" + MAIN}, {"dotnet/System/s.nido", SYSTEM}, {"dotnet/System.IO/i.nido", IO}}, {
+		"/dotnet/System/s.nido:1:8: error: import cycle: `dotnet:System.IO` -> `dotnet:System` -> `dotnet:System.IO`",
+	}, own_bindings = true)
+	// A binding that imports itself.
+	expect_problems(t, {{"main.nido", "import \"dotnet:System\"\n" + MAIN}, {"dotnet/System/s.nido", "import \"dotnet:System\"\n"}}, {
+		"/dotnet/System/s.nido:1:8: error: import cycle: `dotnet:System` -> `dotnet:System`",
+	}, own_bindings = true)
+}
+
+// Several packages can import one binding, as long as there is no cycle.
+@(test)
+shared_binding :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `import "dotnet:System"
+import "dotnet:System.IO"
+import "dotnet:System.Text"
+Main :: proc()
+	b := Text.StringBuilder.New()
+	b.Append(IO.Path.GetFileName("a/b.txt"))
+	println(b.ToString(), System.MidpointRounding.AwayFromZero)
+;
+`}, {"dotnet/System/s.nido", `foreign "System.Runtime"
+	MidpointRounding :: enum
+		ToEven
+		AwayFromZero
+	;
+;
+`}, {"dotnet/System.IO/i.nido", `import "dotnet:System"
+foreign "System.Runtime"
+	Path :: class ;
+	Path.GetFileName :: static proc(path: string) -> string
+	Path.Use         :: static proc(r: System.MidpointRounding) -> string
+;
+`}, {"dotnet/System.Text/t.nido", `import "dotnet:System"
+import "dotnet:System.IO"
+foreign "System.Runtime"
+	StringBuilder :: class ;
+	StringBuilder.New      :: new proc() -> ^StringBuilder
+	StringBuilder.Append   :: proc(value: string) -> ^StringBuilder
+	StringBuilder.ToString :: proc() -> string
+	StringBuilder.Use      :: proc(r: System.MidpointRounding, p: ^IO.File) -> string
+;
+`}, {"dotnet/System.IO/f.nido", "foreign \"System.Runtime\"\n\tFile :: class\n\t\tName: readonly string\n\t;\n;\n"}}, "b.txt AwayFromZero\n", own_bindings = true)
+}
