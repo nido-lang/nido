@@ -38,6 +38,12 @@ if [ -z "$packages" ]; then
 	done
 fi
 
+# On Windows, Odin wants the name of a program to end in .exe.
+exe=""
+if [ "$OS" = Windows_NT ]; then
+	exe=.exe
+fi
+
 mkdir -p .test-bin
 failed=""
 skipped_total=0
@@ -48,7 +54,7 @@ for pkg in $packages; do
 		continue
 	fi
 
-	output=$(odin test "src/$pkg" -out:".test-bin/$pkg" 2>&1)
+	output=$(odin test "src/$pkg" -out:".test-bin/$pkg$exe" 2>&1)
 	status=$?
 	summary=$(printf '%s\n' "$output" | grep '^Finished' | tail -n 1)
 

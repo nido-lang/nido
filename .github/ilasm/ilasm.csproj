@@ -1,0 +1,10 @@
+<!-- Restoring this downloads Microsoft's ilasm into the NuGet cache, where Nido
+     finds it: dotnet restore .github/ilasm -r linux-x64 (or win-x64). -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETCore.ILAsm" Version="[10.0.16]" />
+  </ItemGroup>
+</Project>

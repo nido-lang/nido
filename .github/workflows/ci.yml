@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, master, ci]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  ODIN_VERSION: dev-2026-08
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+            rid: linux-x64
+            odin: odin-linux-amd64
+            archive: tar.gz
+            sha256: d858c0a182bb28d7b04b04dbb8aed592a9c96c84e4400ee917c74b45848a4d87
+          - name: Windows
+            os: windows-2025
+            rid: win-x64
+            odin: odin-windows-amd64
+            archive: zip
+            exe: .exe
+            sha256: 4fa5bfcc1f51d748705a7b9bfe09de6ba71459429ac6c89fa6d2218a0976ba23
+    defaults:
+      run:
+        shell: bash # Git Bash on Windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache Odin
+        id: odin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/odin
+          key: odin-${{ matrix.sha256 }}
+
+      - name: Download Odin
+        if: steps.odin.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          file="${{ matrix.odin }}-$ODIN_VERSION.${{ matrix.archive }}"
+          curl -fsSLO --retry 3 "https://github.com/odin-lang/Odin/releases/download/$ODIN_VERSION/$file"
+          echo "${{ matrix.sha256 }}  $file" | sha256sum -c -
+          mkdir unpacked
+          case "$file" in
+          *.zip) 7z x -bd -bso0 -ounpacked "$file" ;;
+          *) tar xzf "$file" -C unpacked ;;
+          esac
+          rm -rf odin
+          mv unpacked/* odin # the archive holds one folder
+
+      - name: Put Odin on PATH
+        run: |
+          echo "$RUNNER_TEMP/odin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/odin/odin" version
+
+      # In a folder of its own, so the SDKs that come with the runner aren't used.
+      - name: Install the .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          dotnet-version: 10.0.116
+
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ matrix.rid }}-${{ hashFiles('.github/ilasm/ilasm.csproj') }}
+
+      - name: Install ilasm and ilverify
+        run: |
+          dotnet --list-sdks
+          dotnet restore .github/ilasm -r ${{ matrix.rid }}
+          dotnet tool install --global dotnet-ilverify --version 10.0.15
+          echo "${USERPROFILE:-$HOME}/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Build the compiler
+        run: odin build src/nido -out:nido${{ matrix.exe }} -vet -strict-style
+
+      - name: Run every test
+        run: ./test.sh

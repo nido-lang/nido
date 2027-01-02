@@ -14,3 +14,6 @@
 examples/*/build/
 # Test binaries from test.sh
 /.test-bin/
+
+# What restoring .github/ilasm writes
+/.github/ilasm/obj/

@@ -1,0 +1,2 @@
+# Files have LF line endings on every system: test.sh doesn't run with CRLF.
+* text=auto eol=lf
