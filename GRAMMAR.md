@@ -5,7 +5,7 @@ The formal grammar of Nido. The language's meaning is specified in [NIDO_DESIGN.
 **Status:**
 
 - **Part 1, lexical grammar:** complete for the whole language as designed. It is settled up front because keywords, tokens and newline rules are global and painful to change later.
-- **Part 2, syntax:** covers only what has been built. It currently covers milestones 1 to 5a and grows feature by feature, in the build order.
+- **Part 2, syntax:** covers only what has been built. It currently covers milestones 1 to 9c and grows feature by feature, in the build order.
 
 ## Notation
 
@@ -245,7 +245,7 @@ Part 2 grows with the compiler. Each section says which milestone it belongs to.
 
 ## The syntax so far
 
-Everything milestones 1 to 5a can parse: hello world (milestone 1); values, operators, variables and constants (milestone 2), as in [examples/calculator](examples/calculator/main.nido); control flow (milestone 3), as in [examples/fizzbuzz](examples/fizzbuzz/main.nido); procs with parameters and results (milestone 4), as in [examples/primes](examples/primes/main.nido); and structs with methods (milestone 5a), as in [examples/bank](examples/bank/main.nido):
+Everything milestones 1 to 9c can parse. The rules below say which milestone added what; [examples/](examples/) has a program for each. The first ones brought hello world (milestone 1); values, operators, variables and constants (milestone 2), as in [examples/calculator](examples/calculator/main.nido); control flow (milestone 3), as in [examples/fizzbuzz](examples/fizzbuzz/main.nido); procs with parameters and results (milestone 4), as in [examples/primes](examples/primes/main.nido); and structs with methods (milestone 5a), as in [examples/bank](examples/bank/main.nido):
 
 ```odin
 const TaxRate := 0.25
@@ -277,7 +277,7 @@ Imports come before all other declarations, and apply only to their own file (NI
 ImportDecl   = "import" [ identifier ] string_lit [ "{" identifier { "," identifier } [ "," ] "}" ] .
 ```
 
-The optional identifier is an alias (`import netutils "net/utils"`). The string is an import path such as `"core:strings"`, `"dotnet:System.Text"`, `"github:tausy/mylib"` or a project path such as `"combat"`. The names in braces can be used without the package's: `import "core:strings" {Trim, Replace}`.
+The optional identifier is an alias (`import netutils "net/utils"`). The string is an import path such as `"core:strings"`, `"dotnet:System.IO"`, `"github:tausy/mylib"` or a project path such as `"combat"`. The names in braces can be used without the package's: `import "core:strings" {Trim, Replace}`.
 
 ### Declarations
 
@@ -323,7 +323,7 @@ TypeName     = identifier [ "." identifier ] .
 - `Type.Name :: proc(…)` declares a method of the struct `Type` (milestone 5a). Inside it, `self` is the value the method was called on; `self` is a keyword, used like a name. There are no static methods; `static` is a reserved keyword.
 - A struct lists one group of fields per line, with no commas between lines, and ends with `;`: `Date :: struct`, then `Year, Month, Day: int`, then `;`. Structs are declared only at the top level (milestone 5a).
 - A `TypeName` with a `.` is a type from another package, by the name the file imports it under: `combat.Player` (milestone 6). It can be written wherever a type can: `p: ^combat.Player`, `new combat.Player{}`, `new(combat.Player)`, `Fighter as combat.Player`. The parser reads one `.` at most.
-- `Type` is a name, a built-in type (`int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool` or `string`) or a struct, or `^` and a type: a reference, `^Player` (milestone 5b). The grammar allows `^` before any type; the checker allows only a struct or a list after it for now.
+- `Type` is a name, a built-in type (`int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool`, `string`, `rune` or `error`) or one declared in the program, or `^` and a type: a reference, `^Player` (milestone 5b). The grammar allows `^` before any type; the checker allows only a struct, a list, a fixed array, a map or a .NET class after it.
 
 ### Blocks
 

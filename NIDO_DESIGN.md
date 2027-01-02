@@ -24,7 +24,7 @@ A language with Odin-style syntax and its own semantics (not C#'s), lowered into
 - No manual memory: the GC owns everything
 - Easy porting of Go code into the standard library (implicit interfaces)
 - Self-sufficient: Nido's standard library is the first place to look, and .NET is the backup, reached through bindings that ship with Nido (see ".NET bindings")
-  - **A moment to remember (2027-01-01, designing milestone 9c).** The question was whether `core:strings`, the first package of Nido's own library, needs .NET. The answer: "I recommend that all 12 functions are written in plain Nido, and your rule stays as it is, with no new exception. That's also the first real proof that Nido can stand on its own." The rule is that a `func` can't call .NET, apart from plain arithmetic, since Nido can't promise what .NET does. The proof was the hardest of the 12, writing a decimal with a chosen number of digits: about 50 lines of Nido, right for all 20,000 numbers it was checked with, where .NET rounds some halves up and others down.
+  - **A moment to remember (2027-01-01, designing milestone 9c).** The question was whether `core:strings`, the first package of Nido's own library, needs .NET. The answer: "I recommend that all 12 functions are written in plain Nido, and your rule stays as it is, with no new exception. That's also the first real proof that Nido can stand on its own." The rule is that a `func` can't call .NET, apart from plain arithmetic, since Nido can't promise what .NET does. The proof was the hardest of the package's 11 functions, writing a decimal with a chosen number of digits: about 50 lines of Nido, right for all 20,000 numbers it was checked with, where .NET rounds some halves up and others down.
 - One-way interop: Nido calls .NET, nothing outside calls Nido (opt-in exports may come later)
 
 **Backend:** emit IL text and assemble it with `ilasm`. Emitting C# source was considered and dropped, because it would impose C#'s rules everywhere.
@@ -48,7 +48,7 @@ Every block ends with `;`, and statements end at the newline.
 - **Literals:** `"a string"`, `'A'` (a `rune`), escapes such as `'\n'` and `"C:\\Windows"`, and raw strings in backticks with no escapes (`` `C:\Windows\notepad.exe` ``), which may span lines. A whole-number literal defaults to `int` (32-bit) and a decimal literal to `f64` when nothing else decides the type.
 - **Parameters** that share a type can be grouped: `proc(x, y: int)`.
 - **`proc` is kept** as a keyword; a keyword-free form was considered and dropped.
-- **Imports** use Odin-style collections: `import "core:strings"`, `import "dotnet:System.Text"`, `import "github:tausy/mylib"`. Your own packages are imported by path from the project root: `import "combat"` (see Packages).
+- **Imports** use Odin-style collections: `import "core:strings"`, `import "dotnet:System.IO"`, `import "github:tausy/mylib"`. Your own packages are imported by path from the project root: `import "combat"` (see Packages).
 
 ```odin
 count :: proc(start, end: int)
@@ -180,7 +180,7 @@ A package is a folder: its types live in a .NET namespace named after its path, 
 - **An import's name must be free:** it is an error if another import in the same file, or a top-level name in the package, has the same name (agreed 2026-12-27). A local variable may shadow it, as any top-level name.
 - **Private fields stay private in literals.** Outside its package, a struct with private fields can't be filled in by position, and a private field can't be named; `combat.Player{Name = "Sam"}` and `combat.Player{}` are fine, and leave the private fields zero. As in Go (agreed 2026-12-27).
 - **Import paths are relative to the project root**, as in Go: `import "ui"` always means `<root>/ui/` and `import "combat/effects"` always means `<root>/combat/effects/`, wherever the importing file is. The path matches the namespace (`"combat/effects"` ↔ `Game.Combat.Effects`), and moving a file never changes its imports. Other code comes in through collections (`core:`, `dotnet:`).
-- **Import cycles are a compile error**, reported at the import that closes the cycle: "import cycle: `combat` -> `ui` -> `combat`". Move the shared part into a third package. This guarantees a clear dependencies-first order for `__init()`. .NET bindings are the exception: they may import each other in a cycle (see ".NET bindings").
+- **Import cycles are a compile error**, reported at the import that closes the cycle: "import cycle: `combat` -> `ui` -> `combat`". Move the shared part into a third package. This guarantees a clear dependencies-first order for `__init()`. Letting .NET bindings import each other in a cycle is only a possible future feature (see there).
 - **An import can list names to use without the package's** (Tausy's idea, agreed 2027-01-01): after `import "core:strings" {Trim, Replace}`, `key := Trim(Replace(line, "\t", " "))`. It works for any package and anything public in it, types too: `import "dotnet:System" {Console}`, then `Console.ReadLine()`.
   - The package's own name still works beside them: `strings.Split(line, ",")`. A name in the list can't get another one.
   - A name must be free, as an import's must: it is an error if the package's top level or another import in the file has it. One that is never used is a warning.
@@ -649,7 +649,7 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 - **A string can be read by position** (agreed 2026-12-28, for milestone 7b). Positions count UTF-16 units, as `len(s)` does, so nothing is counted from the start, and most characters take one and an emoji two. `s[i]` is the whole character that starts there, a `rune`, and `s[1:3]`, `s[1:]` and `s[:3]` are strings. With a constant string and position, the result is a constant, and a mistake a compile error. A part of a distinct string has the same distinct type. A string never changes, so `s[0] = 'b'` and `&s[0]` are errors.
 - **Half a character reads as `�`** (`\uFFFD`), as C# prints it, and is not a panic (agreed 2026-12-29, in the plan review after milestone 7b). An emoji and other rare characters take two positions: `s[i]` at the first is the whole character, and at the second `�`. `s[1:4]` cuts exactly where it is told; half a character at its edge prints as `�`, and putting the parts back together (`s[:4] + s[4:]`) gives the original. A position outside the string is still a panic. With a constant string and position, landing inside a character is still a compile error, since the compiler can tell. **For text that may hold such characters, `[]rune(s)` picks them by number,** and `for r in s` goes through them.
   - *Turned down:* the panic, which stops a program at the first emoji a user types; a warning on `for i in 0..<len(s)`, which can be wrong and misses other cases; no `s[i]` at all, as in Rust; counting whole characters, which is slow on long strings; and a `char` type for one position, as in C#, a second character type to learn. The price of having no `char`: building a string from every `s[i]` adds a `�` after each emoji.
-- **Values go inside a string with `$"…"`,** as in C# (agreed 2026-12-28, for milestone 7b): `label := $"{name} has {hp} hp"`. Each `{…}` holds an expression, whose value becomes the text `println` prints for it, with no spaces added around it. A `{` or `}` of its own is written `{{` or `}}`; ordinary strings don't change. It works in a `func`, since it changes nothing outside it. **A value has no options of its own,** such as C#'s `{price:F2}` for two decimals (Tausy's decision, 2027-01-01, in place of a planned `{price:.2}`): a `func` of `core:strings` writes the number, `$"{strings.Decimals(price, 2)}"` (the name is settled in 9c). It has a name that can be read, works outside strings too, and keeps a second small language out of them. Go and Odin have `Sprintf("%s has %d hp", …)` instead, which keeps the values apart from their places and needs a code for each type.
+- **Values go inside a string with `$"…"`,** as in C# (agreed 2026-12-28, for milestone 7b): `label := $"{name} has {hp} hp"`. Each `{…}` holds an expression, whose value becomes the text `println` prints for it, with no spaces added around it. A `{` or `}` of its own is written `{{` or `}}`; ordinary strings don't change. It works in a `func`, since it changes nothing outside it. **A value has no options of its own,** such as C#'s `{price:F2}` for two decimals (Tausy's decision, 2027-01-01, in place of a planned `{price:.2}`): a `func` of `core:strings` writes the number, `$"{strings.Decimals(price, 2)}"`. It has a name that can be read, works outside strings too, and keeps a second small language out of them. Go and Odin have `Sprintf("%s has %d hp", …)` instead, which keeps the values apart from their places and needs a code for each type.
 - **What the braces can hold** (agreed 2026-12-28): any expression, including one with quotes of its own (`$"{names["sam"]}"`). A string appears without quotes, as `println` shows it. `$"{}"` is an error, and the whole string must fit on one line, as an ordinary one must. When every value is a constant other than a decimal, so is the string: `const LABEL := $"{SIZE} by {SIZE}"`.
 - **There is one string type.** Rust's `String` and `&str` tell apart text that is owned and text that is borrowed, which a garbage collector makes unnecessary. For positions that count characters, use `[]rune(s)`; for bytes, `[]u8`.
 - **`len(s)`** counts UTF-16 units, and the docs say so plainly. `len` is the official way to get a length, for strings, slices, maps and fixed arrays alike; it works inside `func`s and treats the hidden `null` string as empty. A string's .NET members, such as `Length` and `ToUpper`, are called through the .NET type once the `System` binding declares them (`System.String.ToUpper(s)`; see ".NET bindings"); `Length` is a .NET property, so it can't be used in a `func`. There is no lowercase `.length`.
@@ -670,7 +670,7 @@ All of it is `func`s. The names are mostly C#'s:
 | `Lines(s)` | a list with each line |
 | `Split(s, by, limit = 0)` | a list of the parts between each `by`; with a limit, at most that many, and the last holds the rest |
 | `Join(parts, by)` | the parts as one string, with `by` between them |
-| `Trim(s)` | without the spaces at both ends |
+| `Trim(s)` | without the white space at both ends: spaces, tabs, line breaks and whatever else Unicode counts as such |
 | `Replace(s, old, with)` | with every `old` replaced |
 | `Contains(s, part)`, `StartsWith(s, part)`, `EndsWith(s, part)` | a `bool` |
 | `Find(s, part)` | the position of the first `part`, and whether there is one, so `or_else` works on it; C#'s `IndexOf` gives `-1`, which is easy to forget to check |
@@ -678,7 +678,7 @@ All of it is `func`s. The names are mostly C#'s:
 | `Decimals(n, digits)` | a decimal as text, with that many digits after the point |
 
 - **All of it is plain Nido, with no .NET,** so each one can be a `func` without a new exception (see "Overview"). Nido's versions are slower than .NET's, which only matters for very large texts, and their insides can change later.
-- **`ParseInt :: func(s: string) -> (n: int, ok: bool)`** gives a `bool` and not an `error`, since all there is to say is that it isn't a number, and `or_else` works with it. `-5` and `+5` are numbers, and spaces around one are skipped, as in C#, since text from files and keyboards is full of them. Empty text, `4 2`, `3.0`, `1,000` and a number too big for an `int` are not, and give 0 and `false`. The answer doesn't depend on the computer's language.
+- **`ParseInt :: func(s: string) -> (n: int, ok: bool)`** gives a `bool` and not an `error`, since all there is to say is that it isn't a number, and `or_else` works with it. `-5` and `+5` are numbers, and white space around one is skipped, as in C#, since text from files and keyboards is full of them. Empty text, `4 2`, `3.0`, `1,000` and a number too big for an `int` are not, and give 0 and `false`. The answer doesn't depend on the computer's language.
 - **`Decimals` is exact.** A half is rounded away from zero, as in school: `2.5` gives `3`, and `30.625` with two digits `30.63`, where .NET gives `30.62`. A number that rounds to 0 has no minus sign.
 - **Left out:** a `Cut` that splits in two, since `Split` with `limit = 2` does it; reading decimals (milestone 11c); and upper and lower case, since they need a large table of letters, and a version for only A to Z would silently get `É` wrong.
 
@@ -786,10 +786,10 @@ The CLR's rules are binding; interop is one-way, so Nido code is lowered however
 - **.NET is reached only through bindings** (see ".NET bindings"). `import "dotnet:System"` imports the binding for a namespace; a namespace with no binding is an error: "there is no .NET binding for `System.Net.Http`".
 - **.NET names are prefixed like Nido packages, by the last part of the namespace with its case kept:** `System.Console.WriteLine("hi")` after `import "dotnet:System"`, `IO.File` after `import "dotnet:System.IO"`. Names never clash, and you can always see where one comes from. A program that wants shorter names gives them itself, with an ordinary alias (Tausy's wish, 2026-12-31): after `Console as System.Console`, `Console.WriteLine("hi")` works in every file of the package, and as `ui.Console` in others. A binding never adds a short name. An alias goes before the path, as for any import: `import coll "dotnet:System.Collections.Generic"`. (Agreed 2026-12-23.)
 - **Built-in types are reached by their .NET names:** `System.Int32.TryParse`, and `System.Int32` names Nido's `i32` wherever a type is expected.
-- .NET classes are always `^T`, made by their constructors: `sb := Text.StringBuilder.New()` (after `import "dotnet:System.Text"`).
+- .NET classes are always `^T`, made by their constructors: `r := System.Random.New()` (after `import "dotnet:System"`).
 - Nido types do not implement .NET interfaces or expose properties; .NET APIs that need a comparer or callback are given a Nido proc converted to a delegate.
 - **`ref` and `out` parameters are `&` parameters**, and take `&x` with the same rules for what can be passed by reference: `ok := System.Int32.TryParse("42", &n)`. An `out` parameter is not turned into an extra result; a Nido-style version, such as one returning `n, ok`, belongs in the standard library. `in` parameters and methods that return a `ref` are not supported for now. (Agreed 2026-12-27, replacing the plan of 2026-12-23 to make `out` parameters extra results.)
-- **.NET properties use field syntax:** `n := b.Length` and `System.Console.Title = "Nido"` compile to the hidden `get_`/`set_` methods, and `b.Capacity += 16` becomes a get, then a set. Because a property is really a method call, a `func` can never read one, and `&b.Length` is an error. Indexers (`dict["key"]`, calling `get_Item`) come later.
+- **.NET properties use field syntax:** `c := System.Console.ForegroundColor` and `System.Console.ForegroundColor = .Green` compile to the hidden `get_`/`set_` methods, and `+=` on a property becomes a get, then a set. Because a property is really a method call, a `func` can never read one, and `&System.Console.ForegroundColor` is an error. Indexers (`dict["key"]`, calling `get_Item`) come later.
 - **A struct from a .NET call is a copy.** `players[0]` on a `List(Player)`, `dict["key"]` and `window.Size` all call hidden methods that return copies. Like a `::` value, such a copy can be read and can call `func` methods, but assigning a field or calling a `proc` method on it is a compile error, since the change would be silently lost: "`players[0]` is a copy returned by a .NET call; a `proc` method can't be called on a copy." To change it, copy it into a variable, change that and write it back (`p := players[0]; p.Heal(5); players[0] = p`) or store references (`List(^Player)`), where `players[0].Heal(5)` changes the shared player. Nido's own arrays don't have this problem, because the compiler can reference an array slot directly.
 - **`^T` is `object` to .NET.** A boxed Nido struct has no named CLR type, so `^Player` compiles to `object` in fields, parameters and type arguments: `List(^Player)` is `List<object>` underneath. Inside Nido this never matters, because the compiler always knows the real type. It matters only when a .NET library has to create values of your type itself, such as reading JSON into a `List(^Player)`: the library sees `object` and can't make players. For those calls use plain `T` (`List(Player)`), which .NET sees as a real type. The compiler warns when a `^` Nido type is passed as a type argument to a .NET generic method. How `^T` compiles is not promised and may change later (for example, to a generated wrapper class per struct) without affecting Nido code.
 
@@ -801,63 +801,61 @@ Agreed 2026-12-27. Nido's standard library is the first place to look, and .NET 
 
 **Where bindings live**
 
-- A binding is a folder per namespace, `<nido>/dotnet/<Namespace>/` (`dotnet/System/`, `dotnet/System.Text/`), holding one or more `.nido` files. `import "dotnet:System"` reads that folder. `<nido>` is the folder holding the compiler, or `NIDO_ROOT` when it is set.
+- A binding is a folder per namespace, `<nido>/dotnet/<Namespace>/` (`dotnet/System/`, `dotnet/System.IO/`), holding one or more `.nido` files. `import "dotnet:System"` reads that folder. `<nido>` is the folder holding the compiler, or `NIDO_ROOT` when it is set.
 - A namespace spread over several .NET assemblies is still one folder: each `foreign` block names the assembly its declarations come from.
 - **Only the bindings that ship with Nido exist for now.** A project can't add one or replace one; bindings of a project's own, and for third-party .NET libraries, may come later (see "Possible future features").
 
 **What a binding holds**
 
-- **Only `foreign` blocks and imports of other bindings** (`import "dotnet:System.IO"`): no ordinary Nido code and no `core:` imports. **Bindings may import each other in a cycle,** since .NET's namespaces refer to each other (`System` and `System.IO`, for example); this is safe because a binding has no code to run and nothing to set up. A Nido-style API over .NET belongs in the standard library, not in a binding. Anything else is an error: "expected a `foreign` block or an import in a .NET binding, got a proc declaration".
+- **Only `foreign` blocks and imports of other bindings** (`import "dotnet:System.IO"`): no ordinary Nido code and no `core:` imports. **Bindings can't import each other in a cycle today;** that is only a possible future feature (see there). A Nido-style API over .NET belongs in the standard library, not in a binding. Anything else is an error: "expected a `foreign` block or an import in a .NET binding, got a proc declaration".
 - **`foreign "Assembly"`** opens a block of declarations from that .NET assembly, which ends with `;`. Outside bindings it is an error: "`foreign` blocks are allowed only in Nido's .NET bindings". The same goes for the words below that only bindings use: `class`, `static` and `readonly`.
 
 ```odin
-// <nido>/dotnet/System/console.nido
+// From <nido>/dotnet/System/console.nido
 foreign "System.Console"
 	Console :: class
-		Title: static string
+		ForegroundColor, BackgroundColor: static ConsoleColor
 	;
 
-	Console.Clear :: static proc()
 	Console.ReadLine :: static proc() -> (string, bool)
-	Console.writeLineEmpty :: static proc()
-	Console.writeLineString :: static proc(value: string)
-	Console.WriteLine :: static proc{writeLineEmpty, writeLineString}
+	Console.Clear :: static proc()
+	Console.ResetColor :: static proc()
 ;
 
-// <nido>/dotnet/System/int32.nido
+// From <nido>/dotnet/System/int32.nido
 foreign "System.Runtime"
-	Int32.TryParse :: static proc(s: string, result: &i32) -> bool
 	Int32.MaxValue :: 2147483647
+	Int32.TryParse :: static proc(s: string, result: &i32) -> bool
 ;
 
-// <nido>/dotnet/System.Text/string_builder.nido
+// From <nido>/dotnet/System/random.nido
 foreign "System.Runtime"
-	StringBuilder :: class
-		Length: i32
-		MaxCapacity: readonly i32
-	;
+	Random :: class ;
 
-	StringBuilder.newEmpty :: new proc() -> ^StringBuilder
-	StringBuilder.newCapacity :: new proc(capacity: i32) -> ^StringBuilder
-	StringBuilder.New :: static proc{newEmpty, newCapacity}
-	StringBuilder.Append :: proc(value: string) -> ^StringBuilder
-	StringBuilder.ToString :: func -> string
+	Random.New :: static proc{newUnseeded, newSeeded}
+	Random.newUnseeded :: new proc() -> ^Random
+	Random.newSeeded :: new proc(seed: i32) -> ^Random
+
+	Random.Next :: proc{nextAny, nextBelow, nextRange}
+	Random.nextAny :: proc() -> i32
+	Random.nextBelow :: proc(max: i32) -> i32
+	Random.nextRange :: proc(min, max: i32) -> i32
 ;
 ```
 
 ```odin
 import "dotnet:System"
-import "dotnet:System.Text"
 
 Main :: proc()
-	System.Console.Title = "Demo"
 	n: i32
 	if System.Int32.TryParse("42", &n) do println(n + 1)
 
-	b := Text.StringBuilder.New(256)
-	b.Append("Hello")
-	b.Length = 4
-	System.Console.WriteLine(b.ToString())
+	System.Console.ForegroundColor = .Green
+	System.Console.WriteLine("in green")
+	System.Console.ResetColor()
+
+	r := System.Random.New(42)
+	println(r.Next(1, 101))
 ;
 ```
 
@@ -874,19 +872,19 @@ Main :: proc()
 - **Members keep .NET's names.** A declaration's name is the member's .NET name; A proc in a procedure group has the group's .NET name (agreed 2026-12-31): `Math.absI32`, in the group `Math.Abs`, is .NET's `Abs`. `= "Name"` at the end gives the .NET name when it is neither of those. It is in quotes, as an assembly's name is, since it is .NET's name and not one of Nido's; `= Math.Abs` was turned down, because `Math.Abs` is already the group.
 - **`Type.Name :: proc(…)` is an instance member,** with `self` the value it is called on, like a Nido method. A `func` instead of a `proc` declares the member pure (see "`func` vs `proc`").
 - **Modifiers go before the type,** like `&` before a parameter's type, in a fixed order, `static` then `readonly` ("expected `static` before `readonly`"). Neither is part of the value's type.
-  - `static` marks a member of the type rather than of its values: `Console.Clear :: static proc()`, `Title: static string`. A group says `static` too, and its members must agree: "`Console.WriteLine` is a static group, but `writeLineString` is not static".
-  - `readonly` marks a property that can be read but not assigned: `Year: readonly i32`. `y := now.Year` is an ordinary `i32`.
+  - `static` marks a member of the type rather than of its values: `Console.Clear :: static proc()`, `ForegroundColor: static ConsoleColor`. A group says `static` too, and its members must agree: "`Console.WriteLine` is a static group, but `writeLineString` is not static".
+  - `readonly` marks a property that can be read but not assigned: `Year: readonly i32`. `y := now.Year` is an ordinary `i32`. (No shipped binding has one yet.)
   - `new` marks a constructor (below), and implies `static`.
 - `const` stays where it is, before the name: it is a kind of declaration, not something said about a member, and often has no type to come before (`const x := 10`).
 - **Overloads are procedure groups.** Each overload a binding offers is declared under a lowercase name, private to the binding, and the public name lists them: `Console.WriteLine :: static proc{writeLineEmpty, writeLineString}`. Each member's declared signature says which overload it means, and overloads a binding leaves out can't be called. A call picks a member by the rules under "Procedure groups".
 - **A string that can be missing has a second result, a `bool`** (agreed 2026-12-31): `Console.ReadLine :: static proc() -> (string, bool)`, called as `line, ok := System.Console.ReadLine()`. .NET gives `null` at the end of the input and `""` for an empty line, and a Nido string can't show the difference. A .NET method has only one result, so in a binding a `bool` after a `string` can only mean "was there one". It is only for strings, since a missing object is `nil`.
-- **Constructors are named `New`:** procs with the `new` modifier, grouped when there are several, called as `Text.StringBuilder.New(256)` and `System.DateTime.New(2026, 12, 27)`. The result type is written, and must be the type: `^T` for a class, `T` for a struct ("expected a `^StringBuilder` as the result of a constructor of `StringBuilder`, got an `i32`"). Nido's own types are built by a package-level `NewT` instead; .NET's values are reached through their type, like every .NET static member, so where a value comes from shows at a glance.
-- **Properties are written as fields** in the type's block, and used like fields (see ".NET interop and CIL mapping"). A `func` can't read one, since that runs .NET code. A string property that is missing reads as `""`, since a property can't give a second `bool`. A property has no address, so it can't be passed by reference ("`b.Length` can't be passed by reference: it is a property"), and a read-only one can't be assigned ("`now.Year` can't be assigned: it is a read-only property"). Write-only properties and public fields of .NET types are not supported for now.
+- **Constructors are named `New`:** procs with the `new` modifier, grouped when there are several, called as `System.Random.New()` and `System.Random.New(42)`. The result type is written, and must be the type: `^T` for a class, `T` for a struct ("expected a `^Random` as the result of a constructor of `Random`, got an `i32`"). Nido's own types are built by a package-level `NewT` instead; .NET's values are reached through their type, like every .NET static member, so where a value comes from shows at a glance.
+- **Properties are written as fields** in the type's block, and used like fields (see ".NET interop and CIL mapping"). A `func` can't read one, since that runs .NET code. A string property that is missing reads as `""`, since a property can't give a second `bool`. A property has no address, so it can't be passed by reference ("`System.Console.ForegroundColor` can't be passed by reference: it is a property"), and a read-only one can't be assigned ("`now.Year` can't be assigned: it is a read-only property"). Write-only properties and public fields of .NET types are not supported for now.
 - **Constants** are written with their value, which is copied in wherever they are used: `Int32.MaxValue :: 2147483647`, `Math.PI :: 3.141592653589793`. A `static readonly` field whose value never changes, such as `String.Empty`, is bound the same way.
 
 **Calling**
 
-- User code calls bound members like Nido's own, through the import's prefix. An instance member used on the type is an error, except for a built-in type's, above ("expected a `^StringBuilder` before `.Append`, got the type `StringBuilder`"), and so is a static member used on a value ("`Now` belongs to the type `DateTime`, not to its values").
+- User code calls bound members like Nido's own, through the import's prefix. An instance member used on the type is an error, except for a built-in type's, above ("expected a `^System.Random` before `.NextDouble`, got the type `System.Random`"), and so is a static member used on a value ("`New` belongs to the type `System.Random`, not to its values").
 - A .NET call that throws is a panic, unless its binding gives an `error` (see "Error handling").
 
 ## Full example
@@ -963,7 +961,7 @@ Main :: proc()
 - **Shorter names for .NET** (Tausy's idea, 2027-01-01): `files.Read(path)`, or `IO.File.Read(path)`, for `IO.File.ReadAllText(path)`. Either Nido's library has them, in packages that declare the .NET member directly under the shorter name, so that no extra call is made; or the bindings do it themselves, with what they have already: `File.Read :: static proc(path: string) -> (string, error) = "ReadAllText"`. The second is simpler, and goes against the rule that members keep .NET's names, which lets .NET's own documentation be used as it is. To settle: which of the two, and whether the long name then works as well.
 - **Error prompts** (Tausy's idea and working name, 2026-12-31): errors written for an AI assistant to act on, so that what the compiler prints can be handed over as it is. A person wants one short line; an assistant does better with more: the code around the mistake, the rule that was broken and where it is written down, and the declarations involved. Perhaps a mode of its own, such as `nido check --prompt`, which leaves the ordinary messages and their rules as they are. To settle: the name, since a "prompt" in a terminal is also a program waiting for an answer; whether it may suggest a fix, which the ordinary messages never do; and its form, text or something like JSON.
 - **.NET objects that fit Nido's interfaces,** through an adapter: a class the compiler writes that holds the object and forwards the calls. `==` on two interface values would compare the objects inside, so wrapping the same one twice still counts as equal.
-- **More of .NET in bindings:** .NET structs such as `DateTime` and bindings that import each other, which are designed but which no milestone has yet; bindings of a project's own and for third-party .NET libraries (a project replacing a shipped binding stays forbidden); base classes, so a class can be passed where its base is expected; .NET generic types and methods (`coll.List(string)`); indexers; `in` parameters and methods that return a `ref`; write-only properties, public fields and events; and a tool that writes a first draft of a binding from .NET's reference assemblies. Each would be designed when a binding first needs it.
+- **More of .NET in bindings:** .NET structs such as `DateTime` and bindings that import each other in a cycle, which are designed but which no milestone has yet (.NET's namespaces refer to each other, `System` and `System.IO` for example, and a cycle would be safe, because a binding has no code to run and nothing to set up); bindings of a project's own and for third-party .NET libraries (a project replacing a shipped binding stays forbidden); base classes, so a class can be passed where its base is expected; .NET generic types and methods (`coll.List(string)`); indexers; `in` parameters and methods that return a `ref`; write-only properties, public fields and events; and a tool that writes a first draft of a binding from .NET's reference assemblies. Each would be designed when a binding first needs it.
 - **Methods on built-in types,** as in C# (2027-01-01, in the plan review after milestone 9c): `line.Replace("\t", " ").Trim()` instead of `strings.Trim(strings.Replace(line, "\t", " "))`. It reads in the order it happens, and an editor can list what a value can do. It isn't only about text: numbers, runes, slices, lists and maps would have them too, so `append(&names, "Ann")` could be `names.Append("Ann")`. To settle first: where the methods come from, since an import that adds them makes the same line work in one file and not in the next, and building them in makes the library part of the language; whether a program can add its own; and what happens to `strings.Trim(s)` and `append`, so that there aren't two ways to do everything. Until then, a distinct type (`Name as distinct string`) can have methods of its own.
 - **Variadic parameters and `any`** (moved here 2027-01-01, from milestone 9c): `sum :: func(nums: ..int) -> int`, called as `sum(1, 2, 3)`, and a type that holds a value of any type. Together they would allow a `log("hp", hp, name)` of one's own. Without them, `sum({1, 2, 3})` passes a slice, `log($"hp {hp} {name}")` a string, and generic procs (11a) will take values of any type and still check them.
 - **Guaranteed tail calls:** an explicit form such as `return tail Count(n - 1)` that emits the CIL `tail.` prefix, and is a compile error where the CLR forbids it (inside a pending `defer`, or when passing `&` to a local). Today calls are emitted normally, and the .NET JIT makes tail calls on its own when it's safe, without guaranteeing them, as in Go and Odin.
