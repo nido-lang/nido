@@ -264,7 +264,7 @@ check_name :: proc(c: ^Checker, name: ast.Expr, entity: ^Entity) -> ^Type {
 		}
 		// Naming a proc counts as using it: whoever gets the value may call it, and by
 		// then the globals it uses must have their values.
-		add_use(c, {node = entity.proc_decl})
+		add_use(c, {node = entity.proc_decl, named = true})
 		know_signature_of(c, entity.proc_decl)
 		return proc_type_of(c, entity.proc_decl)
 	case .Type, .Package:

@@ -2394,7 +2394,7 @@ proc_value_errors :: proc(t: ^testing.T) {
 	top(t, "F as proc(f: Nope)", 1, 14, "`Nope` is not declared")
 	top(t, "const F := greet", 1, 12, "the value of a `const` must be known at compile time")
 	top(t, "run :: proc(f: proc() = greet)\n;", 1, 25, "a default value must be known at compile time")
-	top(t, "button := Button{\"a\", refresh}\nrefresh :: proc() => println(button.text)", 1, 1, "initialization cycle: `button` -> `refresh` -> `button`")
+	top(t, "button := Button{\"a\", refresh}\nrefresh :: proc() => println(button.text)", 1, 1, "initialization cycle: `button` -> `refresh` -> `button`; using `refresh` as a value counts as calling it, so declare `button` without a value and set it in `Main`")
 	top(t, "f :: proc() -> proc(a: [70000]int, b: int) => nil", 1, 36, "the parameters before this one take 280000 bytes, and they can take at most 65535")
 	// What can't be compared is found in types that hold themselves too.
 	top(t, "W :: struct\n\tkids: [*]W\n\ton: proc()\n;\nsame :: func(a, b: W) -> bool => a == b", 5, 34, "a `W` can't be compared: its field `on` is a `proc()`")
@@ -2425,4 +2425,29 @@ interface_method_problems :: proc(t: ^testing.T) {
 	only(t, SHAPE + "total := Measure(new Circle{})\nCircle.Area :: proc(n: Nope) -> int => 1" + MAIN, 8, 24, "`Nope` is not declared")
 	// What is known to be wrong is still reported.
 	only(t, SHAPE + "total := Measure(new Circle{})\nCircle.Area :: proc -> string => \"a\"" + MAIN, 7, 18, "expected a `Shape`, got a `^Circle`: its `Area` is a `proc() -> string`, not a `proc() -> int`")
+}
+
+// A cycle through a proc used as a value says why it is one.
+@(test)
+proc_value_cycles :: proc(t: ^testing.T) {
+	only :: proc(t: ^testing.T, src: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, src, line, column, message, loc)
+		context.allocator = context.temp_allocator
+		defer free_all(context.temp_allocator)
+		_, _, errors := check_src(t, src, loc)
+		testing.expectf(t, len(errors) == 1, "src %q: want one error, got %v", src, errors[:], loc = loc)
+	}
+	MAIN :: "\nrun :: proc(f: proc() -> int) -> int => f()\nMain :: proc()\n;\n"
+	ADVICE :: "; using `f` as a value counts as calling it, so declare `total` without a value and set it in `Main`"
+	only(t, "total := run(f)\nf :: proc() -> int => total" + MAIN, 1, 1, "initialization cycle: `total` -> `f` -> `total`" + ADVICE)
+	// Found while the result type is worked out.
+	only(t, "total := run(f)\nf :: proc => total" + MAIN, 1, 1, "initialization cycle: `total` -> `f` -> `total`" + ADVICE)
+	// The proc is used as a value further on, and by another global.
+	only(t, "total := start()\nstart :: proc() -> int => run(f)\nf :: proc() -> int => g()\ng :: proc() -> int => total" + MAIN, 1, 1,
+		"initialization cycle: `total` -> `start` -> `f` -> `g` -> `total`" + ADVICE)
+	only(t, "total := other\nother: int = run(f)\nf :: proc() -> int => total" + MAIN, 1, 1, "initialization cycle: `total` -> `other` -> `f` -> `total`" + ADVICE)
+	// Called straight away, so the cycle needs no explaining.
+	only(t, "total := f()\nf :: proc() -> int => total" + MAIN, 1, 1, "initialization cycle: `total` -> `f` -> `total`")
+	only(t, "total := f() + run(f)\nf :: proc() -> int => total" + MAIN, 1, 1, "initialization cycle: `total` -> `f` -> `total`")
+	only(t, "total := run(f)\nf :: proc => nope" + MAIN, 2, 14, "`nope` is not declared")
 }

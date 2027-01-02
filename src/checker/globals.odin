@@ -90,7 +90,7 @@ why_in_chain :: proc(c: ^Checker, start: int) -> Node_Use {
 		uses := c.node_uses[user] // a copy: looping over a missing key would crash
 		for use in uses {
 			if use.node == link.proc_decl {
-				if use.boxed != nil {
+				if !is_call(use) {
 					return use
 				}
 				break
@@ -104,11 +104,23 @@ why_in_chain :: proc(c: ^Checker, start: int) -> Node_Use {
 // about the global it starts at. It is "" if every proc is called, as the cycle then
 // explains itself.
 cycle_advice :: proc(c: ^Checker, why: Node_Use, global: string) -> string {
-	if why.boxed == nil {
+	reason: string
+	switch {
+	case why.boxed != nil:
+		reason = fmt.aprintf("putting %s in an interface counts as using its methods", a_type(c, why.boxed), allocator = c.allocator)
+	case why.named:
+		reason = fmt.aprintf("using `%s` as a value counts as calling it", proc_name(c, why.node.(^ast.Proc_Decl)), allocator = c.allocator)
+	case:
 		return ""
 	}
-	return fmt.aprintf("; putting %s in an interface counts as using its methods, so declare `%s` without a value and set it in %s",
-		a_type(c, why.boxed), global, "`Main`" if c.pkg.path == "" else "a proc", allocator = c.allocator)
+	return fmt.aprintf("; %s, so declare `%s` without a value and set it in %s",
+		reason, global, "`Main`" if c.pkg.path == "" else "a proc", allocator = c.allocator)
+}
+
+// is_call reports whether a proc is used by a call to it, which needs no explaining in
+// the message about a cycle.
+is_call :: proc(use: Node_Use) -> bool {
+	return use.boxed == nil && !use.named
 }
 
 // resolve_global works out the types of a global declaration's variables, the
@@ -267,7 +279,7 @@ order_globals :: proc(c: ^Checker) {
 				}
 			case ^ast.Proc_Decl:
 				names[len(path)] = proc_name(c, n)
-				collect(c, n, seen, names, why if why.boxed != nil else use, needs)
+				collect(c, n, seen, names, use if is_call(why) else why, needs)
 			}
 		}
 	}
@@ -307,7 +319,7 @@ order_globals :: proc(c: ^Checker) {
 				fmt.sbprintf(&b, "`%s`", need.path[len(need.path) - 1])
 				why: Node_Use
 				for step in path[start:] {
-					why = why if why.boxed != nil else step.why
+					why = step.why if is_call(why) else why
 					for name in step.path {
 						fmt.sbprintf(&b, " -> `%s`", name)
 					}
@@ -315,7 +327,7 @@ order_globals :: proc(c: ^Checker) {
 				for name in need.path {
 					fmt.sbprintf(&b, " -> `%s`", name)
 				}
-				why = why if why.boxed != nil else need.why
+				why = need.why if is_call(why) else why
 				errorf(c, need.entity.pos, "initialization cycle: %s%s", strings.to_string(b), cycle_advice(c, why, need.entity.name))
 			}
 		}

@@ -164,6 +164,7 @@ Node_Use :: struct {
 	node:   Node,
 	entity: ^Entity, // the global used, nil for a proc
 	boxed:  ^Type,   // for a method: its type, if it is used because a value of it goes into an interface
+	named:  bool,    // for a proc: it is used as a value, not called
 }
 
 // A slice, list, fixed array or map type, and where it was first written.
