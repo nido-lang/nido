@@ -2402,3 +2402,27 @@ proc_value_errors :: proc(t: ^testing.T) {
 	top(t, "A :: struct\n\tbs: [*]B\n;\nB :: struct\n\tup: [*]A\n\tcs: [*]C\n;\nC :: struct\n\ton: []int\n;\nsame :: func(a, b: A) -> bool => a == b", 11, 34, "an `A` can't be compared: its field `bs` holds a `[]int`")
 	top(t, "A :: struct\n\tb: B\n;\nB :: struct\n\tup: [*]A\n\tc: C\n;\nC :: struct\n\ton: proc()\n;\nsame :: func(a, b: A) -> bool => a == b", 11, 34, "an `A` can't be compared: its field `b.c.on` is a `proc()`")
 }
+
+// A method that breaks the signature it must have for an interface is reported once.
+@(test)
+interface_method_problems :: proc(t: ^testing.T) {
+	only :: proc(t: ^testing.T, src: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, src, line, column, message, loc)
+		context.allocator = context.temp_allocator
+		defer free_all(context.temp_allocator)
+		_, _, errors := check_src(t, src, loc)
+		testing.expectf(t, len(errors) == 1, "src %q: want one error, got %v", src, errors[:], loc = loc)
+	}
+	MAIN :: "\nMain :: proc()\n;\n"
+	SHAPE :: "Shape :: interface\n\tArea :: proc -> int\n;\nMeasure :: proc(s: Shape) -> int => s.Area()\nCircle :: struct\n;\n" // 6 lines
+	only(t, SHAPE + "total := Measure(new Circle{})\nCircle.Area :: proc => total * 2" + MAIN, 7, 1,
+		"initialization cycle: `total` -> `Circle.Area` -> `total`; putting a `Circle` in an interface counts as using its methods, so declare `total` without a value and set it in `Main`")
+	only(t, SHAPE + "total := start()\nstart :: proc => Measure(new Circle{})\nCircle.Area :: proc => total * 2" + MAIN, 7, 1,
+		"initialization cycle: `total` -> `start` -> `Circle.Area` -> `total`; putting a `Circle` in an interface counts as using its methods, so declare `total` without a value and set it in `Main`")
+	// Called straight away, so the cycle needs no explaining.
+	only(t, SHAPE + "total := c.Area()\nc := Circle{}\nCircle.Area :: proc => total * 2" + MAIN, 7, 1, "initialization cycle: `total` -> `Circle.Area` -> `total`")
+	only(t, SHAPE + "total := Measure(new Circle{})\nCircle.Area :: proc => nope" + MAIN, 8, 24, "`nope` is not declared")
+	only(t, SHAPE + "total := Measure(new Circle{})\nCircle.Area :: proc(n: Nope) -> int => 1" + MAIN, 8, 24, "`Nope` is not declared")
+	// What is known to be wrong is still reported.
+	only(t, SHAPE + "total := Measure(new Circle{})\nCircle.Area :: proc -> string => \"a\"" + MAIN, 7, 18, "expected a `Shape`, got a `^Circle`: its `Area` is a `proc() -> string`, not a `proc() -> int`")
+}

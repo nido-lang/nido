@@ -75,6 +75,42 @@ break_chain :: proc(c: ^Checker, start: int, name: string) -> string {
 	return strings.to_string(b)
 }
 
+// why_in_chain finds the first proc in a cycle, which starts at a link of the chain,
+// that counts as used though nothing there calls it. It is empty if there is none.
+why_in_chain :: proc(c: ^Checker, start: int) -> Node_Use {
+	for link, i in c.chain[start:] {
+		if i == 0 || link.proc_decl == nil {
+			continue
+		}
+		before := c.chain[start + i - 1]
+		user: Node = before.global
+		if before.proc_decl != nil {
+			user = before.proc_decl
+		}
+		uses := c.node_uses[user] // a copy: looping over a missing key would crash
+		for use in uses {
+			if use.node == link.proc_decl {
+				if use.boxed != nil {
+					return use
+				}
+				break
+			}
+		}
+	}
+	return {}
+}
+
+// cycle_advice says why a cycle has a proc in it that nothing there calls, and what to do
+// about the global it starts at. It is "" if every proc is called, as the cycle then
+// explains itself.
+cycle_advice :: proc(c: ^Checker, why: Node_Use, global: string) -> string {
+	if why.boxed == nil {
+		return ""
+	}
+	return fmt.aprintf("; putting %s in an interface counts as using its methods, so declare `%s` without a value and set it in %s",
+		a_type(c, why.boxed), global, "`Main`" if c.pkg.path == "" else "a proc", allocator = c.allocator)
+}
+
 // resolve_global works out the types of a global declaration's variables, the
 // first time one of them is needed (`e`, or nil when none is in
 // particular). With a declared type they are known before the value is
@@ -87,7 +123,8 @@ resolve_global :: proc(c: ^Checker, d: ^ast.Var_Decl, e: ^Entity = nil) {
 	for link, i in c.chain {
 		if link.global == d {
 			if d.type == nil {
-				errorf(c, e.pos, "initialization cycle: %s", break_chain(c, i, e.name))
+				why := why_in_chain(c, i)
+				errorf(c, e.pos, "initialization cycle: %s%s", break_chain(c, i, e.name), cycle_advice(c, why, e.name))
 			}
 			return
 		}
@@ -206,14 +243,14 @@ order_globals :: proc(c: ^Checker) {
 		decl: ^ast.Var_Decl,
 		path: []string, // the names on the way to it: the procs, then the global
 		entity: ^Entity, // the global
-		boxed: ^Type, // the first type on the way whose methods count because it goes into an interface
+		why: Node_Use, // the first proc on the way that counts though nothing calls it, if any
 	}
 	State :: enum u8 {Unvisited, Visiting, Done}
 
 	// Every global is searched for on its own, through the procs: what one
 	// search has seen says nothing about another when procs call each other.
 	needs := make(map[^ast.Var_Decl][dynamic]Need, c.allocator)
-	collect :: proc(c: ^Checker, node: Node, seen: ^map[Node]bool, path: []string, boxed: ^Type, needs: ^[dynamic]Need) {
+	collect :: proc(c: ^Checker, node: Node, seen: ^map[Node]bool, path: []string, why: Node_Use, needs: ^[dynamic]Need) {
 		uses := c.node_uses[node] // a copy: looping over a missing key would crash
 		for use in uses {
 			if seen[use.node] {
@@ -226,18 +263,18 @@ order_globals :: proc(c: ^Checker) {
 			case ^ast.Var_Decl:
 				if len(n.values) > 0 {
 					names[len(path)] = use.entity.name
-					append(needs, Need{n, names, use.entity, boxed})
+					append(needs, Need{n, names, use.entity, why})
 				}
 			case ^ast.Proc_Decl:
 				names[len(path)] = proc_name(c, n)
-				collect(c, n, seen, names, boxed if boxed != nil else use.boxed, needs)
+				collect(c, n, seen, names, why if why.boxed != nil else use, needs)
 			}
 		}
 	}
 	for d in c.global_decls {
 		found := make([dynamic]Need, c.allocator)
 		seen := make(map[Node]bool, c.allocator)
-		collect(c, d, &seen, nil, nil, &found)
+		collect(c, d, &seen, nil, {}, &found)
 		needs[d] = found
 	}
 
@@ -268,9 +305,9 @@ order_globals :: proc(c: ^Checker) {
 				}
 				b := strings.builder_make(c.allocator)
 				fmt.sbprintf(&b, "`%s`", need.path[len(need.path) - 1])
-				boxed: ^Type
+				why: Node_Use
 				for step in path[start:] {
-					boxed = boxed if boxed != nil else step.boxed
+					why = why if why.boxed != nil else step.why
 					for name in step.path {
 						fmt.sbprintf(&b, " -> `%s`", name)
 					}
@@ -278,13 +315,8 @@ order_globals :: proc(c: ^Checker) {
 				for name in need.path {
 					fmt.sbprintf(&b, " -> `%s`", name)
 				}
-				boxed = boxed if boxed != nil else need.boxed
-				if boxed != nil {
-					// Nothing in the source calls the method, so say why it counts.
-					fmt.sbprintf(&b, "; putting %s in an interface counts as using its methods, so declare `%s` without a value and set it in %s",
-						a_type(c, boxed), need.entity.name, "`Main`" if c.pkg.path == "" else "a proc")
-				}
-				errorf(c, need.entity.pos, "initialization cycle: %s", strings.to_string(b))
+				why = why if why.boxed != nil else need.why
+				errorf(c, need.entity.pos, "initialization cycle: %s%s", strings.to_string(b), cycle_advice(c, why, need.entity.name))
 			}
 		}
 		state[d] = .Done

@@ -62,7 +62,8 @@ could_fit :: proc(c: ^Checker, t, i: ^Type) -> bool {
 
 // why_not_fits says why a type doesn't fit an interface: the first method that
 // isn't as it must be. It is "" for one that fits. A plain struct goes in as a copy,
-// so it fits only if no method can change it.
+// so it fits only if no method can change it. A method whose own signature has an error
+// in it is taken to fit, since that error was reported.
 why_not_fits :: proc(c: ^Checker, s, i: ^Type, by_reference: bool) -> string {
 	pkg := package_of(c.info, i.pos)
 	for wanted in i.methods {
@@ -77,7 +78,7 @@ why_not_fits :: proc(c: ^Checker, s, i: ^Type, by_reference: bool) -> string {
 		if wanted.is_func && !m.is_func {
 			return fmt.aprintf("its `%s` is a `proc`, not a `func`", name, allocator = c.allocator)
 		}
-		if !same_signature(c, m, wanted) {
+		if !same_signature(c, m, wanted) && !has_broken_signature(c, m) {
 			return fmt.aprintf("its `%s` is a `%s`, not a `%s`", name, signature_text(c, m), signature_text(c, wanted), allocator = c.allocator)
 		}
 	}
@@ -101,6 +102,16 @@ know_signature_of :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		know_signature(c, d)
 	}
 	result_of(c, d)
+}
+
+// has_broken_signature reports whether a type in a proc's known signature is invalid.
+has_broken_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) -> bool {
+	for p in c.info.params[d] {
+		if p.type == t_invalid {
+			return true
+		}
+	}
+	return c.info.results[d] == t_invalid
 }
 
 same_signature :: proc(c: ^Checker, a, b: ^ast.Proc_Decl) -> bool {
