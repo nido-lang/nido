@@ -1295,4 +1295,12 @@ kept: []int
 	// So does returning a list, if what it was lent to keeps a slice.
 	copies(t, "use :: proc() -> [*]int\n\txs: [*]int\n\tfill(&xs)\n\treturn xs\n;\nMain :: proc()\n;\n", false)
 	copies(t, "use :: proc() -> [*]int\n\txs: [*]int\n\tkeep(&xs)\n\treturn xs\n;\nMain :: proc()\n;\n", true)
+	// Which proc runs isn't known through a value or an interface, so it is assumed to.
+	copies(t, "use :: proc(f: proc(xs: &[*]int)) -> [*]int\n\txs: [*]int\n\tf(&xs)\n\treturn xs\n;\nMain :: proc()\n\tuse(fill)\n;\n", true)
+	copies(t, "use :: proc(f: Filler) -> [*]int\n\txs: [*]int\n\tf.Fill(&xs)\n\treturn xs\n;\nFiller :: interface\n\tFill :: proc(xs: &[*]int)\n;\nMain :: proc()\n;\n", true)
+	// A list passed as a value isn't copied for the call: what gives a slice of it copies.
+	copies(t, "use :: proc(f: func(b: B) -> []int, b: B) -> []int => f(b)\nMain :: proc()\n;\n", false)
+	// A recursive call is followed like any other.
+	copies(t, "use :: proc() -> [*]int\n\txs: [*]int\n\tagain_fill(&xs, 3)\n\treturn xs\n;\nagain_fill :: proc(xs: &[*]int, n: int)\n\tif n > 0 do again_fill(&xs, n - 1)\n;\nMain :: proc()\n;\n", false)
+	copies(t, "use :: proc() -> [*]int\n\txs: [*]int\n\tagain_keep(&xs, 3)\n\treturn xs\n;\nagain_keep :: proc(xs: &[*]int, n: int)\n\tif n > 0 do again_keep(&xs, n - 1)\n\tkept = xs[:]\n;\nMain :: proc()\n;\n", true)
 }

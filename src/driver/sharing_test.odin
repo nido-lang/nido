@@ -345,3 +345,153 @@ lib.Box{Items = [2]}
 1 lib.Box{Items = [5]}
 `)
 }
+
+// Nothing can change a `::` global through a slice, however the call that gives the slice
+// is made, nor through a list that a `func` gives back after it was given one.
+@(test)
+globals_and_indirect_calls :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `B :: struct
+	items: [*]int
+;
+Q as distinct B
+B.All :: func() -> []int => self.items[:]
+B.Even :: func(n: int) -> []int => n == 0 ? self.items[:] : self.Odd(n - 1)
+B.Odd :: func(n: int) -> []int => n == 0 ? zero : self.Even(n - 1)
+B.Down :: func(n: int) -> []int
+	if n > 0 do return self.Down(n - 1)
+	return self.items[:]
+;
+Any :: interface
+	All :: func() -> []int
+;
+Picker :: interface
+	Pick :: func(b: B, tags: [*]int) -> []int
+	Ref :: func(b: &B) -> []int
+	Same :: func(tags: [*]int) -> [*]int
+;
+Real :: struct
+	n: int
+;
+Real.Pick :: func(b: B, tags: [*]int) -> []int => len(tags) > 5 ? zero : b.All()
+Real.Ref :: func(b: &B) -> []int => b.items[:]
+Real.Same :: func(tags: [*]int) -> [*]int => tags
+
+TAGS :: [*]int{1, 2}
+BOX :: B{{1, 2}}
+LISTS :: [*][*]int{{1, 2}}
+MAPS :: map[string][*]int{"a" = {1, 2}}
+PICK :: func(b: B) -> []int => b.All()
+
+same :: func(xs: [*]int) -> [*]int => xs
+same_block :: func(xs: [*]int) -> [*]int
+	return xs
+;
+same_named :: func(xs: [*]int) -> (r: [*]int)
+	r = xs
+	return
+;
+same_or :: func(xs: [*]int, t: bool) -> [*]int => t ? xs : same(xs)
+same_twice :: func(xs: [*]int) -> ([*]int, [*]int)
+	return xs, xs
+;
+same_deep :: func(xs: [*]int, n: int) -> [*]int => n == 0 ? xs : same_deep(xs, n - 1)
+same_first :: func(xss: [*][*]int) -> [*]int => xss[0]
+same_box :: func(b: B) -> B => b
+same_conv :: func(b: B) -> Q => Q(b)
+tags :: func() -> [*]int => TAGS
+found :: func(k: string) -> [*]int => MAPS[k] or_else TAGS
+reads :: func() -> int => TAGS[0] + BOX.items[0] + LISTS[0][0] + MAPS["a"][0]
+made :: proc(f: proc(xs: &[*]int)) -> [*]int
+	xs := [*]int{1, 2}
+	f(&xs)
+	return xs
+;
+kept: []int
+keep :: proc(xs: &[*]int)
+	kept = xs[:]
+;
+check :: proc(name: string, s: []int)
+	s[0] = 9
+	ok := reads() == 4 && TAGS[0] == 1 && BOX.items[0] == 1 && LISTS[0][0] == 1 && MAPS["a"][0] == 1
+	println(name, ok ? "kept" : "LEAKED")
+;
+
+Main :: proc()
+	// Through an interface's method.
+	any: Any = BOX
+	check("interface self", any.All())
+	p: Picker = Real{1}
+	check("interface value", p.Pick(BOX, TAGS))
+	check("interface same", p.Same(TAGS)[:])
+	local := BOX
+	check("interface ref", p.Ref(&local))
+	// Through a value.
+	f: func(b: B) -> []int = func(b) => b.All()
+	check("func value", f(BOX))
+	g := proc(b: B) => b.Even(2)
+	check("proc value", g(BOX))
+	check("global func value", PICK(BOX))
+	h := func(xs: [*]int) => xs
+	check("func value same", h(TAGS)[:])
+	outer := func => BOX.All()
+	check("closure", outer())
+	own :: BOX
+	inner := func => own.All()
+	check("closure of a local", inner())
+	println("local", own)
+	first :: made(keep)
+	kept[0] = 9
+	println("kept by a value", first)
+	// Recursive.
+	check("recursive", BOX.Down(3))
+	check("mutually recursive", BOX.Even(4))
+	// A list that comes back.
+	check("same", same(TAGS)[:])
+	check("same part", same(TAGS)[:1])
+	check("same block", same_block(TAGS)[:])
+	check("same named", same_named(TAGS)[:])
+	check("same ? :", same_or(TAGS, true)[:])
+	check("same deep", same_deep(TAGS, 3)[:])
+	check("same first", same_first(LISTS)[:])
+	check("same box", same_box(BOX).items[:])
+	check("same box method", same_box(BOX).All())
+	check("same converted", same_conv(BOX).items[:])
+	check("global back", tags()[:])
+	check("or_else", found("b")[:])
+	check("or_else found", found("a")[:])
+	x, y := same_twice(TAGS)
+	check("twice", x[:])
+	println(y)
+;
+`}}, `interface self kept
+interface value kept
+interface same kept
+interface ref kept
+func value kept
+proc value kept
+global func value kept
+func value same kept
+closure kept
+closure of a local kept
+local B{items = [1, 2]}
+kept by a value [1, 2]
+recursive kept
+mutually recursive kept
+same kept
+same part kept
+same block kept
+same named kept
+same ? : kept
+same deep kept
+same first kept
+same box kept
+same box method kept
+same converted kept
+global back kept
+or_else kept
+or_else found kept
+twice kept
+[1, 2]
+`)
+}
