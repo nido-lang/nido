@@ -15,3 +15,5 @@
 - Don't read the design docs in full. Grep the headings,
   then read the section you need
 - If the design is unclear, ask. Don't invent syntax
+- When switching over AST nodes, list every case. Use #partial switch
+  only when ignoring the rest is intended
