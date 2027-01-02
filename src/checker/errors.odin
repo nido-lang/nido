@@ -13,8 +13,8 @@ can_fail :: proc(info: ^Info, d: ^ast.Proc_Decl) -> bool {
 
 // A Lost_Error is where a variable with an `error` nobody read gets another value.
 Lost_Error :: struct {
-	pos:  lexer.Pos,
-	name: string,
+	pos: lexer.Pos,
+	var: ^Entity,
 }
 
 // last_result is the last of a proc's or a call's results, or nil if there are none.

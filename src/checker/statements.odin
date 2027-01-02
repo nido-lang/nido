@@ -161,6 +161,9 @@ check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 	owned := false
 	slice: ast.Expr
 	enumeration := named_enum(c, s.over)
+	if !s.by_ref {
+		only_read(c, s.over)
+	}
 	t := check_value(c, s.over) if enumeration == nil else enumeration
 	switch {
 	case t == t_invalid:
@@ -218,10 +221,15 @@ check_elements_changeable :: proc(c: ^Checker, list: ast.Expr) -> (owned: bool, 
 	elements := "values" if kind == .Map else "elements"
 	switch why, root := why_unchangeable(c, list); why {
 	case .Changeable:
+		note_change(c, list)
 		return true, nil
 	case .In_Slice:
 		return false, slice_reached(c, list)
-	case .Reported, .In_Func:
+	case .In_Func:
+		if !in_func(c) { // a `proc` in one
+			errorf(c, pos, "`%s` can't be changed in a `func`", selector_text(c, list))
+		}
+	case .Reported:
 	case .Loop_Var, .Switch_Var, .Param, .Immutable, .In_String:
 		errorf(c, pos, "the %s of `%s` can't be changed: `%s` %s", elements, selector_text(c, list), root, unchangeable_text[why])
 	case .Call_Result:
@@ -338,7 +346,7 @@ check_statements :: proc(c: ^Checker, stmts: []ast.Stmt) {
 				continue
 			}
 			if before, found := unread[e]; found && e.reads == before.reads && e.writes == before.writes + 1 {
-				append(&c.lost_errors, Lost_Error{name.pos, name.name})
+				append(&c.lost_errors, Lost_Error{name.pos, e})
 			}
 			delete_key(&unread, e)
 			if _, is_call := values[i if len(values) > 1 else 0].(^ast.Call_Expr); is_call {
@@ -573,6 +581,7 @@ check_local_decl :: proc(c: ^Checker, d: ^ast.Var_Decl) {
 		if existing, found := c.scope.names[name.name]; found && may_reuse {
 			c.info.defs[name] = existing
 			existing.writes += 1
+			existing.changed = true
 			if check_changeable(c, name, existing, ":=") && counts_match {
 				note_slice(c, existing, values[i])
 				assign_to(c, values[i], value_types[i], existing.type)

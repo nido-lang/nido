@@ -82,8 +82,13 @@ check_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> ^Type {
 		error_at(c, ast.expr_pos(n.expr), "a fixed array can't be sliced")
 		return t_invalid
 	}
-	if t.kind == .List && !check_sliceable(c, n.expr) {
-		return t_invalid
+	if t.kind == .List {
+		if !check_sliceable(c, n.expr) {
+			return t_invalid
+		}
+		if !c.only_read[n] {
+			note_slice_given(c, n.expr)
+		}
 	}
 	if t.kind != .String {
 		t = slice_of(c, sequence_in(t).elem)

@@ -191,7 +191,7 @@ write_type_switch :: proc(e: ^Emitter, s: ^ast.Switch_Stmt, d: ^ast.Proc_Decl) {
 			if len(one.types) == 1 && !checker.is_nil(one.types[0]) {
 				write_take_out(e, entity.type)
 			}
-			opf(e, -1, "stloc %d", entity.local)
+			write_declare(e, entity)
 		}
 		write_block(e, one.body, d)
 		if i < len(s.cases) - 1 && !flow_ended(e) {

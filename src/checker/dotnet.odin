@@ -233,6 +233,7 @@ check_group_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Selecto
 			return false
 		}
 	}
+	note_only_read(c, call, group.members[:])
 	types, ok := check_argument_values(c, call)
 	if !ok {
 		return false

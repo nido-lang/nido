@@ -82,6 +82,7 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		}
 		ok := true
 		for arg in call.args {
+			only_read(c, arg)
 			t := use_value(c, arg, check_value(c, arg))
 			if t == t_invalid {
 				ok = false
@@ -179,14 +180,25 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		case .Loop_Var, .Switch_Var, .Param, .Immutable, .In_String:
 			errorf(c, callee.pos, "the `proc` method `%s` can't be called on `%s`: `%s` %s", name, selector_text(c, callee.expr), root, unchangeable_text[why])
 			return false
-		case .In_Func, .In_Slice:
-			return false // reported above: a `func` can't call a `proc`
+		case .In_Func:
+			// In a `proc` in a `func`, since a `func` can't call a `proc`, as reported above.
+			errorf(c, callee.pos, "`%s` can't be changed in a `func`", selector_text(c, callee.expr))
+			return false
+		case .In_Slice:
+			return false // reported above too
 		case .Call_Result:
 			errorf(c, callee.pos, "the `proc` method `%s` can't be called on a call's result", name)
 			return false
 		case .Not_Variable:
 			errorf(c, callee.pos, "the `proc` method `%s` can only be called on a variable", name)
 			return false
+		}
+	}
+	if on := c.info.types[expr_key(callee.expr)]; on == nil || on.kind != .Pointer {
+		if !m.is_func {
+			note_change(c, callee.expr)
+		} else if !only_reads(c, m) {
+			note_slice_given(c, callee.expr)
 		}
 	}
 	c.info.calls[call] = m
@@ -200,8 +212,55 @@ check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl, na
 	if !match_arguments(c, call, d, name) {
 		return false
 	}
+	note_only_read(c, call, {d})
 	types, ok := check_argument_values(c, call)
 	return assign_arguments(c, call, d, types) && ok
+}
+
+// only_reads reports whether nothing can change what a proc is given by reference or as a
+// slice: a `func` can't, and its result has nothing in it through which its caller could.
+only_reads :: proc(c: ^Checker, d: ^ast.Proc_Decl) -> bool {
+	if !d.is_func {
+		return false
+	}
+	result := result_of(c, d)
+	if result == nil {
+		return true
+	}
+	HOLDERS :: bit_set[Type_Kind]{.Pointer, .Slice, .Interface, .Proc}
+	if result.kind == .Tuple {
+		for t in result.elems {
+			if contains(t, HOLDERS) {
+				return false
+			}
+		}
+		return true
+	}
+	return !contains(result, HOLDERS)
+}
+
+// note_only_read notes the arguments that slice a list only for the proc to read it. That
+// comes before they are checked, which notes any other slice as a way to change the list.
+// `procs` are those it may be a call to.
+note_only_read :: proc(c: ^Checker, call: ^ast.Call_Expr, procs: []^ast.Proc_Decl) {
+	next: for arg in call.args {
+		if _, is_slice := arg.(^ast.Slice_Expr); !is_slice {
+			continue
+		}
+		for d in procs {
+			if !only_reads(c, d) {
+				continue next
+			}
+		}
+		only_read(c, arg)
+	}
+}
+
+// only_read notes that a value, if it slices a list, is used only to read the elements.
+only_read :: proc(c: ^Checker, e: ast.Expr) {
+	if slice, is_slice := e.(^ast.Slice_Expr); is_slice {
+		c.only_read[slice] = true
+	}
 }
 
 // match_arguments finds the parameter of each argument, and notes them in `orders` if
@@ -331,6 +390,14 @@ assign_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl, t
 			} else if !identical(vt, param.type) {
 				errorf(c, ref.pos, "expected %s, got %s", a_type(c, ref_to(c, param.type)), a_type(c, ref_to(c, vt)))
 				ok = false
+			} else if why, _ := why_unchangeable(c, ref.operand); why == .In_Func && !in_func(c) && !d.is_func {
+				// In a `proc` in a `func`, whose variables are outside both.
+				errorf(c, ast.expr_pos(ref.operand), "`%s` can't be changed in a `func`", selector_text(c, ref.operand))
+				ok = false
+			} else if !d.is_func {
+				note_change(c, ref.operand)
+			} else if !only_reads(c, d) {
+				note_slice_given(c, ref.operand)
 			}
 		case param.by_ref:
 			// Without a `&`, a `^T`: it already refers to a `T`.

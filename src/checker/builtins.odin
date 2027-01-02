@@ -26,6 +26,7 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 		return t, t != t_invalid
 
 	case .Len:
+		only_read(c, arg)
 		t := check_value(c, arg)
 		switch {
 		case t == t_invalid:
@@ -71,6 +72,7 @@ check_builtin :: proc(c: ^Checker, call: ^ast.Call_Expr, builtin: Builtin) -> (t
 				}
 				continue
 			}
+			only_read(c, spread.operand)
 			vt := check_value(c, spread.operand)
 			switch {
 			case vt == t_invalid || list == nil:
@@ -223,6 +225,7 @@ check_changed_list :: proc(c: ^Checker, arg: ast.Expr, name: string, maps: bool)
 			return nil
 		}
 	}
+	note_change(c, value)
 	return t
 }
 

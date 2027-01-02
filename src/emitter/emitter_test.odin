@@ -1223,3 +1223,25 @@ procs_written_as_values_emit :: proc(t: ^testing.T) {
 		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
 	}
 }
+
+@(test)
+closures_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	// A captured variable is in a box of its own, and its closure an object with the box.
+	il := emit_src(t, "Main :: proc()\n\tn := 1\n\tk := 2\n\tf := proc(a: int)\n\t\tn += a\n\t;\n\tf(k)\n\tprintln(n)\n;\n")
+	for want in ([]string{
+		".locals init (class '__Box'<int32> 'n', int32 'k', class '__Proc_0' 'f')\n",
+		"    ldc.i4 1\n    newobj instance void class '__Box'<int32>::.ctor(!0)\n    stloc 0\n    ldc.i4 2\n    stloc 1\n",
+		"    newobj instance void '__Closure_0'::.ctor()\n    dup\n    ldloc 0\n    stfld class '__Box'<int32> '__Closure_0'::'n#0'\n    ldftn instance void '__Closure_0'::'__inline_0'(int32)\n",
+		".class private auto ansi sealed beforefieldinit '__Closure_0'\n",
+		"  .method assembly instance void '__inline_0'(int32 'a') cil managed\n  {\n    .maxstack 8\n    ldarg 0\n    ldfld class '__Box'<int32> '__Closure_0'::'n#0'\n    ldflda !0 class '__Box'<int32>::'value'\n    dup\n    ldobj int32\n    ldarg 1\n    add\n    stobj int32\n",
+		".class private auto ansi sealed beforefieldinit '__Box'<T>\n",
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+	// Nothing of it is in a program without one.
+	il = emit_src(t, "Main :: proc()\n\tn := 1\n\tf := proc(a: int) => println(a)\n\tf(n)\n;\n")
+	testing.expect(t, !strings.contains(il, "__Box") && !strings.contains(il, "__Closure"))
+}

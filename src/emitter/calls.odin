@@ -79,6 +79,9 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 // as in `int32 'Arena'::'add'(int32, int32)`.
 method_ref :: proc(e: ^Emitter, d: ^ast.Proc_Decl) -> string {
 	result := e.info.results[d]
+	if is_closure(e, d) {
+		return fmt.aprintf("instance %s %s::'%s'(%s)", il_type(e, result) if result != nil else "void", closure_class(e, d), proc_il_name(e, d), param_types(e, d), allocator = e.allocator)
+	}
 	return fmt.aprintf("%s %s::'%s'(%s)", il_type(e, result) if result != nil else "void", class_at(e, d.pos), proc_il_name(e, d), param_types(e, d), allocator = e.allocator)
 }
 
@@ -285,15 +288,18 @@ write_reference :: proc(e: ^Emitter, arg: ast.Expr) {
 
 // through_address reports whether a variable is stored through an address:
 // `self` and `&` parameters, which are the caller's variable, and the variable
-// of a `for &v` loop, which is the element.
+// of a `for &v` loop, which is the element; and one that a closure uses, which is in a box.
 through_address :: proc(entity: ^checker.Entity) -> bool {
-	return entity.is_self || entity.by_ref
+	return entity.is_self || entity.by_ref || entity.captured
 }
 
-// write_variable_address pushes the address such a variable holds.
+// write_variable_address pushes the address of such a variable.
 write_variable_address :: proc(e: ^Emitter, entity: ^checker.Entity) {
 	if entity.is_self {
 		op(e, "ldarg 0", +1)
+	} else if entity.captured {
+		write_box(e, entity)
+		opf(e, 0, "ldflda !0 %s::'value'", box_il(e, entity.type))
 	} else {
 		opf(e, +1, "%s %d", "ldarg" if entity.param else "ldloc", entity.local)
 	}

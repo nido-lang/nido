@@ -91,7 +91,8 @@ write_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 write_range_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	entity := e.info.loop_vars[s]
 	t := entity.type
-	i := entity.local
+	// A closure's variable is another one on each pass, so the loop counts on its own.
+	i := new_temp(e, d, "__at", t) if entity.captured else entity.local
 	// For a distinct number the loop variable is wrapped, and it is
 	// unwrapped wherever it is compared or stepped; the end isn't.
 	end := new_temp(e, d, "__end", checker.base_of(t))
@@ -129,6 +130,10 @@ write_range_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	opf(e, -1, "brfalse L%d", labels.done)
 
 	write_label(e, body)
+	if entity.captured {
+		opf(e, +1, "ldloc %d", i)
+		write_declare(e, entity)
+	}
 	write_block(e, s.body, d)
 
 	// Another step? The distance left is end - i (up) or i - end (down).
@@ -184,12 +189,12 @@ write_string_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	opf(e, -2, "bge L%d", labels.done)
 	if has_index {
 		opf(e, +1, "ldloc %d", next)
-		opf(e, -1, "stloc %d", index.local)
+		write_declare(e, index)
 	}
 	opf(e, +1, "ldloc %d", text)
 	opf(e, +1, "ldloca %d", next)
 	call_helper(e, .Next_Rune)
-	opf(e, -1, "stloc %d", e.info.loop_vars[s].local)
+	write_declare(e, e.info.loop_vars[s])
 	write_block(e, s.body, d)
 	opf(e, 0, "br L%d", labels.again)
 	write_label(e, labels.done)
@@ -210,7 +215,7 @@ write_each_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	all := slice_type(e, t.elem)
 	slice_il, list_il := il_type(e, all), il_type(e, t)
 	items := new_temp(e, d, "__items", all)
-	at := index.local if has_index else new_temp(e, d, "__at", checker.t_int)
+	at := index.local if has_index && !index.captured else new_temp(e, d, "__at", checker.t_int)
 	labels := new_loop(e, s)
 
 	list, changes := -1, -1
@@ -250,6 +255,10 @@ write_each_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	opf(e, +1, "ldloc %d", items)
 	write_len(e, all)
 	opf(e, -2, "bge L%d", labels.done)
+	if has_index && index.captured {
+		opf(e, +1, "ldloc %d", at)
+		write_declare(e, index)
+	}
 
 	opf(e, +1, "ldloc %d", items)
 	opf(e, 0, "ldfld !0[] %s::'array'", slice_il)
@@ -258,7 +267,7 @@ write_each_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	opf(e, +1, "ldloc %d", at)
 	op(e, "add", -1)
 	write_load_element(e, il_type(e, t.elem), address = var.by_ref)
-	opf(e, -1, "stloc %d", var.local)
+	write_declare_loop_var(e, var)
 	if list >= 0 && var.by_ref {
 		append(&e.ref_loops, check)
 	}
@@ -275,7 +284,7 @@ write_array_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	index, has_index := e.info.loop_indexes[s]
 	t := checker.sequence_in(checker.type_of(e.info, s.over))
 	array := new_temp(e, d, "__array", t, true)
-	at := index.local if has_index else new_temp(e, d, "__at", checker.t_int)
+	at := index.local if has_index && !index.captured else new_temp(e, d, "__at", checker.t_int)
 	labels := new_loop(e, s)
 
 	write_place_address(e, s.over)
@@ -291,6 +300,10 @@ write_array_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	opf(e, -1, "stloc %d", at)
 	opf(e, +1, "ldc.i4 %d", t.size)
 	opf(e, -2, "bge L%d", labels.done)
+	if has_index && index.captured {
+		opf(e, +1, "ldloc %d", at)
+		write_declare(e, index)
+	}
 
 	opf(e, +1, "ldloc %d", array)
 	write_first(e, t)
@@ -299,7 +312,7 @@ write_array_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	if !var.by_ref {
 		opf(e, 0, "ldobj %s", il_type(e, t.elem))
 	}
-	opf(e, -1, "stloc %d", var.local)
+	write_declare_loop_var(e, var)
 	write_block(e, s.body, d)
 	opf(e, 0, "br L%d", labels.again)
 	write_label(e, labels.done)
@@ -355,13 +368,13 @@ write_map_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	write_load_element(e, key_il(e, t))
 	unhold_key(e, t)
 	wrap(e, t.key)
-	opf(e, -1, "stloc %d", var.local)
+	write_declare_loop_var(e, var)
 	if has_value {
 		opf(e, +1, "ldloc %d", it)
 		opf(e, 0, "ldfld !1[] %s::'values'", ty)
 		opf(e, +1, "ldloc %d", place)
 		write_load_element(e, il_type(e, t.elem), address = value.by_ref)
-		opf(e, -1, "stloc %d", value.local)
+		write_declare_loop_var(e, value)
 		if value.by_ref {
 			append(&e.ref_loops, check)
 		}

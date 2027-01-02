@@ -2543,7 +2543,7 @@ proc_written_as_value_errors :: proc(t: ^testing.T) {
 	bad(t, "sort(ps, func(a, b: Nope) => true)", 4, 22, "`Nope` is not declared")
 	bad(t, "b.on_click = proc => 5", 4, 23, "expected a call after `=>`, since a `proc()` has no result")
 	bad(t, "b.on_click = proc => twice(2)", 4, 23, "`twice` is a `func`, so its result must be used")
-	bad(t, "b.on_click = proc => len(ps)", 4, 27, "`ps` is declared outside this `proc`, which can't use it in this version of Nido")
+	bad(t, "b.on_click = proc => len(ps)", 4, 23, "`len` is a `func`, so its result must be used")
 	bad(t, "b.on_click = proc => len(\"a\")", 4, 23, "`len` is a `func`, so its result must be used")
 	bad(t, "b.on_click = proc => save()", 4, 23, "`save` gives an `error`, which must be used")
 	bad(t, "f := func(n: int) => println(n)", 4, 23, "`println` is a `proc`, and a `func` can only call `func`s")
@@ -2554,21 +2554,6 @@ proc_written_as_value_errors :: proc(t: ^testing.T) {
 	bad(t, "for\n\t\tf := proc()\n\t\t\tbreak\n\t\t;\n\t\tf()\n\t;", 6, 4, "`break` can only be used inside a loop")
 	bad(t, "const F := func => 1", 4, 13, "the value of a `const` must be known at compile time")
 	bad(t, "f := proc(n: int)\n\t\tn = 2\n\t;", 5, 3, "`n` can't be changed: it is a parameter")
-
-	// Variables outside it, which closures will share.
-	outside :: proc(t: ^testing.T, body: string, line, column: int, name, word: string, loc := #caller_location) {
-		bad(t, body, line, column, strings.concatenate({"`", name, "` is declared outside this `", word, "`, which can't use it in this version of Nido"}, context.temp_allocator), loc)
-	}
-	outside(t, "limit := 5\n\tsort(ps, func(a, b) => a.score >= limit)", 5, 36, "limit", "func")
-	outside(t, "n := 5\n\tf := proc()\n\t\tn += 1\n\t;", 6, 3, "n", "proc")
-	outside(t, "n := 5\n\tf := proc()\n\t\tswap(&n)\n\t;", 6, 9, "n", "proc")
-	outside(t, "f := greet\n\trun(proc => f())", 5, 14, "f", "proc")
-	outside(t, "run(proc => b.on_click())", 4, 14, "b", "proc")
-	outside(t, "for i in 0..<3 do run(proc => println(i))", 4, 40, "i", "proc")
-	outside(t, "f := proc(n: int)\n\t\trun(proc => println(n))\n\t;", 5, 23, "n", "proc")
-	outside(t, "f := proc(n: int) => run(proc => println(n))", 4, 43, "n", "proc")
-	top(t, "use :: proc(n: int) => run(proc => println(n))", 1, 44, "`n` is declared outside this `proc`, which can't use it in this version of Nido")
-	top(t, "Player.Go :: proc() => run(proc => println(self.score))", 1, 44, "`self` is declared outside this `proc`, which can't use it in this version of Nido")
 
 	top(t, "go :: proc(f: proc() = proc => greet())\n;", 1, 24, "a default value must be known at compile time")
 	top(t, "f := func(n: int) => total", 1, 22, "a `func` can only read immutable global data, got `total`")
@@ -2585,4 +2570,171 @@ proc_written_as_value_errors :: proc(t: ^testing.T) {
 	top(t, "f := proc(a: [70000]int, b: int) => println(a, b)", 1, 26, "the parameters before this one take 280000 bytes, and they can take at most 65535")
 	// The `func` around one with a block still can't change a slice it was given.
 	top(t, "use :: func(a: []int) -> int\n\ts := a\n\ts[0] = 1\n\tf := func() -> int\n\t\treturn 1\n\t;\n\treturn f()\n;", 3, 2, "a `func` can only change the elements of a slice it made, got `s`")
+}
+
+// --- Closures (milestone 10) ------------------------------------------------
+
+CLOSURES :: SORT + `
+Team :: struct
+	names: [*]string
+	best: Player
+	captain: ^Player
+;
+Team.Count :: func() -> int => len(self.names)
+Team.All :: func() -> []string => self.names[:]
+Team.Add :: proc(name: string)
+	append(&self.names, name)
+;
+Board :: struct
+	items: [*]int
+;
+Board.Count :: func() -> int => len(self.items)
+Board.All :: func() -> []int => self.items[:]
+Table as distinct Board
+Table.Show :: func() -> []int => self.items[:]
+peek :: func(n: &int) -> int => n
+sum :: func(ns: []int) -> int => len(ns)
+same :: func(ns: []int) -> []int => ns
+give :: proc(ns: []int)
+;
+pair :: proc() -> (int, int)
+	return 1, 2
+;
+Any :: interface
+	Count :: func() -> int
+;
+`
+
+@(test)
+closures :: proc(t: ^testing.T) {
+	good :: proc(t: ^testing.T, body: string, more := "", loc := #caller_location) {
+		expect_ok(t, with_procs(body, strings.concatenate({more, CLOSURES}, context.temp_allocator)), loc)
+	}
+	// A `proc` shares any variable.
+	good(t, "n := 5\n\tf := proc()\n\t\tn += 1\n\t\tn = 2\n\t\tswap(&n)\n\t;\n\tf()\n\tn = 3")
+	good(t, "f := greet\n\trun(proc => f())")
+	good(t, "b: Button\n\trun(proc => b.on_click())\n\tp := new Player{}\n\trun(proc => p.Hit(1))\n\tps := []int{1}\n\tg := proc()\n\t\tps[0] = 2\n\t;\n\tg()")
+	good(t, "for i in 0..<3 do run(proc => println(i))")
+	good(t, "f := proc(n: int) => run(proc => println(n))\n\tf(1)")
+	good(t, "f: proc(n: int)\n\tf = proc(n: int)\n\t\tif n > 0 do f(n - 1)\n\t;\n\tf(3)")
+	good(t, "counter()()", "counter :: func() -> proc() -> int\n\tn := 0\n\treturn proc() => up(&n)\n;\nup :: proc(n: &int) -> int\n\tn += 1\n\treturn n\n;\n")
+
+	// A `func` reads what never changes: `::`, parameters, loop variables and the rest.
+	good(t, "limit := 5\n\tps: []Player\n\tsort(ps, func(a, b) => a.score >= limit)")
+	good(t, "const TOP := 5\n\tLIMIT :: 6\n\tk := 7\n\tfinal :: k\n\tk = 8\n\tf := func(n: int) => n + TOP + LIMIT + final + START\n\tprintln(f(k))", "START :: 5\n")
+	good(t, "println(add(2)(3))", "add :: func(a: int) -> func(b: int) -> int => func(b) => a + b\n")
+	good(t, "for i in 0..<3\n\t\tf := func => i\n\t\tprintln(f())\n\t;")
+	good(t, "n: int\n\tf := func => n\n\tg := func => f() + 1\n\tprintln(g())")
+	good(t, "team := Team{}.best\n\tnames := [*]string{\"a\"}\n\tm := map[string]int{\"a\" = 1}\n\tf := func => team.score + len(names) + m[\"a\"] + len(names[0])\n\tfor name in names do println(name, f())")
+	// What a `func` is given with `&`, or as a slice, it can't change.
+	good(t, "n := 1\n\txs := [*]int{1}\n\tf := func => peek(&n) + sum(xs[:]) + n + xs[0]\n\tprintln(f(), peek(&n), sum(xs[:]))")
+	good(t, "xs := [*]int{1}\n\tys := [*]int{}\n\tf := func => xs[0]\n\tfor x in xs[:] do println(x)\n\tprintln(len(xs[:]), xs[:], $\"{xs[:]}\", f())\n\tappend(&ys, ..xs[:])\n\tys = [*]int(xs[:])")
+	// Nor can anything change a variable without a list through what such a `func` gives.
+	good(t, "p := Player{}\n\tn := 1\n\tf := func => p.score + n\n\tprintln(p.Check() == nil, same_as(&n), f())", "Player.Check :: func() -> error => nil\nsame_as :: func(n: &int) -> []int => []int{n}\n")
+	// A variable of the same name, and one that is new on each pass.
+	good(t, "n := 1\n\tf := func => n\n\tif true\n\t\tn := 2\n\t\tn = 3\n\t\tprintln(n)\n\t;\n\tprintln(f())")
+	// A `proc` in a `func` can change that `func`'s own variables.
+	good(t, "println(make_it())", "make_it :: func() -> proc()\n\tn := 0\n\treturn proc => swap(&n)\n;\n")
+
+	// Only the variables that a closure uses count as read.
+	expect_warnings(t, with_procs("a := 1\n\tb := 2\n\tf := func => a\n\tprintln(f())", ""), {"3:2 `b` is declared but never read"})
+	expect_warnings(t, with_procs("a := 1\n\tf := proc()\n\t\ta = 2\n\t;\n\tf()", ""), {"2:2 `a` is declared but never read"})
+	// A closure may read an `error` whenever it is called.
+	expect_warnings(t, with_procs("err := save()\n\tshow := proc => println(err)\n\terr = save()\n\tshow()\n\terr = save()\n\tshow()", "save :: proc() -> error => nil\n"), {})
+	expect_warnings(t, with_procs("err := save()\n\terr = save()\n\tprintln(err)", "save :: proc() -> error => nil\n"), {"3:2 the `error` in `err` is replaced before it is read"})
+}
+
+@(test)
+closure_errors :: proc(t: ^testing.T) {
+	// `body` starts at 3:2.
+	bad :: proc(t: ^testing.T, body: string, line, column: int, message: string, loc := #caller_location) {
+		src := with_procs(strings.concatenate({"team: Team\n\t", body}, context.temp_allocator), CLOSURES)
+		expect_only(t, src, line, column, message, loc)
+	}
+	top :: proc(t: ^testing.T, decl: string, line, column: int, message: string, loc := #caller_location) {
+		src := strings.concatenate({decl, "\nMain :: proc()\n;\n", CLOSURES}, context.temp_allocator)
+		expect_only(t, src, line, column, message, loc)
+	}
+	changes :: proc(t: ^testing.T, body: string, line, column: int, name: string, loc := #caller_location) {
+		bad(t, body, line, column, strings.concatenate({"`", name, "` changes, so a `func` can't read it"}, context.temp_allocator), loc)
+	}
+
+	// Every way to change a variable, before or after.
+	changes(t, "n := 5\n\tf := func => n\n\tn = 6\n\tprintln(f())", 4, 15, "n")
+	changes(t, "n := 5\n\tn = 6\n\tf := func => n\n\tprintln(f())", 5, 15, "n")
+	changes(t, "n: int\n\tn = 6\n\tf := func => n\n\tprintln(f())", 5, 15, "n")
+	changes(t, "n := 5\n\tf := func => n + n\n\tn += 1\n\tprintln(f())", 4, 15, "n")
+	changes(t, "n := 5\n\tf := func => n\n\tn, m := pair()\n\tprintln(f(), m)", 4, 15, "n")
+	changes(t, "n := 5\n\tf := func => n\n\tswap(&n)\n\tprintln(f())", 4, 15, "n")
+	changes(t, "n := 5\n\tf := func => n\n\tg := proc => swap(&n)\n\tg()\n\tprintln(f())", 4, 15, "n")
+	changes(t, "n := 5\n\tf := func => n\n\tg := proc()\n\t\tn = 1\n\t;\n\tg()\n\tprintln(f())", 4, 15, "n")
+	changes(t, "p := Player{}\n\tf := func => p.score\n\tp.score = 1\n\tprintln(f())", 4, 15, "p")
+	changes(t, "p := Player{}\n\tf := func => p.score\n\tp.Hit(1)\n\tprintln(f())", 4, 15, "p")
+	changes(t, "p := Player{}\n\tf := func => p.score\n\tswap(&p.score)\n\tprintln(f())", 4, 15, "p")
+	changes(t, "xs := [*]int{1}\n\tf := func => len(xs)\n\tappend(&xs, 1)\n\tprintln(f())", 4, 19, "xs")
+	changes(t, "xs := [*]int{1}\n\tf := func => len(xs)\n\txs[0] = 1\n\tprintln(f())", 4, 19, "xs")
+	changes(t, "xs := [*]int{1}\n\tf := func => len(xs)\n\tfor &x in xs do x = 1\n\tprintln(f())", 4, 19, "xs")
+	changes(t, "m := map[int]int{}\n\tf := func => len(m)\n\tfor _, &x in m do x = 1\n\tprintln(f())", 4, 19, "m")
+	changes(t, "a: [3]int\n\tf := func => a[0]\n\ta[1] += 1\n\tprintln(f())", 4, 15, "a")
+	// A `func` inside a `func`, and a `proc` inside one.
+	changes(t, "n := 5\n\tf := func()-> int\n\t\tg := func => n\n\t\treturn g()\n\t;\n\tn = 6\n\tprintln(f())", 5, 16, "n")
+	changes(t, "n := 5\n\tf := func => proc => println(n)\n\tn = 6\n\tf()()", 4, 31, "n")
+	// Its elements can change through a slice.
+	SLICED :: "`xs` can change through a slice, so a `func` can't read it"
+	bad(t, "xs := [*]int{1}\n\tf := func => xs[0]\n\tgive(xs[:])\n\tprintln(f())", 4, 15, SLICED)
+	bad(t, "xs := [*]int{1}\n\tf := func => xs[0]\n\ts := same(xs[:])\n\ts[0] = 2\n\tprintln(f())", 4, 15, SLICED)
+	bad(t, "xs := [*]int{1}\n\tf := func => xs[:]\n\tprintln(f())", 4, 15, SLICED)
+	bad(t, "b: Board\n\tf := func => b.Count()\n\ts := b.All()\n\ts[0] = 2\n\tprintln(f())", 4, 15, "`b` can change through a slice, so a `func` can't read it")
+
+	// A conversion gives the same list.
+	bad(t, "b := Board{}\n\tf := func => b.Count()\n\ts := Table(b).items[:]\n\ts[0] = 2\n\tprintln(f())", 4, 15, "`b` can change through a slice, so a `func` can't read it")
+	bad(t, "b := Board{}\n\tf := func => b.Count()\n\ts := Table(b).Show()\n\ts[0] = 2\n\tprintln(f())", 4, 15, "`b` can change through a slice, so a `func` can't read it")
+	bad(t, "xs := [*]int{1}\n\tf := func => xs[0]\n\tfor &x in xs[:] do x = 2\n\tprintln(f())", 4, 15, SLICED)
+	bad(t, "xs := [*]int{1}\n\tall: [*][]int\n\tf := func => xs[0]\n\tappend(&all, xs[:])\n\tprintln(f())", 5, 15, SLICED)
+
+	// What a variable refers to can change.
+	holds :: proc(t: ^testing.T, body: string, line, column: int, name: string, loc := #caller_location) {
+		bad(t, body, line, column, strings.concatenate({"`", name, "` holds something that can change, so a `func` can't read it"}, context.temp_allocator), loc)
+	}
+	holds(t, "p := new Player{}\n\tf := func => p.score\n\tprintln(f())", 4, 15, "p")
+	holds(t, "player := new Player{}\n\tp :: player\n\tf := func => p.score\n\tprintln(f())", 5, 15, "p")
+	holds(t, "s := []int{1}\n\tf := func => s[0]\n\tprintln(f())", 4, 15, "s")
+	holds(t, "f := func => team.best.score\n\tprintln(f())", 3, 15, "team")
+	holds(t, "a: Any\n\tf := func => a == nil\n\tprintln(f())", 4, 15, "a")
+
+	// A `func` can't change one.
+	bad(t, "n := 5\n\tf := func() -> int\n\t\tn = 1\n\t\treturn 1\n\t;\n\tprintln(f(), n)", 5, 3, "`n` can't be changed in a `func`")
+	bad(t, "n := 5\n\tf := func() -> int\n\t\tn += 1\n\t\treturn 1\n\t;\n\tprintln(f(), n)", 5, 3, "`n` can't be changed in a `func`")
+	bad(t, "p := Player{}\n\tf := func() -> int\n\t\tp.score = 1\n\t\treturn 1\n\t;\n\tprintln(f(), p)", 5, 3, "`p.score` can't be changed in a `func`")
+	bad(t, "xs := [*]int{1}\n\tf := func() -> int\n\t\tappend(&xs, 1)\n\t\treturn 1\n\t;\n\tprintln(f(), xs)", 5, 11, "`xs` can't be changed in a `func`")
+	bad(t, "xs := [*]int{1}\n\tf := func() -> int\n\t\tfor &x in xs do x = 1\n\t\treturn 1\n\t;\n\tprintln(f(), xs)", 5, 19, "`x` can't be changed in a `func`")
+	// Nor can a `proc` inside the `func`.
+	bad(t, "n := 5\n\tf := func => proc => swap(&n)\n\tf()()\n\tprintln(n)", 4, 29, "`n` can't be changed in a `func`")
+	bad(t, "p := Player{}\n\tf := func => proc => p.Hit(1)\n\tf()()\n\tprintln(p)", 4, 23, "`p` can't be changed in a `func`")
+	bad(t, "xs := [*]int{1}\n\tf := func() -> proc()\n\t\treturn proc => append(&xs, 1)\n\t;\n\tf()()\n\tprintln(xs)", 5, 26, "`xs` can't be changed in a `func`")
+	bad(t, "xs := [*]int{1}\n\tf := func() -> proc()\n\t\tg := proc()\n\t\t\tfor &x in xs do x = 1\n\t\t;\n\t\treturn g\n\t;\n\tf()()\n\tprintln(xs)", 6, 14, "`xs` can't be changed in a `func`")
+
+	// References that could be gone by then.
+	outlive :: proc(name, word: string) -> string {
+		return strings.concatenate({"`", name, "` is a reference that this `", word, "` could outlive, so copy what it needs into a variable first"}, context.temp_allocator)
+	}
+	top(t, "Player.Go :: proc() => run(proc => println(self.score))", 1, 44, outlive("self", "proc"))
+	top(t, "use :: proc(n: &int) => run(proc => println(n))", 1, 45, outlive("n", "proc"))
+	top(t, "use :: func(n: &int) -> func() -> int => func => n", 1, 50, outlive("n", "func"))
+	bad(t, "xs := [*]int{1}\n\tfor &x in xs do run(proc => println(x))", 4, 38, outlive("x", "proc"))
+
+	// As before.
+	bad(t, "for i in 0..<3\n\t\tf := proc()\n\t\t\ti = 1\n\t\t;\n\t\tf()\n\t\tprintln(i)\n\t;", 5, 4, "`i` can't be changed: it is a loop variable")
+	bad(t, "k :: 1\n\tf := proc()\n\t\tk = 2\n\t;\n\tf()\n\tprintln(k)", 5, 3, "`k` can't be changed: it is declared with `::`")
+	bad(t, "fact := func(n: int) -> int => fact(n - 1)\n\tprintln(fact(1))", 3, 33, "`fact` is not declared")
+}
+
+// expect_only checks that a program has one error.
+expect_only :: proc(t: ^testing.T, src: string, line, column: int, message: string, loc := #caller_location) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	_, _, errors := check_src(t, src, loc)
+	only := len(errors) == 1 && errors[0].pos.line == line && errors[0].pos.column == column && errors[0].message == message
+	testing.expectf(t, only, "src %q\n  got:  %v\n  want: %d:%d %s", src, errors[:], line, column, message, loc = loc)
 }

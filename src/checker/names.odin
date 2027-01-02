@@ -43,6 +43,9 @@ Entity :: struct {
 	imported:  ^ast.Package,   // the package an import names
 	members:   ^Type,          // for a built-in type's .NET name, such as `System.Int32`: a class with its static members
 	reads, writes: int,        // how often a variable is read, and given a value after its declaration
+	captured:  bool,           // a local variable that a closure uses
+	changed:   bool,           // a local variable that gets another value after its declaration, or a part of it does
+	sliced:    bool,           // a local variable with a list whose elements something may change through a slice
 	used:      bool,           // a local variable that is read or passed by reference, or an import whose name is used
 	builtin:   Maybe(Builtin), // a proc built into the compiler, which has no `proc_decl`
 
@@ -56,7 +59,7 @@ Entity :: struct {
 // package's top level, or a proc's body.
 Scope :: struct {
 	parent: ^Scope,
-	inline: bool, // of a proc written as a value: variables further out aren't its own
+	inline: ^ast.Proc_Decl, // the proc written as a value that it is the outermost scope of: variables further out aren't its own
 	names:  map[string]^Entity,
 }
 
@@ -89,20 +92,101 @@ find :: proc(c: ^Checker, id: ^ast.Ident) -> ^Entity {
 	return nil
 }
 
-// is_outside reports whether a name that was found is a variable of a proc around the one
-// being checked, which is written as a value.
-is_outside :: proc(c: ^Checker, e: ^Entity) -> bool {
+// closures_between returns the procs written as values that are between the code being
+// checked and the variable `e` of a proc around them, innermost first. There are none if
+// `e` is the proc's own, or isn't a local variable.
+closures_between :: proc(c: ^Checker, e: ^Entity) -> []^ast.Proc_Decl {
 	if e.kind != .Variable || e.global {
-		return false
+		return nil
 	}
-	outside := false
+	procs := make([dynamic]^ast.Proc_Decl, c.allocator)
 	for s := c.scope; s != nil; s = s.parent {
 		if s.names[e.name] == e {
-			return outside
+			return procs[:]
 		}
-		outside = outside || s.inline
+		if s.inline != nil {
+			append(&procs, s.inline)
+		}
 	}
-	return false
+	return nil
+}
+
+// func_between returns the innermost `func` of those, or nil if there is none. It can only
+// read the variable, and so can a `proc` inside it.
+func_between :: proc(c: ^Checker, e: ^Entity) -> ^ast.Proc_Decl {
+	for d in closures_between(c, e) {
+		if d.is_func {
+			return d
+		}
+	}
+	return nil
+}
+
+// A Func_Read is the first place where a `func` uses a variable outside it, which must
+// never change.
+Func_Read :: struct {
+	pos:    lexer.Pos,
+	var:    ^Entity,
+	reader: ^ast.Proc_Decl,
+}
+
+// capture records that the closures between the code being checked and the variable `e`
+// share it, and reports whether they can. One inside another gets it from the outer one.
+capture :: proc(c: ^Checker, pos: lexer.Pos, e: ^Entity) -> bool {
+	closures := closures_between(c, e)
+	if len(closures) == 0 {
+		return true
+	}
+	if e.is_self || e.by_ref {
+		errorf(c, pos, "`%s` is a reference that this `%s` could outlive, so copy what it needs into a variable first", e.name, "func" if in_func(c) else "proc")
+		return false
+	}
+	if reader := func_between(c, e); reader != nil && e.type != t_invalid {
+		if holds_reference(e.type) {
+			errorf(c, pos, "`%s` holds something that can change, so a `func` can't read it", e.name)
+			return false
+		}
+		seen := false
+		for read in c.func_reads {
+			seen = seen || read.var == e && read.reader == reader
+		}
+		if !seen {
+			append(&c.func_reads, Func_Read{pos, e, reader})
+		}
+	}
+	e.captured = true
+	next: for d in closures {
+		if d not_in c.info.captures {
+			c.info.captures[d] = make([dynamic]^Entity, c.allocator)
+		}
+		captures := &c.info.captures[d]
+		for other in captures {
+			if other == e {
+				continue next
+			}
+		}
+		append(captures, e)
+	}
+	return true
+}
+
+// check_func_captures reports the variables that a `func` reads and that change, now that
+// every change is known.
+check_func_captures :: proc(c: ^Checker) {
+	next: for read in c.func_reads {
+		for other in c.errors {
+			if other.pos == read.pos {
+				continue next // such as one for changing it there
+			}
+		}
+		switch {
+		case read.var.changed:
+			errorf(c, read.pos, "`%s` changes, so a `func` can't read it", read.var.name)
+		case read.var.sliced:
+			errorf(c, read.pos, "`%s` can change through a slice, so a `func` can't read it", read.var.name)
+		}
+	}
+	clear(&c.func_reads)
 }
 
 // find_name finds what a plain name, or a name after a package's as in
@@ -167,8 +251,7 @@ resolve_name :: proc(c: ^Checker, e: ast.Expr) -> (entity: ^Entity, is_name: boo
 	#partial switch n in e {
 	case ^ast.Ident:
 		switch {
-		case entity != nil && is_outside(c, entity):
-			errorf(c, n.pos, "`%s` is declared outside this `%s`, which can't use it in this version of Nido", n.name, "func" if in_func(c) else "proc")
+		case entity != nil && !capture(c, n.pos, entity):
 			return nil, true
 		case entity != nil:
 			c.info.uses[n] = entity

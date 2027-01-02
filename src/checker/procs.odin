@@ -218,7 +218,9 @@ enter_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	c.info.locals[d] = make([dynamic]^Entity, c.allocator)
 	c.proc_decl = d
 	c.scope = new_scope(c, c.scope if d.is_value else c.package_scope)
-	c.scope.inline = d.is_value
+	if d.is_value {
+		c.scope.inline = d
+	}
 	if t := c.info.receivers[d]; t != nil {
 		self := new_entity(c, .Variable, "self", d.pos, t)
 		self.is_self = true
@@ -576,6 +578,12 @@ check_proc_lit :: proc(c: ^Checker, n: ^ast.Proc_Lit, to: ^Type, place := "") ->
 	}
 	pop(&c.chain)
 	c.scope, c.proc_decl, c.loops, c.slice_changes = saved_scope, saved_proc, saved_loops, saved_changes
+	if d in c.info.captures {
+		// It becomes a method of an object that holds the variables, which is argument 0.
+		for param in c.info.params[d] {
+			param.local += 1
+		}
+	}
 
 	if !ok || c.info.results[d] == t_invalid {
 		return t_invalid

@@ -56,9 +56,14 @@ proc_il_name :: proc(e: ^Emitter, d: ^ast.Proc_Decl) -> string {
 	return fmt.aprintf("__inline_%d", e.inline_numbers[d], allocator = e.allocator)
 }
 
-// write_proc_value pushes a proc as a value: a new delegate, with no object to go with it.
+// write_proc_value pushes a proc as a value: a new delegate, and for a closure the object
+// with its variables.
 write_proc_value :: proc(e: ^Emitter, d: ^ast.Proc_Decl, t: ^checker.Type) {
-	op(e, "ldnull", +1)
+	if is_closure(e, d) {
+		write_closure_object(e, d)
+	} else {
+		op(e, "ldnull", +1)
+	}
 	opf(e, +1, "ldftn %s", method_ref(e, d))
 	opf(e, -1, "newobj instance void %s::.ctor(object, native int)", delegate_name(e, t))
 }

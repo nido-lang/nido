@@ -39,6 +39,8 @@ Emitter :: struct {
 	maps:    bool, // and a map, so it needs MAP
 	held:    bool, // and a `^T` or a map as a key, or a `^map[K]V`, so it needs HELD
 	inline_numbers: map[^ast.Proc_Decl]int, // of the procs written as values, for their names
+	boxes:   bool, // it has a closure that uses a variable, so it needs BOX
+	param_boxes: map[^checker.Entity]int, // the hidden locals with the boxes of the parameters that closures use
 	procs:   [dynamic]^checker.Type, // the proc types it uses, one for each shape (see delegate_name)
 	arrays:  [dynamic]int, // the sizes of the fixed arrays it uses, each an ARRAY; with any, it needs ARRAYS
 	casts:   bool, // it uses a field with an untyped fixed array, so it needs CAST
@@ -105,6 +107,7 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 		tries       = make([dynamic]^ast.Proc_Decl, allocator),
 		generated   = make([dynamic]Generated, allocator),
 		inline_numbers = make(map[^ast.Proc_Decl]int, allocator),
+		param_boxes = make(map[^checker.Entity]int, allocator),
 		procs       = make([dynamic]^checker.Type, allocator),
 		arrays      = make([dynamic]int, allocator),
 		slice_types = make(map[^checker.Type]^checker.Type, allocator),
@@ -155,6 +158,11 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 				strings.write_byte(&e.b, '\n')
 			}
 		}
+		for d in info.inline_procs {
+			if is_closure(&e, d) && checker.package_of(info, d.pos) == pkg {
+				write_closure(&e, d)
+			}
+		}
 		texts[i].types = e.b
 
 		e.b = strings.builder_make(allocator)
@@ -174,7 +182,7 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 			}
 		}
 		for d in info.inline_procs {
-			if checker.package_of(info, d.pos) != pkg {
+			if is_closure(&e, d) || checker.package_of(info, d.pos) != pkg {
 				continue
 			}
 			if !first {
@@ -251,6 +259,10 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 	}
 	// Before the rest, since a parameter's type can need any of them.
 	write_delegates(&e, &il_text)
+	if e.boxes {
+		strings.write_byte(&il_text, '\n')
+		strings.write_string(&il_text, BOX)
+	}
 	if e.slices {
 		strings.write_byte(&il_text, '\n')
 		strings.write_string(&il_text, SLICE)
@@ -462,12 +474,13 @@ global_ref :: proc(e: ^Emitter, g: ^checker.Entity) -> string {
 
 // write_method writes one proc as a static method, or a method as an
 // instance method of its struct, whose `self` is the value's address in
-// argument 0. Public names are `public`; the rest are `assembly` (internal).
+// argument 0, and a closure as one of the object with its variables. Public names are `public`; the rest are `assembly` (internal).
 write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	e.body = strings.builder_make(e.allocator)
 	e.stack, e.max_stack, e.next_label = 0, 0, 0
 	e.temps = make([dynamic]Temp, e.allocator)
 	e.proc_decl = d
+	write_boxes(e, d)
 	if d.body != nil {
 		for stmt in d.body.stmts {
 			write_statement(e, stmt, d)
@@ -498,7 +511,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	if overrides != "" {
 		strings.write_string(&e.b, " hidebysig newslot virtual final")
 	}
-	strings.write_string(&e.b, " instance " if receiver != nil && !of_enum else " static ")
+	strings.write_string(&e.b, " instance " if receiver != nil && !of_enum || is_closure(e, d) else " static ")
 	strings.write_string(&e.b, il_type(e, result) if result != nil else "void")
 	strings.write_byte(&e.b, ' ')
 	write_name(e, enum_method_name(e, d) if of_enum else name)
@@ -521,7 +534,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	fmt.sbprintf(&e.b, "    .maxstack %d\n", max(8, e.max_stack))
 	all_locals := make([dynamic]Temp, e.allocator)
 	for local in locals {
-		append(&all_locals, Temp{local.name, local.type, local.by_ref})
+		append(&all_locals, Temp{local.name, local.type, local.by_ref, local.captured})
 	}
 	append(&all_locals, ..e.temps[:])
 	if len(all_locals) > 0 {
@@ -534,7 +547,7 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 			if i > 0 {
 				strings.write_string(&e.b, ", ")
 			}
-			strings.write_string(&e.b, il_type(e, local.type))
+			strings.write_string(&e.b, box_il(e, local.type) if local.boxed else il_type(e, local.type))
 			if local.by_ref {
 				strings.write_byte(&e.b, '&')
 			}

@@ -19,6 +19,7 @@ Temp :: struct {
 	name:   string, // starting with `__`, which no Nido name can
 	type:   ^checker.Type,
 	by_ref: bool, // it holds the address of one
+	boxed:  bool, // it holds the box of one
 }
 
 // --- Statements -------------------------------------------------------------
@@ -58,7 +59,15 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 		if named, is_named := e.info.named_results[d]; is_named && len(s.values) == 0 {
 			// A bare `return` returns the named results' values.
 			for result in named {
-				opf(e, +1, "ldloc %d", result.local)
+				if through_address(result) {
+					write_variable_address(e, result)
+					opf(e, 0, "ldobj %s", il_type(e, result.type))
+					if holds_list(result.type) { // its closures keep their own
+						write_copy(e, result.type)
+					}
+				} else {
+					opf(e, +1, "ldloc %d", result.local)
+				}
 			}
 			if len(named) > 1 {
 				write_new_tuple(e, e.info.results[d])
@@ -90,6 +99,10 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 				if entity == nil {
 					continue
 				}
+				if entity.captured {
+					write_declare_zero(e, entity)
+					continue
+				}
 				if entity.type.kind == .Struct || has_elements(entity.type) {
 					// Zeroed in place, so a declaration in a loop starts at
 					// zero on every pass.
@@ -109,6 +122,9 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 			for name, i in s.names {
 				if entity := e.info.defs[name]; entity != nil {
 					targets[i] = entity
+					if entity.captured && entity.pos == name.pos {
+						write_declare_zero(e, entity)
+					}
 				}
 			}
 			write_unpack(e, d, checker.type_of(e.info, s.values[0]), targets)
@@ -119,7 +135,11 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 			write_owned(e, value)
 		}
 		#reverse for name in s.names {
-			write_store(e, e.info.defs[name])
+			if entity := e.info.defs[name]; entity != nil && entity.pos != name.pos {
+				write_store(e, entity) // declared before
+			} else {
+				write_declare(e, entity)
+			}
 		}
 
 	case ^ast.Assign_Stmt:
@@ -155,6 +175,15 @@ write_store :: proc(e: ^Emitter, entity: ^checker.Entity) {
 	}
 	if entity.global {
 		opf(e, -1, "stsfld %s", global_ref(e, entity))
+		return
+	}
+	if entity.captured {
+		// The box's address must go beneath the value.
+		value := new_temp(e, e.proc_decl, "__value", entity.type)
+		opf(e, -1, "stloc %d", value)
+		write_variable_address(e, entity)
+		opf(e, +1, "ldloc %d", value)
+		opf(e, -2, "stobj %s", il_type(e, entity.type))
 		return
 	}
 	opf(e, -1, "stloc %d", entity.local)
@@ -610,6 +639,6 @@ write_if :: proc(e: ^Emitter, s: ^ast.If_Stmt, d: ^ast.Proc_Decl) {
 }
 
 new_temp :: proc(e: ^Emitter, d: ^ast.Proc_Decl, name: string, t: ^checker.Type, by_ref := false) -> int {
-	append(&e.temps, Temp{name, t, by_ref})
+	append(&e.temps, Temp{name, t, by_ref, false})
 	return len(e.info.locals[d]) + len(e.temps) - 1
 }

@@ -103,6 +103,7 @@ check_assign :: proc(c: ^Checker, a: ^ast.Assign_Stmt) {
 			errorf(c, ast.expr_pos(target), "expected a variable on the left of `%s`", a.op.text)
 			continue
 		}
+		note_change(c, target)
 		if vt == t_invalid || tt == t_invalid {
 			continue
 		}
@@ -136,6 +137,57 @@ use_variable :: proc(c: ^Checker, name: ast.Expr, e: ^Entity) -> ^Type {
 		c.info.types[expr_key(name)] = e.type
 	}
 	return e.type
+}
+
+// variable_changed returns the variable that changes when `place` does: `a` for `a`,
+// `a.Opened.Day` and `a.items[0]`. It is nil for what is reached through a reference or a
+// slice, which isn't part of any variable. Converting a struct or a fixed array gives the
+// same lists, so those of `Q(a)` are the ones in `a`.
+variable_changed :: proc(c: ^Checker, place: ast.Expr) -> ^Entity {
+	root := place
+	for {
+		if e := entity_of(c.info, root); e != nil {
+			return e if e.kind == .Variable else nil
+		}
+		inside: ast.Expr
+		#partial switch n in root {
+		case ^ast.Selector_Expr:
+			inside = n.expr
+		case ^ast.Index_Expr:
+			if !owns_elements(c, n.expr) {
+				return nil
+			}
+			inside = n.expr
+		case ^ast.Call_Expr:
+			to, is_conversion := c.info.calls[n].(^Type)
+			if !is_conversion || to.kind != .Struct && to.kind != .Array {
+				return nil
+			}
+			inside = n.args[0]
+		case:
+			return nil
+		}
+		if t := c.info.types[expr_key(inside)]; t == nil || t.kind == .Pointer {
+			return nil
+		}
+		root = inside
+	}
+}
+
+// note_change notes that `place`, which can be changed, is.
+note_change :: proc(c: ^Checker, place: ast.Expr) {
+	if e := variable_changed(c, place); e != nil {
+		e.changed = true
+	}
+}
+
+// note_slice_given notes that something may now have a slice of a list in `place`, and
+// change its elements through that.
+note_slice_given :: proc(c: ^Checker, place: ast.Expr) {
+	t := c.info.types[expr_key(place)]
+	if e := variable_changed(c, place); e != nil && t != nil && contains(t, {.List}) {
+		e.sliced = true
+	}
 }
 
 // check_part_changeable reports whether a part of a value, a field such as
@@ -175,7 +227,7 @@ Unchangeable :: enum u8 {
 	Switch_Var,
 	Param,
 	Immutable,    // declared with `::`
-	In_Func,      // `self` in a `func` method, or what a reference points at in a `func`
+	In_Func,      // `self` in a `func` method, what a reference points at in a `func`, or a variable outside one
 	In_Slice,     // an element of a slice in a `func`, which must have made it
 	In_String,    // a character of a string, which never changes
 	Call_Result,
@@ -246,6 +298,7 @@ why_unchangeable :: proc(c: ^Checker, e: ast.Expr) -> (Unchangeable, string) {
 		case entity.loop_var:  return .Switch_Var if entity.switch_var else .Loop_Var, name
 		case entity.param:     return .Param, name
 		case entity.immutable: return .Immutable, name
+		case func_between(c, entity) != nil: return .In_Func, name
 		}
 		return .Changeable, name
 	case ^ast.Call_Expr:
@@ -392,7 +445,7 @@ check_changeable :: proc(c: ^Checker, target: ast.Expr, e: ^Entity, op_text: str
 		errorf(c, pos, "`%s` can't be changed: it is a parameter", name)
 	case e.immutable:
 		errorf(c, pos, "`%s` can't be changed: it is declared with `::`", name)
-	case e.global && in_func(c):
+	case e.global && in_func(c), func_between(c, e) != nil:
 		errorf(c, pos, "`%s` can't be changed in a `func`", name)
 	case:
 		return true

@@ -151,6 +151,7 @@ check_text :: proc(c: ^Checker, n: ^ast.Text_Expr) -> ^Type {
 			strings.write_string(&b, text)
 			continue
 		}
+		only_read(c, part.value)
 		t := use_value(c, part.value, check_value(c, part.value))
 		if t == t_invalid {
 			ok = false

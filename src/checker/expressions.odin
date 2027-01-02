@@ -548,6 +548,7 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 		return t_invalid
 	}
 	arg := call.args[0]
+	only_read(c, arg) // a conversion of a slice copies the elements
 	from := check_value(c, arg)
 	if from == t_invalid {
 		return t_invalid

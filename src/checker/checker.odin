@@ -79,6 +79,7 @@ Info :: struct {
 	classes: [dynamic]^Type, // the .NET classes that bindings declare
 	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
 	proc_types: map[^ast.Proc_Decl]^Type,        // each proc type, by its `signature`
+	captures: map[^ast.Proc_Decl][dynamic]^Entity, // the variables outside it that each closure shares, itself or for one inside it
 	inline_procs: [dynamic]^ast.Proc_Decl, // every proc written where a value goes, in the order checked
 	group_names: map[^ast.Proc_Decl]string, // the .NET name of a proc in a binding that gets it from its group
 	globals: [dynamic]^Entity,                   // every global variable, by package, in the order declared
@@ -207,6 +208,8 @@ Checker :: struct {
 	scopes:     map[^ast.Package]^Scope, // the top level of each package checked so far
 	pkg:        ^ast.Package,    // the package being checked
 	imports:    map[File_Name]^Entity, // the packages each file imports, by the name it uses
+	func_reads: [dynamic]Func_Read, // in the package being checked
+	only_read: map[^ast.Slice_Expr]bool, // those through which nothing can change
 	lost_errors: [dynamic]Lost_Error, // reported if there are no errors
 	listed: map[File_Name]Listed_Name, // the names in imports' lists, which are in `imports` too
 	can_be_unused: [dynamic]^Entity, // the local variables and imports, reported if they are never used
@@ -275,6 +278,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
 	info.proc_types = make(map[^ast.Proc_Decl]^Type, allocator)
 	info.inline_procs = make([dynamic]^ast.Proc_Decl, allocator)
+	info.captures = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.group_names = make(map[^ast.Proc_Decl]string, allocator)
 	info.globals = make([dynamic]^Entity, allocator)
 	info.init_order = make([dynamic]^ast.Var_Decl, allocator)
@@ -293,6 +297,8 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		listed    = make(map[File_Name]Listed_Name, allocator),
 		can_be_unused = make([dynamic]^Entity, allocator),
 		lost_errors = make([dynamic]Lost_Error, allocator),
+		func_reads = make([dynamic]Func_Read, allocator),
+		only_read = make(map[^ast.Slice_Expr]bool, allocator),
 		slice_changes = make([dynamic]Slice_Change, allocator),
 		pointers  = make(map[^Type]^Type, allocator),
 		refs      = make(map[^Type]^Type, allocator),
@@ -413,7 +419,9 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	// Only in a program without errors, where every use has been seen.
 	if len(errors) == 0 {
 		for lost in c.lost_errors {
-			warnf(&c, lost.pos, "the `error` in `%s` is replaced before it is read", lost.name)
+			if !lost.var.captured { // a closure may read it when it is called
+				warnf(&c, lost.pos, "the `error` in `%s` is replaced before it is read", lost.var.name)
+			}
 		}
 		for key, listed in c.listed {
 			if !listed.used {
@@ -543,6 +551,7 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 			check_proc(c, d)
 		}
 	}
+	check_func_captures(c)
 	order_globals(c)
 
 	if pkg.path != "" {
