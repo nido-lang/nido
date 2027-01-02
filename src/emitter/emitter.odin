@@ -3810,7 +3810,11 @@ write_zero :: proc(e: ^Emitter, t: ^checker.Type) {
 // --- Slices -----------------------------------------------------------------
 
 // UNTYPED_SLICE is laid out exactly like a slice, without naming its elements'
-// type, so the memory of one can be used as the other (see field_type).
+// type, so the memory of one can be used as the other (see field_type). `typed` and
+// `untyped` do that with `Unsafe.As`. It is safe because the two have the same fields
+// in the same order, as the test `untyped_fields_emit` checks, and because the type of
+// a field says what its elements are: one only ever gets a slice of that type, and is
+// turned back into the same type. Both give a copy, so no address is left behind.
 UNTYPED_SLICE :: "valuetype '__Untyped_Slice'"
 UNTYPED_LIST  :: "valuetype '__Untyped_List'" // the same for a list
 
@@ -3833,6 +3837,7 @@ SLICE :: `.class private sequential ansi sealed beforefieldinit '__Slice'<T>
   {
     .maxstack 8
     ldarga 0
+    call !!1& ` + UNSAFE + `::As<valuetype '__Untyped_Slice', valuetype '__Slice'<!0>>(!!0&)
     ldobj valuetype '__Slice'<!0>
     ret
   }
@@ -3841,6 +3846,7 @@ SLICE :: `.class private sequential ansi sealed beforefieldinit '__Slice'<T>
   {
     .maxstack 8
     ldarga 0
+    call !!1& ` + UNSAFE + `::As<valuetype '__Slice'<!0>, valuetype '__Untyped_Slice'>(!!0&)
     ldobj valuetype '__Untyped_Slice'
     ret
   }
@@ -4196,7 +4202,9 @@ ARRAYS :: `.class private abstract auto ansi sealed beforefieldinit '__Arrays'<T
 }
 `
 
-// CAST turns a value into one of another type that is laid out the same.
+// CAST turns a value into one of another type that is laid out the same. Safe, because
+// it is only used between a fixed array of slices or lists and the same array of
+// untyped ones (see typed_call), and those have the same layout (see UNTYPED_SLICE).
 CAST :: `.class private abstract auto ansi sealed beforefieldinit '__Cast'<F, T>
   extends [System.Runtime]System.Object
 {
@@ -4204,6 +4212,7 @@ CAST :: `.class private abstract auto ansi sealed beforefieldinit '__Cast'<F, T>
   {
     .maxstack 8
     ldarga 0
+    call !!1& ` + UNSAFE + `::As<!0, !1>(!!0&)
     ldobj !1
     ret
   }
@@ -4371,6 +4380,7 @@ LIST :: `.class private sequential ansi sealed beforefieldinit '__List'<T>
   {
     .maxstack 8
     ldarga 0
+    call !!1& ` + UNSAFE + `::As<valuetype '__Untyped_List', valuetype '__List'<!0>>(!!0&)
     ldobj valuetype '__List'<!0>
     ret
   }
@@ -4379,6 +4389,7 @@ LIST :: `.class private sequential ansi sealed beforefieldinit '__List'<T>
   {
     .maxstack 8
     ldarga 0
+    call !!1& ` + UNSAFE + `::As<valuetype '__List'<!0>, valuetype '__Untyped_List'>(!!0&)
     ldobj valuetype '__Untyped_List'
     ret
   }

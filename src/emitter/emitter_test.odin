@@ -9,6 +9,7 @@ package emitter
 // in IL, because a bare name that is also an IL keyword (a proc named `add`,
 // say) is a syntax error for ilasm.
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 import "../ast"
@@ -940,6 +941,56 @@ fixed_array_elements_emit :: proc(t: ^testing.T) {
 		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
 	}
 	testing.expectf(t, !strings.contains(il, "sizeof"), "want no `sizeof` in the IL:\n%s", il)
+}
+
+@(test)
+untyped_fields_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	// A field through which a struct contains itself changes type with
+	// `Unsafe.As`, for slices, lists and fixed arrays of them.
+	AS :: "    ldarga 0\n    call !!1& [System.Runtime]System.Runtime.CompilerServices.Unsafe::As<%s, %s>(!!0&)\n    ldobj %s\n    ret\n"
+	src := "Node :: struct\n\tkids: []Node\n\tmore: [*]Node\n\tpair: [2][]Node\n;\nMain :: proc()\n\tn: Node\n\tn.pair = n.pair\n\tprintln(len(n.kids), len(n.more))\n;\n"
+	il := emit_src(t, src)
+	for pair in ([][2]string{
+		{"valuetype '__Untyped_Slice'", "valuetype '__Slice'<!0>"},
+		{"valuetype '__Untyped_List'", "valuetype '__List'<!0>"},
+		{"!0", "!1"},
+	}) {
+		from, to := pair[0], pair[1]
+		want := fmt.tprintf(AS, from, to, to)
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+		if from != "!0" {
+			want = fmt.tprintf(AS, to, from, from)
+			testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+		}
+	}
+
+	// That is only safe while the two have the same fields in the same order, which
+	// nothing else checks.
+	fields :: proc(il, type: string) -> string {
+		start := strings.index(il, strings.concatenate({"beforefieldinit ", type}))
+		if start < 0 {
+			return ""
+		}
+		b := strings.builder_make()
+		rest := il[start:]
+		rest = rest[strings.index(rest, "{\n") + 2:]
+		for line in strings.split_lines_iterator(&rest) {
+			if !strings.has_prefix(line, "  .field ") {
+				break
+			}
+			strings.write_string(&b, line)
+			strings.write_byte(&b, '\n')
+		}
+		return strings.to_string(b)
+	}
+	for pair in ([][2]string{{"'__Slice'<T>\n", "'__Untyped_Slice'\n"}, {"'__List'<T>\n", "'__Untyped_List'\n"}}) {
+		typed, _ := strings.replace(fields(il, pair[0]), "!0[] ", "object ", 1)
+		untyped := fields(il, pair[1])
+		testing.expectf(t, typed != "" && typed == untyped, "the fields differ:\n%s\n%s", typed, untyped)
+	}
 }
 
 @(test)
