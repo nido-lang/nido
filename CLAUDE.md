@@ -6,6 +6,9 @@
 # Workflow
 - Follow "Way of working" in COMPILER_DESIGN.md
 - One feature per commit, failing test first
+- When the user says "commit": once ./test.sh passes, commit
+  everything that's uncommitted, split into sensible commits.
+  Don't ask first
 
 # Rules
 - Must work on Windows and Linux
