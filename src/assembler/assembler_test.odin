@@ -75,6 +75,16 @@ ilasm_not_found_messages :: proc(t: ^testing.T) {
 }
 
 @(test)
+home_folder_of_each_system :: proc(t: ^testing.T) {
+	testing.expect_value(t, home_folder("/home/sam", "", false), "/home/sam")
+	testing.expect_value(t, home_folder("/h", "/p", false), "/h")
+	testing.expect_value(t, home_folder(`D:\home`, `C:\Users\sam`, true), `C:\Users\sam`)
+	testing.expect_value(t, home_folder("", `C:\Users\sam`, true), `C:\Users\sam`)
+	testing.expect_value(t, home_folder(`D:\home`, "", true), `D:\home`)
+	testing.expect_value(t, home_folder("", "", true), "")
+}
+
+@(test)
 nido_ilasm_naming_a_missing_file_is_reported :: proc(t: ^testing.T) {
 	// Even if ilasm exists elsewhere, a NIDO_ILASM that names a missing file
 	// stops the search instead of being silently skipped.

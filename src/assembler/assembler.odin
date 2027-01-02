@@ -181,11 +181,10 @@ find_ilasm_in_nuget :: proc(allocator := context.allocator) -> (path: string, ok
 	packages, found := os.lookup_env("NUGET_PACKAGES", allocator)
 	shown = packages
 	if !found {
-		home, has_home := os.lookup_env("HOME", allocator)
-		if !has_home {
-			home, has_home = os.lookup_env("USERPROFILE", allocator)
-		}
-		if !has_home {
+		home_value, _ := os.lookup_env("HOME", allocator)
+		profile, _ := os.lookup_env("USERPROFILE", allocator)
+		home := home_folder(home_value, profile, ODIN_OS == .Windows)
+		if home == "" {
 			return "", false, ""
 		}
 		packages = strings.concatenate({home, "/.nuget/packages"}, allocator)
@@ -208,6 +207,18 @@ find_ilasm_in_nuget :: proc(allocator := context.allocator) -> (path: string, ok
 
 	path = strings.concatenate({package_dir, "/", version, "/runtimes/", RID, "/native/", ILASM_FILE}, allocator)
 	return path, os.exists(path), shown
+}
+
+// home_folder picks the folder NuGet keeps its packages in, from the values of HOME
+// and USERPROFILE ("" if not set). On Windows that is USERPROFILE, even when a shell
+// such as Git Bash sets HOME to another folder.
+@(private)
+home_folder :: proc(home, user_profile: string, windows: bool) -> string {
+	first, second := home, user_profile
+	if windows {
+		first, second = second, first
+	}
+	return first if first != "" else second
 }
 
 // assemble runs ilasm. On failure, `output` holds what ilasm printed.
