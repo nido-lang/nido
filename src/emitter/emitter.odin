@@ -829,6 +829,11 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 // to stderr and the program exits with code 2 (NIDO_DESIGN.md, "Error
 // handling"). Catching the exception also makes .NET run any `finally`
 // blocks on the way up.
+//
+// First it makes the program read and write the same on every system. Windows would
+// end lines with \r\n, and use an old code page for anything but UTF-16. Input is only
+// changed when it comes from a file or another program: .NET can't read UTF-8 that is
+// typed in a Windows terminal.
 write_entry :: proc(e: ^Emitter, packages: []^ast.Package) {
 	strings.write_string(&e.b, `  .method private static void '__entry'() cil managed
   {
@@ -837,6 +842,19 @@ write_entry :: proc(e: ^Emitter, packages: []^ast.Package) {
     .locals init (class [System.Runtime]System.Exception)
     .try
     {
+      call class [System.Runtime]System.Text.Encoding [System.Runtime]System.Text.Encoding::get_UTF8()
+      call void [System.Console]System.Console::set_OutputEncoding(class [System.Runtime]System.Text.Encoding)
+      call bool [System.Console]System.Console::get_IsInputRedirected()
+      brfalse NEW_LINES
+      call class [System.Runtime]System.Text.Encoding [System.Runtime]System.Text.Encoding::get_UTF8()
+      call void [System.Console]System.Console::set_InputEncoding(class [System.Runtime]System.Text.Encoding)
+    NEW_LINES:
+      call class [System.Runtime]System.IO.TextWriter [System.Console]System.Console::get_Out()
+      ldstr bytearray (0A 00)
+      callvirt instance void [System.Runtime]System.IO.TextWriter::set_NewLine(string)
+      call class [System.Runtime]System.IO.TextWriter [System.Console]System.Console::get_Error()
+      ldstr bytearray (0A 00)
+      callvirt instance void [System.Runtime]System.IO.TextWriter::set_NewLine(string)
 `)
 	for pkg in packages {
 		if has_init(e, pkg) {

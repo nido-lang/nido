@@ -63,6 +63,19 @@ ENTRY :: `  .method private static void '__entry'() cil managed
     .locals init (class [System.Runtime]System.Exception)
     .try
     {
+      call class [System.Runtime]System.Text.Encoding [System.Runtime]System.Text.Encoding::get_UTF8()
+      call void [System.Console]System.Console::set_OutputEncoding(class [System.Runtime]System.Text.Encoding)
+      call bool [System.Console]System.Console::get_IsInputRedirected()
+      brfalse NEW_LINES
+      call class [System.Runtime]System.Text.Encoding [System.Runtime]System.Text.Encoding::get_UTF8()
+      call void [System.Console]System.Console::set_InputEncoding(class [System.Runtime]System.Text.Encoding)
+    NEW_LINES:
+      call class [System.Runtime]System.IO.TextWriter [System.Console]System.Console::get_Out()
+      ldstr bytearray (0A 00)
+      callvirt instance void [System.Runtime]System.IO.TextWriter::set_NewLine(string)
+      call class [System.Runtime]System.IO.TextWriter [System.Console]System.Console::get_Error()
+      ldstr bytearray (0A 00)
+      callvirt instance void [System.Runtime]System.IO.TextWriter::set_NewLine(string)
       call void 'Hello'::'Main'()
       leave DONE
     }
