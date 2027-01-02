@@ -2176,6 +2176,26 @@ Main :: proc()
 	println(a == b, a == a)
 ;
 `},
+	// `bool`s in arrays, which ilverify takes only from the short instructions.
+	{"bool-elements", `Main :: proc()
+	s := []bool{true, false}
+	l := [*]bool{false}
+	a := [2]bool{true, true}
+	append(&l, s[0])
+	append(&l, ..s)
+	s[1] = l[1]
+	for x in s do println(x)
+	for &x in l do x = !x
+	for &x in a do x = !x
+	m := map[bool]bool{true = false}
+	m[false] = true
+	for k, &v in m do v = k
+	for k, v in m do println(k, v)
+	println(s, l, a, m, m == m, l == l, a == a, m[true] or_else false, []bool(a))
+	nested := map[[2]bool][]bool{{true, false} = s}
+	println(nested, pop(&l))
+;
+`},
 	// Messages with a `u64`, fields that hold the struct they are in, and shared
 	// values.
 	{"other-addresses", `Color :: enum

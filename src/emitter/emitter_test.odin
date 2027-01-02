@@ -1029,6 +1029,23 @@ unsigned_numbers_in_messages_emit :: proc(t: ^testing.T) {
 }
 
 @(test)
+bool_elements_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	// ilverify rejects `ldelem bool` and `stelem bool`, but not the short forms,
+	// which do the same.
+	src := "Main :: proc()\n\ts := []bool{true, false}\n\tm := map[bool]bool{true = false}\n\tfor x in s do println(x)\n\tfor k, v in m do println(k, v)\n\tprintln(s, m, m == m)\n;\n"
+	il := emit_src(t, src)
+	for want in ([]string{"    stelem.i1\n", "    ldelem.u1\n    stloc "}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+	for bad in ([]string{"ldelem bool", "stelem bool"}) {
+		testing.expectf(t, !strings.contains(il, bad), "want no %q in the IL:\n%s", bad, il)
+	}
+}
+
+@(test)
 by_reference_emit :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	defer free_all(context.temp_allocator)

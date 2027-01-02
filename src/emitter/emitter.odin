@@ -1937,7 +1937,7 @@ write_each_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	opf(e, 0, "ldfld int32 %s::'start'", slice_il)
 	opf(e, +1, "ldloc %d", at)
 	op(e, "add", -1)
-	opf(e, -1, "%s %s", "ldelema" if var.by_ref else "ldelem", il_type(e, t.elem))
+	write_load_element(e, il_type(e, t.elem), address = var.by_ref)
 	opf(e, -1, "stloc %d", var.local)
 	if list >= 0 && var.by_ref {
 		append(&e.ref_loops, check)
@@ -2032,7 +2032,7 @@ write_map_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 	opf(e, +1, "ldloc %d", it)
 	opf(e, 0, "ldfld !0[] %s::'keys'", ty)
 	opf(e, +1, "ldloc %d", place)
-	opf(e, -1, "ldelem %s", key_il(e, t))
+	write_load_element(e, key_il(e, t))
 	unhold_key(e, t)
 	wrap(e, t.key)
 	opf(e, -1, "stloc %d", var.local)
@@ -2040,7 +2040,7 @@ write_map_for :: proc(e: ^Emitter, s: ^ast.For_Stmt, d: ^ast.Proc_Decl) {
 		opf(e, +1, "ldloc %d", it)
 		opf(e, 0, "ldfld !1[] %s::'values'", ty)
 		opf(e, +1, "ldloc %d", place)
-		opf(e, -1, "%s %s", "ldelema" if value.by_ref else "ldelem", il_type(e, t.elem))
+		write_load_element(e, il_type(e, t.elem), address = value.by_ref)
 		opf(e, -1, "stloc %d", value.local)
 		if value.by_ref {
 			append(&e.ref_loops, check)
@@ -2392,7 +2392,7 @@ write_elements :: proc(e: ^Emitter, elem: ^checker.Type, values: []ast.Expr) {
 		op(e, "dup", +1)
 		opf(e, +1, "ldc.i4 %d", i)
 		write_owned(e, value)
-		opf(e, -3, "stelem %s", ty)
+		write_store_element(e, ty)
 	}
 	opf(e, 0, "call valuetype '__Slice'<!0> %s::'of'(!0[])", il_type(e, slice_type(e, elem)))
 }
@@ -2406,7 +2406,7 @@ write_enum_values :: proc(e: ^Emitter, t: ^checker.Type) {
 		op(e, "dup", +1)
 		opf(e, +1, "ldc.i4 %d", i)
 		write_constant(e, v.number, t)
-		opf(e, -3, "stelem %s", ty)
+		write_store_element(e, ty)
 	}
 	opf(e, 0, "call valuetype '__Slice'<!0> %s::'of'(!0[])", il_type(e, slice_type(e, t)))
 }
@@ -3182,7 +3182,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		opf(e, +1, "ldloc %d", it)
 		opf(e, 0, "ldfld !1[] %s::'values'", il_type(e, m))
 		opf(e, +1, "ldloc %d", place)
-		opf(e, -1, "ldelem %s", il_type(e, m.elem))
+		write_load_element(e, il_type(e, m.elem))
 		opf(e, 0, "br L%d", done)
 		write_label(e, missing)
 		e.stack -= 1 // this path arrives without the value
@@ -3446,6 +3446,28 @@ is_untyped_field :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) -> b
 	}
 	seen := make(map[^checker.Type]bool, e.allocator)
 	return reaches(f.type, st, &seen)
+}
+
+// write_load_element replaces an array and an index with the element there, or with its
+// address. `ty` is the element's IL type. ilverify turns an array's element type into
+// the 8-bit number that IL's rules treat it as, but not the type named in `ldelem bool`,
+// and then says that the two differ. `ldelem.u1` does the same and names the number.
+write_load_element :: proc(e: ^Emitter, ty: string, address := false) {
+	switch {
+	case address:      opf(e, -1, "ldelema %s", ty)
+	case ty == "bool": op(e, "ldelem.u1", -1)
+	case:              opf(e, -1, "ldelem %s", ty)
+	}
+}
+
+// write_store_element stores the value on top of the stack in an array, at the index
+// beneath it. It avoids `stelem bool` as write_load_element avoids `ldelem bool`.
+write_store_element :: proc(e: ^Emitter, ty: string) {
+	if ty == "bool" {
+		op(e, "stelem.i1", -3)
+		return
+	}
+	opf(e, -3, "stelem %s", ty)
 }
 
 // write_load_field replaces a struct, or its address, with a field's value.
@@ -5382,7 +5404,7 @@ write_place_in :: proc(e: ^Emitter, t: ^checker.Type, arg, place: int, key := fa
 	opf(e, +1, "ldarg %d", arg)
 	opf(e, 0, "ldfld %s", field)
 	opf(e, +1, "ldloc %d", place)
-	opf(e, -1, "%s %s", "ldelema" if address else "ldelem", key_il(e, t) if key else il_type(e, t.elem))
+	write_load_element(e, key_il(e, t) if key else il_type(e, t.elem), address = address)
 }
 
 // HELD holds one value, such as a `^T` as a map's key, or the map of a `^map[K]V`.
@@ -5742,7 +5764,7 @@ write_hash_body :: proc(e: ^Emitter, t: ^checker.Type) -> (locals: string) {
 		op(e, "ldarg 0", +1)
 		opf(e, 0, "ldfld !0[] %s::'array'", il_type(e, t))
 		op(e, "ldloc 0", +1)
-		opf(e, -1, "ldelem %s", il_type(e, t.elem))
+		write_load_element(e, il_type(e, t.elem))
 	}
 	write_hash(e, t.elem)
 	op(e, COMBINE, -1)
@@ -5922,7 +5944,7 @@ write_sequence_text :: proc(e: ^Emitter, t: ^checker.Type) {
 		opf(e, 0, "ldfld int32 %s::'start'", ty)
 		op(e, "ldloc 1", +1)
 		op(e, "add", -1)
-		opf(e, -1, "ldelem %s", elem)
+		write_load_element(e, elem)
 	}
 	write_text(e, t.elem, inside = true)
 	op(e, APPEND, -1)
@@ -6154,7 +6176,7 @@ write_generated :: proc(e: ^Emitter) {
 					opf(e, +1, "ldarg %d", arg)
 					opf(e, 0, "ldfld !0[] %s::'array'", ty)
 					op(e, "ldloc 0", +1)
-					opf(e, -1, "%s %s", "ldelema" if equal_by_address(g.type.elem) else "ldelem", elem)
+					write_load_element(e, elem, address = equal_by_address(g.type.elem))
 				}
 				unwrap(e, g.type.elem)
 				if g.type.elem.kind == .String {
