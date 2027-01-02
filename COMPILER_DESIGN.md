@@ -65,7 +65,7 @@ Each milestone adds one usable slice of the language through every stage, and is
 | 9a | Interfaces, type switches, type checks (`s.(^Circle)`) (see "Milestone 9a: interfaces") | Shapes behind an interface (done) |
 | 9b | **Errors** as values: `error`, `or_return`, `or_else` for a second `bool`, .NET calls that give an `error`; a `System.IO` binding for reading and writing text files | A config file parser (see "Milestone 9b: errors") (done) |
 | 9c | **`core:strings`,** the first package of Nido's own library: splitting, trimming, finding, replacing and joining text, reading whole numbers, and writing a decimal with a chosen number of digits, all `func`s; and **default values and named arguments** (`Split(line, limit = 2)`) | A sales report (see "Milestone 9c: `core:strings`") (done) |
-| 10 | **Procs as values, and closures:** giving a proc to another one, and procs written inside a call; how much of such a proc's types can be left out, as in C#, is settled when the milestone starts | Sorting with a callback |
+| 10 | **Procs as values, and closures:** giving a proc to another one, and procs written inside a call, whose types can be left out (see "Milestone 10: procs as values, and closures") | A scoreboard, sorted by procs given to `sort` |
 | 11a | **Generic procs** (NIDO_DESIGN.md, "Generics"): `proc(items: []$T)`, compiled to .NET's own generic methods; settling how a proc requires `==` or `<` of its `T`, and whether procedure groups are still needed in ordinary code | Settled when the milestone starts |
 | 11b | **Generic types** (NIDO_DESIGN.md, "Generics"): structs that take types, such as `Stack($T)`, with methods, compiled to .NET's own generic types; the exact syntax is settled when the milestone starts | Settled when the milestone starts |
 | 11c | **The standard library:** the `core:` packages after `core:strings` (9c), such as sorting, math and sets, written in Nido, over bindings where they need .NET; raw bytes, with .NET arrays in bindings and `u8"…"` strings; which packages and what they hold is settled when the milestone starts | Settled when the milestone starts |
@@ -236,7 +236,7 @@ Agreed and finished 2026-12-22; the program is [examples/primes](examples/primes
 
 **In scope:** parameters, including grouped ones (`a, b: int`); results with `->`, one or several, named or not; `return`, including a bare `return` with named results; `func` and its checks (it may call only `func`s, and its results can't be ignored); `=>` bodies, with return type inference for private, non-recursive procs; declarations and assignments with several names (`a, b := 1, 2`, `a, b = b, a`, Go's rule that a `:=` with several names needs at least one new one); `_`; the missing-`return` check; and calls between procs in any order, including recursion.
 
-**Not in scope:** methods and `self` (milestone 5a) and `&` parameters (5b); how `defer` interacts with named results (decided in the plan review: as in Go; built in 9b); `Main :: proc() -> error` (milestone 9b); proc values and procedure groups (milestone 10).
+**Not in scope:** methods and `self` (milestone 5a) and `&` parameters (5b); how `defer` interacts with named results (decided in the plan review: as in Go; built in 12); proc values (milestone 10); procedure groups in ordinary code (11a).
 
 **Target program,** now `examples/primes`:
 
@@ -338,7 +338,7 @@ Agreed and finished 2026-12-22; the program is [examples/bank](examples/bank/mai
 
 **In scope:** struct declarations, with grouped fields and structs inside structs; the check that a struct doesn't contain itself; zero values (`a: Account`, `Account{}`, `zero`); literals, by position or by field name; reading and assigning fields at any depth; `==` and `!=`; printing structs; methods with `self`, as `proc` or `func`; and the rules for what can change (`::` values, parameters, call results, `self` in a `func`).
 
-**Not in scope:** `^T`, `new`, `&` parameters and `as` declarations (milestone 5b); privacy of fields and methods across packages (milestone 7); structs used through interfaces (milestone 9a); method values (milestone 10).
+**Not in scope:** `^T`, `new`, `&` parameters and `as` declarations (milestone 5b); privacy of fields and methods across packages (milestone 7); structs used through interfaces (milestone 9a); methods as values (an error, agreed in the design of milestone 10).
 
 **Build order,** one commit each, tests first:
 
@@ -1025,7 +1025,7 @@ It covers a namespace spread over two assemblies, a static class, an instance cl
 
 **Left out of 8b** (2026-12-31, in the plan review after milestone 8a): what Nido itself won't use. Bindings are a foundation to build on, not meant to be complete. .NET arrays wait for 11c, where raw bytes are; .NET structs and bindings that import each other wait until something needs them. `String.Join` is gone from the binding, since joining strings belongs in Nido's own library.
 
-**Not in scope:** .NET exceptions as errors (9b); procedure groups in ordinary code (10); base classes, generics, indexers and `in` parameters (possible future features).
+**Not in scope:** .NET exceptions as errors (9b); procedure groups in ordinary code (11a); base classes, generics, indexers and `in` parameters (possible future features).
 
 **Tested by hand** (2026-12-27, with ilasm and .NET 10):
 
