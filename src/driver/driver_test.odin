@@ -296,7 +296,7 @@ run_files :: proc(t: ^testing.T, files: []File, input := "", own_bindings := fal
 	if input != "" {
 		path := strings.concatenate({parent, "/input.txt"}, context.temp_allocator)
 		testing.expect(t, os.write_entire_file(path, input) == nil, "write the input")
-		stdin, _ = os.open(path)
+		stdin, _ = os.open(path, {.Read, .Inheritable}) // without it, a program on Windows can't read from it
 	}
 	defer if stdin != nil do os.close(stdin)
 	state, out, err_out, err := os.process_exec({command = {"dotnet", result.dll_path}, stdin = stdin}, context.temp_allocator)
@@ -2491,7 +2491,7 @@ check_example :: proc(t: ^testing.T, name, path: string, loc := #caller_location
 	}
 
 	// It runs in its own folder, where it finds the text files it reads.
-	input, _ := os.open(strings.concatenate({path, "/input.txt"}, context.temp_allocator)) // nil if there is none
+	input, _ := os.open(strings.concatenate({path, "/input.txt"}, context.temp_allocator), {.Read, .Inheritable}) // nil if there is none
 	defer if input != nil do os.close(input)
 	state, stdout, stderr, run_err := os.process_exec({command = {"dotnet", dll_path}, stdin = input, working_dir = dir}, context.temp_allocator)
 	if run_err != nil {
@@ -6092,12 +6092,21 @@ Main :: proc()
 	last, more := System.Console.ReadLine()
 	println(last == "", more)
 	System.Console.ResetColor()
-	System.Console.Clear()
 ;
 `}, {"shapes/s.nido", `import S "dotnet:System"
 
 Side :: func(a, b: f64) -> f64 => S.Math.Sqrt(a * a + b * b)
 `}}, "5 -3\n3 one\n0 \n8 three 😀\ntrue false\n", input = "one\n\nthree 😀")
+
+	// With no terminal to clear, .NET does nothing on Linux, and throws on Windows.
+	stdout, stderr, code, ok := run_program(t, "import \"dotnet:System\"\nMain :: proc()\n\tprintln(\"before\")\n\tSystem.Console.Clear()\n\tprintln(\"after\")\n;\n")
+	if ok {
+		when ODIN_OS == .Windows {
+			testing.expectf(t, code == 2 && stdout == "before\n" && strings.has_prefix(stderr, "panic: System.IO.IOException: "), "exit code %d, output %q, %q", code, stdout, stderr)
+		} else {
+			testing.expectf(t, code == 0 && stdout == "before\nafter\n" && stderr == "", "exit code %d, output %q, %q", code, stdout, stderr)
+		}
+	}
 
 	// A binding of the test's own: another assembly, .NET names that differ, and
 	// strings that .NET must not get as a null.
@@ -6145,7 +6154,7 @@ foreign "System.Runtime.Extensions"
 	;
 	Stopwatch.GetTimestamp :: static proc -> i64
 ;
-`}}, "a b x/y\ntrue false 0\ntrue\nfile.txt true 10000000000 255\ntrue\n", own_bindings = true)
+`}}, "a b x" + os.Path_Separator_String + "y\ntrue false 0\ntrue\nfile.txt true 10000000000 255\ntrue\n", own_bindings = true)
 }
 
 @(test)
@@ -8545,6 +8554,7 @@ build_and_run_files :: proc(t: ^testing.T) {
 	path := strings.concatenate({dir, "/a.txt"}, context.temp_allocator)
 	expect_output(t, {{"main.nido", `import "dotnet:System"
 import "dotnet:System.IO"
+import "core:strings"
 Problem :: interface
 	Message :: func -> string
 ;
@@ -8567,7 +8577,8 @@ Main :: proc()
 	_ = IO.File.Delete(path)
 	println(IO.File.Exists(path), IO.File.Delete(path))
 	text, err = IO.File.ReadAllText(path)
-	println(text == "", $"{err}" == $"System.IO.FileNotFoundException{{Message = \"{err.Message()}\"}}", len(err.Message()) > 20, copy(path, path) == nil)
+	message := strings.Replace(err.Message(), "\\", "\\\\") // a Windows path in it is written escaped
+	println(text == "", $"{err}" == $"System.IO.FileNotFoundException{{Message = \"{message}\"}}", len(err.Message()) > 20, copy(path, path) == nil)
 	p: Problem = err
 	println($"{p}" == $"{err}", p == err, [*]error{err, nil}, Holder{err, 1})
 	unset: [1]string

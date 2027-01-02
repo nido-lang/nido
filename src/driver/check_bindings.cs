@@ -22,6 +22,7 @@
 using System.Globalization;
 using System.Reflection;
 
+Console.Out.NewLine = "\n"; // on Windows too
 var checkedCount = 0;
 foreach (var line in File.ReadLines(args[0]))
 {
