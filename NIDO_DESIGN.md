@@ -186,7 +186,7 @@ A package is a folder: its types live in a .NET namespace named after its path, 
   - A name must be free, as an import's must: it is an error if the package's top level or another import in the file has it. One that is never used is a warning.
   - **Nido's own library never uses this form** (Tausy's rule, 2027-01-01): in `core/`, a name from another package always has its package in front, so its code shows where everything comes from.
   - The names are listed, as in Python, Rust and JavaScript, so the top of the file says where each comes from, and a name added to a package later can't clash with one of the program's. An import that brings in every name, as Go's `import .` and C#'s `using static` do, was turned down for those two reasons. Tausy likes this more than methods on built-in types (see "Possible future features").
-- **Nido's own library is in `core/`,** next to the compiler, one folder for each package (milestone 9c): `import "core:strings"` reads `<nido>/core/strings/`. Its packages are ordinary Nido code, compiled together with the program. They can import each other and .NET bindings, but nothing of the project. In .NET they have the same name in every program, `Core.Strings`.
+- **Nido's own library is in `core/`,** next to the compiler, one folder for each package (milestone 9c): `import "core:strings"` reads `<nido>/core/strings/`. Its packages are ordinary Nido code, compiled together with the program. They can import each other and .NET bindings, but nothing of the project. In .NET they have the same name in every program, `Core.Strings`. **It holds what Nido does better itself** (agreed 2027-01-01): work on Nido's own lists and maps, and text and numbers that a `func` can use and that don't depend on the computer's language. Nothing of .NET's is wrapped only to rename it.
 - **Libraries come from GitHub:** `import "github:tausy/mylib"` (see "Libraries").
 
 | Nido | CIL |
@@ -659,6 +659,29 @@ Nido's `string` is .NET's `string` (UTF-16, immutable), so text passes to and fr
 - **`+` joins strings** (`"Hello, " + name`), as in Go. `==` and `!=` compare strings exactly, character by character; `<`, `<=`, `>` and `>=` order them by character code (CIL `String.CompareOrdinal`), never by the user's language settings.
 - **A string is never `nil`.** `string` is a plain value, so `s == nil` is a compile error; check for empty with `s == ""`, `s == zero` or `len(s) == 0`. Underneath, a .NET string can be `null`: zeroed memory (`Player{}`, new arrays, `new Player{}`) leaves string fields `null`, and .NET methods such as `Console.ReadLine()` can return it. Nido treats that hidden `null` exactly as `""`: `len` gives 0, `==` treats them as equal, and concatenation, rune loops and printing all work. **.NET always gets `""` too, never a hidden `null`** (agreed 2026-12-31; they were to be passed as they are), whether as an argument or as the value a method is called on: `Path.Combine("a", s)` would crash on a `null`, though `s == ""` is true. Letting strings be `nil`, as in C#, was turned down again on the same day: every string would need two checks, and one from .NET couldn't be told from the others. A reference to a string, `^string`, could be allowed later for one that may be missing.
 
+### `core:strings`
+
+Agreed 2027-01-01, and built in milestone 9c. The package is named as in Odin and Go. It was to be `core:text`, but a variable hides a package of the same name, and `text` is what people call a variable that holds some: `text.Trim(text)` can't work.
+
+All of it is `func`s. The names are mostly C#'s:
+
+| | |
+| --- | --- |
+| `Lines(s)` | a list with each line |
+| `Split(s, by, limit = 0)` | a list of the parts between each `by`; with a limit, at most that many, and the last holds the rest |
+| `Join(parts, by)` | the parts as one string, with `by` between them |
+| `Trim(s)` | without the spaces at both ends |
+| `Replace(s, old, with)` | with every `old` replaced |
+| `Contains(s, part)`, `StartsWith(s, part)`, `EndsWith(s, part)` | a `bool` |
+| `Find(s, part)` | the position of the first `part`, and whether there is one, so `or_else` works on it; C#'s `IndexOf` gives `-1`, which is easy to forget to check |
+| `ParseInt(s)` | a whole number, and whether it was one |
+| `Decimals(n, digits)` | a decimal as text, with that many digits after the point |
+
+- **All of it is plain Nido, with no .NET,** so each one can be a `func` without a new exception (see "Overview"). Nido's versions are slower than .NET's, which only matters for very large texts, and their insides can change later.
+- **`ParseInt :: func(s: string) -> (n: int, ok: bool)`** gives a `bool` and not an `error`, since all there is to say is that it isn't a number, and `or_else` works with it. `-5` and `+5` are numbers, and spaces around one are skipped, as in C#, since text from files and keyboards is full of them. Empty text, `4 2`, `3.0`, `1,000` and a number too big for an `int` are not, and give 0 and `false`. The answer doesn't depend on the computer's language.
+- **`Decimals` is exact.** A half is rounded away from zero, as in school: `2.5` gives `3`, and `30.625` with two digits `30.63`, where .NET gives `30.62`. A number that rounds to 0 has no minus sign.
+- **Left out:** a `Cut` that splits in two, since `Split` with `limit = 2` does it; reading decimals (milestone 11c); and upper and lower case, since they need a large table of letters, and a version for only A to Z would silently get `É` wrong.
+
 ## Printing
 
 **`println` and `print` are built in, with nothing to import** (agreed 2026-12-28; they replace `fmt.Println` and the planned `core:fmt`). `print` does what `println` does, without the new line at the end, and needs at least one argument. A `func` can't call them, since printing changes something outside it.
@@ -773,6 +796,8 @@ The CLR's rules are binding; interop is one-way, so Nido code is lowered however
 ## .NET bindings
 
 Agreed 2026-12-27. Nido's standard library is the first place to look, and .NET is the backup. **The only way to call .NET is through a binding:** a Nido file that declares, in Nido's own syntax, the .NET types and members Nido code can use. So .NET adds nothing to how Nido code looks: calls to .NET use fields, methods, `&` and procedure groups, which Nido has anyway, and .NET's names, as in its documentation.
+
+**Bindings are a foundation to build on, not meant to be complete** (2026-12-31). They hold what Nido's own library and programs are likely to use, and grow when something needs more.
 
 **Where bindings live**
 
