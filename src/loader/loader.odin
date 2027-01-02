@@ -67,7 +67,7 @@ load :: proc(dir: string, allocator := context.allocator, nido_root := "") -> (p
 		append(&diagnostics, Diagnostic{path = dir, message = fmt.aprintf("can't find the folder: %v", err, allocator = allocator)})
 		return
 	}
-	folder := os.base(strings.trim_right(absolute, "/"))
+	folder := os.base(strings.trim_right(with_slashes(absolute, allocator), "/"))
 	ok: bool
 	program.name, ok = program_name(folder, allocator)
 	if !ok {
@@ -262,10 +262,10 @@ load_binding :: proc(l: ^Loader, imp: ^ast.Import, path: string) {
 @(private)
 find_nido_root :: proc(allocator := context.allocator) -> string {
 	if root, found := os.lookup_env("NIDO_ROOT", allocator); found && root != "" {
-		return root
+		return with_slashes(root, allocator)
 	}
 	folder, err := os.get_executable_directory(allocator)
-	return folder if err == nil else "."
+	return with_slashes(folder, allocator) if err == nil else "."
 }
 
 // report_cycle reports an import of a package that is still being loaded, at
@@ -365,6 +365,18 @@ find_source_files :: proc(dir: string, allocator := context.allocator) -> (paths
 	}
 	slice.sort(found[:])
 	return found[:], ""
+}
+
+// with_slashes writes a path with `/` only, as the compiler does on every system
+// (NIDO_DESIGN.md, "Compiler messages"). Windows takes both `/` and `\`; on other
+// systems a `\` is part of a name, so nothing changes there.
+with_slashes :: proc(path: string, allocator := context.allocator) -> string {
+	when ODIN_OS == .Windows {
+		slashed, _ := strings.replace_all(path, `\`, "/", allocator)
+		return slashed
+	} else {
+		return path
+	}
 }
 
 // join puts a file's or folder's name after its folder. Names in the current

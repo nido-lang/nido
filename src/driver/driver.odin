@@ -33,7 +33,8 @@ Build_Result :: struct {
 // display_dir cleans up the program folder as it was given, so the paths built
 // from it read well in messages: relative to the directory `nido` runs in
 // when the folder is inside it, and otherwise as given. `./game/` and
-// `/home/me/game` are both `game` when run from `/home/me`.
+// `/home/me/game` are both `game` when run from `/home/me`. They have `/` on every
+// system.
 display_dir :: proc(dir: string, allocator := context.allocator) -> string {
 	cwd, err := os.get_working_directory(allocator)
 	if err != nil {
@@ -48,14 +49,34 @@ relative_dir :: proc(dir, cwd: string, allocator := context.allocator) -> string
 	if err != nil {
 		return dir
 	}
+	when ODIN_OS == .Windows {
+		// clean_path drops the `\` of a path such as `\games`, on the current drive.
+		if (strings.has_prefix(dir, `\`) || strings.has_prefix(dir, "/")) && !strings.has_prefix(cleaned, `\`) {
+			cleaned = strings.concatenate({`\`, "" if cleaned == "." else cleaned}, allocator)
+		}
+	}
+	cleaned = loader.with_slashes(cleaned, allocator)
 	if cwd == "" || !os.is_absolute_path(cleaned) {
 		return cleaned
 	}
-	if cleaned == cwd {
+	prefix := loader.with_slashes(cwd, allocator)
+	if same_path(cleaned, prefix) {
 		return "."
 	}
-	prefix := cwd if strings.has_suffix(cwd, "/") else strings.concatenate({cwd, "/"}, allocator)
-	return strings.trim_prefix(cleaned, prefix)
+	if !strings.has_suffix(prefix, "/") {
+		prefix = strings.concatenate({prefix, "/"}, allocator)
+	}
+	if len(cleaned) > len(prefix) && same_path(cleaned[:len(prefix)], prefix) {
+		return cleaned[len(prefix):]
+	}
+	return cleaned
+}
+
+// same_path compares two paths that are written alike. Windows ignores case in
+// them, and programs write a drive as both `C:` and `c:`.
+@(private)
+same_path :: proc(a, b: string) -> bool {
+	return strings.equal_fold(a, b) if ODIN_OS == .Windows else a == b
 }
 
 // has_errors reports whether any problem is more than a warning.

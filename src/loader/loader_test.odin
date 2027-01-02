@@ -50,6 +50,13 @@ joined_paths :: proc(t: ^testing.T) {
 }
 
 @(test)
+paths_have_slashes :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	want := "C:/my games/pong" if ODIN_OS == .Windows else `C:\my games/pong`
+	testing.expect_value(t, with_slashes(`C:\my games/pong`, context.temp_allocator), want)
+}
+
+@(test)
 diagnostic_order :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 

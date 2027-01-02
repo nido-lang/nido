@@ -33,6 +33,7 @@ make_project :: proc(t: ^testing.T, folder: string, files: []File) -> (dir, pare
 	err: os.Error
 	parent, err = os.make_directory_temp("", "nido-driver-*", context.temp_allocator)
 	testing.expectf(t, err == nil, "temp dir: %v", err)
+	parent = loader.with_slashes(parent, context.temp_allocator) // as the paths in messages
 	dir = strings.concatenate({parent, "/", folder}, context.temp_allocator)
 	testing.expect(t, os.make_directory(dir) == nil, "make project dir")
 	for f in files {
@@ -82,6 +83,18 @@ folders_in_messages :: proc(t: ^testing.T) {
 	check(t, "/home/meg/game", "/home/me", "/home/meg/game") // not inside `me`
 	check(t, "/tmp/game", "/home/me", "/tmp/game")
 	check(t, "/tmp/game", "/", "tmp/game")
+	when ODIN_OS == .Windows {
+		check(t, `.\games\pong\`, `C:\work`, "games/pong")
+		check(t, `C:\work\pong`, `C:\work`, "pong")
+		check(t, `c:\Work\Pong`, `C:\work`, "Pong")
+		check(t, `C:\work`, `c:\work`, ".")
+		check(t, `C:\workshop\pong`, `C:\work`, "C:/workshop/pong")
+		check(t, `D:\work\pong`, `C:\work`, "D:/work/pong")
+		check(t, `C:\pong`, `C:\`, "pong")
+		check(t, `\games\pong\`, `C:\work`, "/games/pong")
+		check(t, `\`, `C:\work`, "/")
+		check(t, `\\server\share\pong`, `C:\work`, "//server/share/pong")
+	}
 }
 
 @(test)
