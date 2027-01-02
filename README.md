@@ -1,5 +1,7 @@
 # Nido
 
+[![CI](https://github.com/nido-lang/nido/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/nido-lang/nido/actions/workflows/ci.yml)
+
 Nido (NEE-doh) is a programming language with Odin-style syntax that compiles to .NET. The compiler is written in Odin.
 
 ```odin
@@ -67,6 +69,8 @@ Keep the version: the latest one fails to install on the .NET 10 SDK. The tests 
 odin build src/nido -out:nido
 ```
 
+On Windows, use `-out:nido.exe`.
+
 The compiler looks for Nido's own library in `core/`, and the .NET bindings that ship with it in `dotnet/`, next to itself. If you move it, set `NIDO_ROOT` to the folder that holds both.
 
 ## Using it
@@ -98,6 +102,8 @@ Errors are printed as `file:line:column: error: message`, and warnings, which do
 ```
 
 One test compares the .NET bindings in `dotnet/` with .NET itself, through a small C# program, so running the `driver` tests needs the SDK. Every program these tests build is also checked with `ilverify`, which uses the reference assemblies that come with the SDK.
+
+On Windows, run it in Git Bash, which comes with Git for Windows. GitHub Actions runs every test on Linux and Windows, on each push to `dev` and `master` and on pull requests ([ci.yml](.github/workflows/ci.yml)).
 
 It prints one line per package and the full output of any that fails, then how many tests were skipped, and exits with 1 if any suite failed or any test was skipped. A single suite also runs on its own with `odin test src/<package>`.
 
