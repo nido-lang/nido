@@ -77,7 +77,7 @@ The finished ones are described in [docs/history/milestones.md](docs/history/mil
 **Left for later,** from milestones that are done:
 
 - **11a:** default values in procedure groups. Groups are needed in ordinary code only if generic procs and interfaces leave enough out.
-- **11c:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array); how strings inside an array lose their hidden `null`s; and reading decimals.
+- **11c:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array); whether a list that can't change is copied for .NET or can't be passed (NIDO_DESIGN.md, "Open questions"); how strings inside an array lose their hidden `null`s; and reading decimals.
 - **No milestone yet:** telling what kind of error a .NET one is, beyond its message; a flag that turns warnings into errors; ranges over runes in a `for` loop; and whether loops should drop `&`, as C#'s `foreach` has none, which wouldn't close the gap for `&` parameters and `self` (NIDO_DESIGN.md, "Known weak spots").
 
 ### Milestone 10: procs as values, and closures
