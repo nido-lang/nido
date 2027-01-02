@@ -919,6 +919,30 @@ through_references_emit :: proc(t: ^testing.T) {
 }
 
 @(test)
+fixed_array_elements_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	// An element's address comes from `Unsafe.Add`, in the code written for each
+	// array and in the methods that all arrays share. Adding to an address
+	// with `add` works too, but can't be verified.
+	A :: "valuetype '__Array_2'<int32>"
+	ADD :: "    call !!0& [System.Runtime]System.Runtime.CompilerServices.Unsafe::Add<%s>(!!0&, int32)\n"
+	src := "Main :: proc()\n\ta := [2]int{3, 4}\n\tb := [2]int{3, 4}\n\tfor &x in a do x += 1\n\tprintln(a, a == b, []int(a))\n;\n"
+	il := emit_src(t, src)
+	int_add, _ := strings.replace(ADD, "%s", "int32", 1)
+	shared_add, _ := strings.replace(ADD, "%s", "!0", 1)
+	for want in ([]string{
+		strings.concatenate({"    ldflda !0 " + A + "::'first'\n    ldc.i4 1\n", int_add, "    ldc.i4 4\n    stobj int32\n"}),
+		strings.concatenate({"    ldarg.0\n    ldarg.2\n    conv.i4\n", shared_add, "    ret\n"}),
+		strings.concatenate({"    ldarg.0\n    ldloc 1\n", shared_add, "    ldobj !0\n"}),
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+	testing.expectf(t, !strings.contains(il, "sizeof"), "want no `sizeof` in the IL:\n%s", il)
+}
+
+@(test)
 by_reference_emit :: proc(t: ^testing.T) {
 	context.allocator = context.temp_allocator
 	defer free_all(context.temp_allocator)

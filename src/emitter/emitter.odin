@@ -4106,7 +4106,11 @@ SLICE :: `.class private sequential ansi sealed beforefieldinit '__Slice'<T>
 
 // ARRAY is the .NET type of a fixed array of one size, an inline array: .NET
 // stores its one field as many times as the attribute says. ARRAYS holds what
-// they all use, given the address of the first element and the size.
+// they all use, given the address of the first element and the size. An inline
+// array's elements lie one after another, so `Unsafe.Add` on the first one's
+// address finds the others. That is safe as long as the position is in the array:
+// `at` checks it first, and `copy` counts up to the size, which every caller takes
+// from the array's own type.
 ARRAY :: `
 .class private sequential ansi sealed beforefieldinit '__Array_%d'<T>
   extends [System.Runtime]System.ValueType
@@ -4136,9 +4140,7 @@ ARRAYS :: `.class private abstract auto ansi sealed beforefieldinit '__Arrays'<T
     ldarg.0
     ldarg.2
     conv.i4
-    sizeof !0
-    mul
-    add
+    call !!0& ` + UNSAFE + `::Add<!0>(!!0&, int32)
     ret
   }
 
@@ -4178,9 +4180,7 @@ ARRAYS :: `.class private abstract auto ansi sealed beforefieldinit '__Arrays'<T
     ldloc 1
     ldarg.0
     ldloc 1
-    sizeof !0
-    mul
-    add
+    call !!0& ` + UNSAFE + `::Add<!0>(!!0&, int32)
     ldobj !0
     stelem !0
     ldloc 1
@@ -4240,11 +4240,11 @@ write_first :: proc(e: ^Emitter, t: ^checker.Type) {
 }
 
 // write_nth replaces the first element's address and a position, which must be
-// in the array, with the address of the element there.
+// in the array, with the address of the element there. Nothing checks
+// the position here. It is safe because every caller counts from 0 up to the array's
+// size, or writes the elements of a literal, which the checker has already counted.
 write_nth :: proc(e: ^Emitter, t: ^checker.Type) {
-	opf(e, +1, "sizeof %s", il_type(e, t.elem))
-	op(e, "mul", -1)
-	op(e, "add", -1)
+	opf(e, -1, "call !!0& " + UNSAFE + "::Add<%s>(!!0&, int32)", il_type(e, t.elem))
 }
 
 // write_array_copy replaces a fixed array's address with a slice of new memory
