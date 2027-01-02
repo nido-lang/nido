@@ -3312,6 +3312,9 @@ write_address :: proc(e: ^Emitter, expr: ast.Expr) {
 	case ^ast.Selector_Expr:
 		write_struct_address(e, n.expr)
 		opf(e, 0, "ldflda %s", field_ref(e, n))
+		if st, f := struct_of(e, n), field_of(e, n); is_untyped_field(e, st, f) {
+			op(e, typed_address_call(e, f.type), 0)
+		}
 	case ^ast.Deref_Expr:
 		write_struct_address(e, n.expr)
 	case ^ast.Index_Expr:
@@ -3403,6 +3406,14 @@ untyped_call :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 		return fmt.aprintf("call !1 class '__Cast'<%s, %s>::'of'(!0)", il_type(e, t), untyped_il(e, t), allocator = e.allocator)
 	}
 	return fmt.aprintf("call %s %s::'untyped'(valuetype '%s'<!0>)", untyped_il(e, t), il_type(e, t), "__List" if t.kind == .List else "__Slice", allocator = e.allocator)
+}
+
+// typed_address_call is the call that gives the address of an untyped field its own
+// type, to use the field in place. It is safe for the same reasons as `typed` (see
+// UNTYPED_SLICE). What is stored through the address is a slice or list of the field's
+// own type, so the field still only ever holds those.
+typed_address_call :: proc(e: ^Emitter, t: ^checker.Type) -> string {
+	return fmt.aprintf("call !!1& " + UNSAFE + "::As<%s, %s>(!!0&)", untyped_il(e, t), il_type(e, t), allocator = e.allocator)
 }
 
 is_untyped_field :: proc(e: ^Emitter, st: ^checker.Type, f: ^checker.Field) -> bool {
@@ -6617,6 +6628,9 @@ write_equals :: proc(e: ^Emitter, t: ^checker.Type) {
 		case .Array:
 			for arg in 0..<2 {
 				fmt.sbprintf(b, "    %s %d\n    ldflda %s\n", ldarg, arg, field_name(e, t, &f))
+				if is_untyped_field(e, t, &f) {
+					fmt.sbprintf(b, "    %s\n", typed_address_call(e, f.type))
+				}
 			}
 			fmt.sbprintf(b, "    call %s\n    brfalse L0\n", generated_name(e, {.Equal, f.type, nil}))
 		case .List, .Map, .Interface:

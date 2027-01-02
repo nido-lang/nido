@@ -967,6 +967,21 @@ untyped_fields_emit :: proc(t: ^testing.T) {
 		}
 	}
 
+	// The address of such a field changes type too, where it is used in place and
+	// in a struct's equality method.
+	il = emit_src(t, "Node :: struct\n\tmore: [*]Node\n\tpair: [2][*]Node\n;\nMain :: proc()\n\tn: Node\n\tappend(&n.more, Node{})\n\tn.pair[1] = n.more\n\tm := n\n\tprintln(n == m)\n;\n")
+	N :: "valuetype 'Hello'.'Node'"
+	for c in ([][3]string{
+		{"valuetype '__Untyped_List'", "valuetype '__List'<" + N + ">", "more"},
+		{"valuetype '__Array_2'<valuetype '__Untyped_List'>", "valuetype '__Array_2'<valuetype '__List'<" + N + ">>", "pair"},
+	}) {
+		field := fmt.tprintf("    ldflda %s " + N + "::'%s'\n", c[0], c[2])
+		as := fmt.tprintf("    call !!1& [System.Runtime]System.Runtime.CompilerServices.Unsafe::As<%s, %s>(!!0&)\n", c[0], c[1])
+		want := strings.concatenate({field, as})
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+		testing.expectf(t, strings.count(il, field) == strings.count(il, want), "want `Unsafe.As` after every %q in the IL:\n%s", field, il)
+	}
+
 	// That is only safe while the two have the same fields in the same order, which
 	// nothing else checks.
 	fields :: proc(il, type: string) -> string {

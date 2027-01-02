@@ -2136,6 +2136,46 @@ Main :: proc()
 	println(p^)
 ;
 `},
+	// The addresses of fields that hold the struct they are in, which .NET declares
+	// with another type.
+	{"self-containing-fields", `Node :: struct
+	n:    int
+	kids: []Node
+	more: [*]Node
+	pair: [2][]Node
+	many: [2][*]Node
+;
+Team :: struct
+	bag: Node
+;
+Tree :: struct
+	more: [*]Tree
+	pair: [2][*]Tree
+;
+total :: func(n: Node) -> int
+	sum := n.n
+	for kid in n.kids do sum += total(kid)
+	for kid in n.more do sum += total(kid)
+	return sum
+;
+Main :: proc()
+	node := new Node{n = 1}
+	append(&node.more, Node{n = 2}, Node{n = 3})
+	node.more[0].n += 5
+	node.pair[0] = {{n = 4}}
+	node.pair[1] = node.pair[0]
+	node.kids = node.pair[1]
+	append(&node.many[1], Node{n = 6})
+	for &kid in node.more do kid.n += 1
+	delete(&node.more, 1)
+	team: Team
+	append(&team.bag.more, node^)
+	println(total(node^), len(node.more), node.pair[0][0].n, len(node.many[1]), team.bag.more[0].n)
+	a, b: Tree
+	append(&a.pair[1], Tree{})
+	println(a == b, a == a)
+;
+`},
 	// Messages with a `u64`, fields that hold the struct they are in, and shared
 	// values.
 	{"other-addresses", `Color :: enum
