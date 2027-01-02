@@ -53,7 +53,7 @@ Nido looks for `ilasm` in this order:
 
 ### Getting ilverify
 
-ilverify checks the IL that the compiler writes. The `driver` tests run it on every example and a few more programs:
+ilverify checks the IL that the compiler writes. The `driver` tests run it on every program they build:
 
 ```sh
 dotnet tool install --global dotnet-ilverify --version 10.0.15
@@ -97,7 +97,7 @@ Errors are printed as `file:line:column: error: message`, and warnings, which do
 ./test.sh --allow-skips   # pass even if tests were skipped
 ```
 
-One test compares the .NET bindings in `dotnet/` with .NET itself, through a small C# program, so running the `driver` tests needs the SDK. Another runs `ilverify` on every example and a few more programs, with the reference assemblies that come with the SDK.
+One test compares the .NET bindings in `dotnet/` with .NET itself, through a small C# program, so running the `driver` tests needs the SDK. Every program these tests build is also checked with `ilverify`, which uses the reference assemblies that come with the SDK.
 
 It prints one line per package and the full output of any that fails, then how many tests were skipped, and exits with 1 if any suite failed or any test was skipped. A single suite also runs on its own with `odin test src/<package>`.
 

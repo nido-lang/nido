@@ -1418,7 +1418,7 @@ From the throwaway experiment of 2026-12-21. A C# program using `System.Reflecti
 
 ## Where the code is
 
-Each part is a package under `src/`: `lexer`, `parser`, `ast`, `loader`, `checker`, `emitter`, `assembler`, `driver`, and `nido` (the command). Each package has its tests next to it. `./test.sh` runs every suite (or the packages it is given) and exits with 1 if any fails or any test was skipped (`--allow-skips` accepts skips); `odin test src/<package>` runs one.
+Each part is a package under `src/`: `lexer`, `parser`, `ast`, `loader`, `checker`, `emitter`, `assembler`, `driver`, and `nido` (the command). Each package has its tests next to it. `./test.sh` runs every suite (or the packages it is given) and exits with 1 if any fails or any test was skipped (`--allow-skips` accepts skips); `odin test src/<package>` runs one. The driver's tests give every program they build to ilverify, which checks its IL against IL's rules; .NET doesn't do that when it runs a program.
 
 ## How it works today
 

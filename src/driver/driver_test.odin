@@ -6,11 +6,13 @@ package driver
 // The end-to-end tests skip themselves (with a log message) when ilasm,
 // dotnet or ilverify can't be found.
 
+import "base:runtime"
 import "core:fmt"
 import "core:log"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import "../assembler"
 import "../ast"
@@ -225,7 +227,7 @@ build_and_run_hello_world :: proc(t: ^testing.T) {
 	dir, parent := make_project(t, "hello", {{"hello.nido", HELLO}})
 	defer os.remove_all(parent)
 
-	result := build(dir, context.temp_allocator)
+	result := build_verified(t, dir, HELLO)
 	for d in result.diagnostics {
 		testing.expectf(t, false, "unexpected: %s", format_diagnostic(d, context.temp_allocator))
 	}
@@ -267,7 +269,7 @@ run_files :: proc(t: ^testing.T, files: []File, input := "", own_bindings := fal
 	dir, parent := make_project(t, "prog", files)
 	defer os.remove_all(parent)
 
-	result := build(dir, context.temp_allocator, dir if own_bindings else NIDO_ROOT)
+	result := build_verified(t, dir, files[0].text, dir if own_bindings else NIDO_ROOT, loc)
 	for d in result.diagnostics {
 		if d.warning {
 			continue // tested on their own
@@ -2003,293 +2005,199 @@ a_crash_while_setting_up_globals_is_a_panic :: proc(t: ^testing.T) {
 	}
 }
 
-// --- Examples ---------------------------------------------------------------
+// --- ilverify ---------------------------------------------------------------
 //
-// Every folder in examples/ is a program with an expected.txt holding exactly
-// what it should print. Each one is copied to a temp folder, built with
-// `build`, run with dotnet, and its output compared, so the examples can't
-// quietly stop working as the compiler changes. Adding an example needs no
-// test code: just a folder with its .nido file and expected.txt. An input.txt, if
-// there is one, is given to the program as if it were typed.
-//
-// ilverify also checks each example's .dll against the rules of IL, which .NET
-// doesn't do when it runs a program.
+// .NET doesn't check a program's IL against IL's rules when it runs it, so a mistake
+// of the emitter can go unnoticed. Every program a test builds is therefore given to
+// ilverify as well: `build_verified` notes it, and when the test ends, one call
+// checks all of them, since most of the time goes into starting ilverify. For the
+// same reason only one call runs at a time, and the tests that end meanwhile share the
+// next one.
 
-EXAMPLES_DIR :: #directory + "/../../examples"
+// To_Verify is what one test has built. It outlives the test's own memory, so it is
+// on the heap.
+To_Verify :: struct {
+	t:        ^testing.T,
+	dir:      string, // holds copies of the programs
+	programs: [dynamic]Program_To_Verify,
+	loc:      runtime.Source_Code_Location,
 
-@(test)
-examples_produce_their_expected_output :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	if _, found, _ := assembler.find_ilasm(context.temp_allocator); !found {
-		log.warn("skipped: Microsoft's ilasm was not found")
+	// Set by the test whose call checked these programs.
+	done:    bool,
+	skipped: string, // why they weren't checked, or ""
+	output:  string, // what ilverify printed, on the heap, or "" if it found no mistakes
+}
+
+Program_To_Verify :: struct {
+	// Its copy is <number>.dll. ilverify takes no two files of the same name, so no other
+	// program of any test has the number.
+	number: int,
+	text:   string, // what it is, for the message
+}
+
+// The tests waiting for a call to ilverify. `verifying` is held during one.
+waiting:       [dynamic]^To_Verify
+waiting_mutex: sync.Mutex
+verifying:     sync.Mutex
+next_number:   int // for Program_To_Verify, counted atomically
+
+// build_verified is `build`, and has ilverify check the program when the test ends.
+// Tests build every program that should compile with it. `program` says which one
+// it is: its source or its name.
+build_verified :: proc(t: ^testing.T, dir, program: string, nido_root := "", loc := #caller_location) -> (result: Build_Result) {
+	result = build(dir, context.temp_allocator, nido_root)
+	if result.dll_path == "" {
 		return
 	}
 
-	entries, err := os.read_all_directory_by_path(EXAMPLES_DIR, context.temp_allocator)
-	if !testing.expectf(t, err == nil, "can't read %s: %v", EXAMPLES_DIR, err) {
-		return
-	}
-	count := 0
-	for entry in entries {
-		if entry.type == .Directory {
-			count += 1
-			check_example(t, entry.name, entry.fullpath)
+	heap := runtime.heap_allocator()
+	pending: ^To_Verify
+	for c in t.cleanups {
+		if c.procedure == verify_programs {
+			pending = (^To_Verify)(c.user_data)
 		}
 	}
-	testing.expect(t, count > 0, "want at least one example")
+	if pending == nil {
+		temp, err := os.make_directory_temp("", "nido-ilverify-*", heap)
+		if !testing.expectf(t, err == nil, "temp dir: %v", err, loc = loc) {
+			return
+		}
+		pending = new(To_Verify, heap)
+		pending^ = {t = t, dir = temp, programs = make([dynamic]Program_To_Verify, heap), loc = loc}
+		testing.cleanup(t, verify_programs, pending)
+	}
+	// The test removes the program's own folder, so this is a copy.
+	dll, err := os.read_entire_file(result.dll_path, context.temp_allocator)
+	testing.expectf(t, err == nil, "read %s: %v", result.dll_path, err, loc = loc)
+	number := sync.atomic_add(&next_number, 1)
+	path := fmt.tprintf("%s/%d.dll", pending.dir, number)
+	testing.expect(t, os.write_entire_file(path, dll) == nil, "copy the .dll", loc = loc)
+	append(&pending.programs, Program_To_Verify{number, strings.clone(program, heap)})
+	return
 }
 
-// check_example builds and runs one example and compares its output.
-check_example :: proc(t: ^testing.T, name, path: string) {
-	expected_data, err := os.read_entire_file(strings.concatenate({path, "/expected.txt"}, context.temp_allocator), context.temp_allocator)
-	if err != nil {
-		testing.expectf(t, false, "example %s: add expected.txt holding the output it should print", name)
+// verify_programs has ilverify check what a test has built. It runs as the test ends.
+verify_programs :: proc(data: rawptr) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	heap := runtime.heap_allocator()
+	pending := (^To_Verify)(data)
+	defer {
+		os.remove_all(pending.dir)
+		delete(pending.dir, heap)
+		for program in pending.programs {
+			delete(program.text, heap)
+		}
+		delete(pending.programs)
+		delete(pending.output, heap)
+		free(pending, heap)
+	}
+
+	sync.lock(&waiting_mutex)
+	if waiting.allocator.procedure == nil {
+		waiting.allocator = heap
+	}
+	append(&waiting, pending)
+	sync.unlock(&waiting_mutex)
+	if sync.guard(&verifying); !pending.done {
+		verify_waiting()
+	}
+
+	if pending.skipped != "" {
+		log.warnf("skipped: %s", pending.skipped, location = pending.loc)
 		return
 	}
-	expected := without_carriage_returns(string(expected_data))
-
-	parent, temp_err := os.make_directory_temp("", "nido-example-*", context.temp_allocator)
-	if !testing.expectf(t, temp_err == nil, "example %s: temp dir: %v", name, temp_err) {
+	if pending.output == "" {
 		return
 	}
-	defer os.remove_all(parent)
-	dir, dll_path, ok := build_example(t, name, path, parent)
-	if !ok {
-		return
-	}
-
-	// It runs in its own folder, where it finds the text files it reads.
-	input, _ := os.open(strings.concatenate({path, "/input.txt"}, context.temp_allocator)) // nil if there is none
-	defer if input != nil do os.close(input)
-	state, stdout, stderr, run_err := os.process_exec({command = {"dotnet", dll_path}, stdin = input, working_dir = dir}, context.temp_allocator)
-	if run_err != nil {
-		log.warnf("skipped running example %s: dotnet could not be started: %v", name, run_err)
-		return
-	}
-	testing.expectf(t, state.exit_code == 0, "example %s: exit code %d, stderr: %s", name, state.exit_code, string(stderr))
-	got := without_carriage_returns(string(stdout))
-	testing.expectf(t, got == expected, "example %s: output differs\n--- got ---\n%s--- want ---\n%s", name, got, expected)
-}
-
-// build_example copies an example's files to a folder of the same name in
-// `parent` (the program's name comes from the folder), so building writes
-// nothing into examples/, and builds it there.
-build_example :: proc(t: ^testing.T, name, path, parent: string) -> (dir, dll_path: string, ok: bool) {
-	dir = strings.concatenate({parent, "/", name}, context.temp_allocator)
-	copy_sources(t, path, dir)
-
-	result := build(dir, context.temp_allocator, NIDO_ROOT)
-	for d in result.diagnostics {
-		testing.expectf(t, false, "example %s: %s", name, format_diagnostic(d, context.temp_allocator))
-	}
-	return dir, result.dll_path, len(result.diagnostics) == 0
-}
-
-// copy_sources copies a folder's .nido and .txt files, and those of the folders in it,
-// into a new folder `to`.
-copy_sources :: proc(t: ^testing.T, from, to: string) {
-	testing.expect(t, os.make_directory(to) == nil, "make example dir")
-	files, _ := os.read_all_directory_by_path(from, context.temp_allocator)
-	for f in files {
-		copy_path := strings.concatenate({to, "/", f.name}, context.temp_allocator)
-		if f.type == .Directory {
-			copy_sources(t, f.fullpath, copy_path)
-		} else if f.type == .Regular && (strings.has_suffix(f.name, ".nido") || strings.has_suffix(f.name, ".txt")) {
-			data, _ := os.read_entire_file(f.fullpath, context.temp_allocator)
-			testing.expect(t, os.write_entire_file(copy_path, data) == nil, "copy example file")
+	// The output can be about other tests' programs as well.
+	b := strings.builder_make(context.temp_allocator)
+	for program in pending.programs {
+		found := false
+		rest := pending.output
+		for line in strings.split_lines_iterator(&rest) {
+			if is_about(line, program) {
+				if !found {
+					fmt.sbprintf(&b, "--- program ---\n%s\n--- errors ---\n", program.text)
+				}
+				found = true
+				fmt.sbprintln(&b, line)
+			}
 		}
 	}
+	if strings.builder_len(b) == 0 {
+		if strings.contains(pending.output, ".dll : ") {
+			return // only others' mistakes
+		}
+		strings.write_string(&b, pending.output) // it failed in some other way
+	}
+	testing.expectf(pending.t, false, "ilverify found mistakes in the IL:\n%s", strings.to_string(b), loc = pending.loc)
 }
 
-// without_carriage_returns removes \r, so expected.txt files saved with
-// Windows line endings still match.
-without_carriage_returns :: proc(s: string) -> string {
-	out, _ := strings.remove_all(s, "\r", context.temp_allocator)
-	return out
+// is_about reports whether a line of ilverify's output is about a program.
+is_about :: proc(line: string, program: Program_To_Verify) -> bool {
+	at := strings.index(line, fmt.tprintf("%d.dll : ", program.number))
+	return at > 0 && (line[at - 1] == '/' || line[at - 1] == '\\')
 }
 
-// VERIFIED are programs for ilverify that reach what no example does. The first two
-// are mistakes the emitter made: both used an address in a way IL's rules forbid.
-VERIFIED := [?]File{
-	{"store-through-reference", `P :: struct
-	X, Y: int
-;
-Main :: proc()
-	p := new P{1, 2}
-	p^ = P{3, 4}
-	println(p^)
-;
-`},
-	{"lend-reference", `P :: struct
-	X, Y: int
-;
-Reset :: proc(p: &P)
-	p = P{9, 9}
-;
-Bump :: proc(n: &int)
-	n += 1
-;
-Main :: proc()
-	p := new P{1, 2}
-	Reset(p)
-	Bump(&p.Y)
-	println(p^)
-;
-`},
-	// The addresses of fields that hold the struct they are in, which .NET declares
-	// with another type.
-	{"self-containing-fields", `Node :: struct
-	n:    int
-	kids: []Node
-	more: [*]Node
-	pair: [2][]Node
-	many: [2][*]Node
-;
-Team :: struct
-	bag: Node
-;
-Tree :: struct
-	more: [*]Tree
-	pair: [2][*]Tree
-;
-total :: func(n: Node) -> int
-	sum := n.n
-	for kid in n.kids do sum += total(kid)
-	for kid in n.more do sum += total(kid)
-	return sum
-;
-Main :: proc()
-	node := new Node{n = 1}
-	append(&node.more, Node{n = 2}, Node{n = 3})
-	node.more[0].n += 5
-	node.pair[0] = {{n = 4}}
-	node.pair[1] = node.pair[0]
-	node.kids = node.pair[1]
-	append(&node.many[1], Node{n = 6})
-	for &kid in node.more do kid.n += 1
-	delete(&node.more, 1)
-	team: Team
-	append(&team.bag.more, node^)
-	println(total(node^), len(node.more), node.pair[0][0].n, len(node.many[1]), team.bag.more[0].n)
-	a, b: Tree
-	append(&a.pair[1], Tree{})
-	println(a == b, a == a)
-;
-`},
-	// `bool`s in arrays, which ilverify takes only from the short instructions.
-	{"bool-elements", `Main :: proc()
-	s := []bool{true, false}
-	l := [*]bool{false}
-	a := [2]bool{true, true}
-	append(&l, s[0])
-	append(&l, ..s)
-	s[1] = l[1]
-	for x in s do println(x)
-	for &x in l do x = !x
-	for &x in a do x = !x
-	m := map[bool]bool{true = false}
-	m[false] = true
-	for k, &v in m do v = k
-	for k, v in m do println(k, v)
-	println(s, l, a, m, m == m, l == l, a == a, m[true] or_else false, []bool(a))
-	nested := map[[2]bool][]bool{{true, false} = s}
-	println(nested, pop(&l))
-;
-`},
-	// Messages with a `u64`, fields that hold the struct they are in, and shared
-	// values.
-	{"other-addresses", `Color :: enum
-	Red
-	Green
-;
-Node :: struct
-	n:    int
-	kids: []Node
-	more: [*]Node
-	pair: [2][]Node
-;
-Main :: proc()
-	i: u64 = 1
-	println(Color(i), "abc"[i], "abc"[i:])
-	node: Node
-	node.kids = {{n = 1}}
-	node.more = {{n = 2}}
-	node.pair = {node.kids, node.kids}
-	println(node)
-	m := new map[string]int{"a" = 1}
-	m["b"] = 2
-	a := new [3]int{1, 2, 3}
-	a[i] += 1
-	l := new [*]int{1}
-	append(l, 2)
-	println(m^, a^, l^)
-;
-`},
+// verify_waiting checks the programs of every waiting test in one call.
+verify_waiting :: proc() {
+	sync.lock(&waiting_mutex)
+	batch := slice.clone(waiting[:], context.temp_allocator)
+	clear(&waiting)
+	sync.unlock(&waiting_mutex)
+
+	dlls := make([dynamic]string, context.temp_allocator)
+	for p in batch {
+		for program in p.programs {
+			append(&dlls, fmt.tprintf("%s/%d.dll", p.dir, program.number))
+		}
+	}
+	ok, output, skipped := run_ilverify(dlls[:])
+	for p in batch {
+		p.skipped = skipped
+		if !ok {
+			p.output = strings.clone(output, runtime.heap_allocator())
+		}
+		p.done = true
+	}
 }
 
-@(test)
-examples_pass_ilverify :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-	if _, found, _ := assembler.find_ilasm(context.temp_allocator); !found {
-		log.warn("skipped: Microsoft's ilasm was not found")
-		return
+// run_ilverify checks .dll files. When a tool is missing, `skipped` says which.
+run_ilverify :: proc(dlls: []string) -> (ok: bool, output, skipped: string) {
+	@(static) once: sync.Once
+	@(static) references, problem: string // the same for every test, so worked out once
+	@(static) no_dotnet: bool
+	sync.once_do(&once, proc() {
+		heap := runtime.heap_allocator()
+		_, sdks, _, err := os.process_exec({command = {"dotnet", "--list-sdks"}}, context.temp_allocator)
+		if err != nil {
+			no_dotnet = true
+			return
+		}
+		folder, found := reference_assemblies(string(sdks))
+		if !found {
+			problem = fmt.aprintf("can't find the reference assemblies of the .NET 10 SDK: looked in `%s`, and `dotnet --list-sdks` printed:\n%s", folder, string(sdks), allocator = heap)
+			return
+		}
+		references = strings.concatenate({folder, "/*.dll"}, heap)
+	})
+	if no_dotnet {
+		return true, "", "dotnet could not be started"
 	}
-	if _, _, _, err := os.process_exec({command = {"ilverify", "--version"}}, context.temp_allocator); err != nil {
-		log.warnf("skipped: ilverify could not be started: %v", err)
-		return
-	}
-	_, sdks, _, sdks_err := os.process_exec({command = {"dotnet", "--list-sdks"}}, context.temp_allocator)
-	if sdks_err != nil {
-		log.warnf("skipped: dotnet could not be started: %v", sdks_err)
-		return
-	}
-	references, found := reference_assemblies(string(sdks))
-	if !testing.expectf(t, found, "can't find the reference assemblies of the .NET 10 SDK: looked in `%s`, and `dotnet --list-sdks` printed:\n%s", references, string(sdks)) {
-		return
+	if problem != "" {
+		return false, problem, ""
 	}
 
-	parent, temp_err := os.make_directory_temp("", "nido-ilverify-*", context.temp_allocator)
-	if !testing.expectf(t, temp_err == nil, "temp dir: %v", temp_err) {
-		return
-	}
-	defer os.remove_all(parent)
-	entries, err := os.read_all_directory_by_path(EXAMPLES_DIR, context.temp_allocator)
-	if !testing.expectf(t, err == nil, "can't read %s: %v", EXAMPLES_DIR, err) {
-		return
-	}
 	command := make([dynamic]string, context.temp_allocator)
 	append(&command, "ilverify")
-	for entry in entries {
-		if entry.type != .Directory {
-			continue
-		}
-		if _, dll_path, ok := build_example(t, entry.name, entry.fullpath, parent); ok {
-			append(&command, dll_path)
-		}
-	}
-	if !testing.expect(t, len(command) > 1, "want at least one example") {
-		return
-	}
-	for program in VERIFIED {
-		dir := strings.concatenate({parent, "/", program.name}, context.temp_allocator)
-		testing.expect(t, os.make_directory(dir) == nil, "make program dir")
-		testing.expect(t, os.write_entire_file(strings.concatenate({dir, "/main.nido"}, context.temp_allocator), program.text) == nil, "write file")
-		result := build(dir, context.temp_allocator, NIDO_ROOT)
-		for d in result.diagnostics {
-			testing.expectf(t, false, "%s: %s", program.name, format_diagnostic(d, context.temp_allocator))
-		}
-		if len(result.diagnostics) == 0 {
-			append(&command, result.dll_path)
-		}
-	}
-
+	append(&command, ..dlls)
 	// ilverify expands the `*` itself, so this needs no shell.
-	append(&command, "--system-module", "System.Runtime", "--reference", strings.concatenate({references, "/*.dll"}, context.temp_allocator))
-	state, stdout, stderr, run_err := os.process_exec({command = command[:]}, context.temp_allocator)
-	if !testing.expectf(t, run_err == nil, "ilverify could not be started: %v", run_err) {
-		return
+	append(&command, "--system-module", "System.Runtime", "--reference", references)
+	state, stdout, stderr, err := os.process_exec({command = command[:]}, context.temp_allocator)
+	if err != nil {
+		return true, "", fmt.tprintf("ilverify could not be started: %v", err)
 	}
-	testing.expectf(t, state.exit_code == 0, "ilverify: exit code %d\n%s%s", state.exit_code, string(stdout), string(stderr))
+	return state.exit_code == 0, strings.concatenate({string(stdout), string(stderr)}, context.temp_allocator), ""
 }
 
 // reference_assemblies finds the folder with .NET 10's reference assemblies, which
@@ -2346,6 +2254,277 @@ dotnet_folder_from_the_list_of_sdks :: proc(t: ^testing.T) {
 		folder, ok := dotnet_folder(one[0])
 		testing.expectf(t, folder == one[1] && ok == (one[1] != ""), "%q: got %q, %v", one[0], folder, ok)
 	}
+}
+
+// A mistake must not get past the steps above: of two programs, one with wrong IL,
+// ilverify finds fault with that one.
+@(test)
+ilverify_finds_a_mistake :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	ilasm, found, _ := assembler.find_ilasm(context.temp_allocator)
+	if !found {
+		log.warn("skipped: Microsoft's ilasm was not found")
+		return
+	}
+	dir, parent := make_project(t, "hello", {{"hello.nido", HELLO}})
+	defer os.remove_all(parent)
+	emitted := emit(dir, allocator = context.temp_allocator)
+	dlls: [2]string
+	for &dll, i in dlls {
+		il := emitted.il
+		if i == 1 {
+			il, _ = strings.replace(il, `ldstr "Hello!"`, "ldc.i4 5", 1, context.temp_allocator)
+			testing.expect(t, il != emitted.il, "want the IL changed")
+		}
+		il_path := fmt.tprintf("%s/%d.il", parent, i)
+		dll = fmt.tprintf("%s/%d.dll", parent, i)
+		testing.expect(t, os.write_entire_file(il_path, il) == nil, "write the IL")
+		assembled, output := assembler.assemble(ilasm, il_path, dll, context.temp_allocator)
+		testing.expectf(t, assembled, "ilasm: %s", output)
+	}
+	ok, output, skipped := run_ilverify(dlls[:])
+	if skipped != "" {
+		log.warnf("skipped: %s", skipped)
+		return
+	}
+	testing.expectf(t, !ok && strings.contains(output, "1.dll : Hello::Main()") && !strings.contains(output, "0.dll : "), "ok: %v, output:\n%s", ok, output)
+}
+
+// Programs that reach what ilverify once rejected, or what no other test does.
+@(test)
+build_and_run_addresses_in_place :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	// The first two were real mistakes: both used the address that `unbox` gives in
+	// a way IL's rules forbid.
+	expect_output(t, {{"main.nido", `P :: struct
+	X, Y: int
+;
+Main :: proc()
+	p := new P{1, 2}
+	p^ = P{3, 4}
+	println(p^)
+;
+`}}, `P{X = 3, Y = 4}
+`)
+		expect_output(t, {{"main.nido", `P :: struct
+	X, Y: int
+;
+Reset :: proc(p: &P)
+	p = P{9, 9}
+;
+Bump :: proc(n: &int)
+	n += 1
+;
+Main :: proc()
+	p := new P{1, 2}
+	Reset(p)
+	Bump(&p.Y)
+	println(p^)
+;
+`}}, `P{X = 9, Y = 10}
+`)
+	// The addresses of fields that hold the struct they are in, which .NET declares
+	// with another type.
+		expect_output(t, {{"main.nido", `Node :: struct
+	n:    int
+	kids: []Node
+	more: [*]Node
+	pair: [2][]Node
+	many: [2][*]Node
+;
+Team :: struct
+	bag: Node
+;
+Tree :: struct
+	more: [*]Tree
+	pair: [2][*]Tree
+;
+total :: func(n: Node) -> int
+	sum := n.n
+	for kid in n.kids do sum += total(kid)
+	for kid in n.more do sum += total(kid)
+	return sum
+;
+Main :: proc()
+	node := new Node{n = 1}
+	append(&node.more, Node{n = 2}, Node{n = 3})
+	node.more[0].n += 5
+	node.pair[0] = {{n = 4}}
+	node.pair[1] = node.pair[0]
+	node.kids = node.pair[1]
+	append(&node.many[1], Node{n = 6})
+	for &kid in node.more do kid.n += 1
+	delete(&node.more, 1)
+	team: Team
+	append(&team.bag.more, node^)
+	println(total(node^), len(node.more), node.pair[0][0].n, len(node.many[1]), team.bag.more[0].n)
+	a, b: Tree
+	append(&a.pair[1], Tree{})
+	println(a == b, a == a)
+;
+`}}, `13 1 4 1 1
+false true
+`)
+	// `bool`s in arrays, which ilverify takes only from the short instructions.
+		expect_output(t, {{"main.nido", `Main :: proc()
+	s := []bool{true, false}
+	l := [*]bool{false}
+	a := [2]bool{true, true}
+	append(&l, s[0])
+	append(&l, ..s)
+	s[1] = l[1]
+	for x in s do println(x)
+	for &x in l do x = !x
+	for &x in a do x = !x
+	m := map[bool]bool{true = false}
+	m[false] = true
+	for k, &v in m do v = k
+	for k, v in m do println(k, v)
+	println(s, l, a, m, m == m, l == l, a == a, m[true] or_else false, []bool(a))
+	nested := map[[2]bool][]bool{{true, false} = s}
+	println(nested, pop(&l))
+;
+`}}, `true
+true
+true true
+false false
+[true, true] [true, false, false, true] [false, false] {true = true, false = false} true true true true [false, false]
+{[true, false] = [true, true]} true
+`)
+	// Messages with a `u64`, fields that hold the struct they are in, and shared
+	// values.
+		expect_output(t, {{"main.nido", `Color :: enum
+	Red
+	Green
+;
+Node :: struct
+	n:    int
+	kids: []Node
+	more: [*]Node
+	pair: [2][]Node
+;
+Main :: proc()
+	i: u64 = 1
+	println(Color(i), "abc"[i], "abc"[i:])
+	node: Node
+	node.kids = {{n = 1}}
+	node.more = {{n = 2}}
+	node.pair = {node.kids, node.kids}
+	println(node)
+	m := new map[string]int{"a" = 1}
+	m["b"] = 2
+	a := new [3]int{1, 2, 3}
+	a[i] += 1
+	l := new [*]int{1}
+	append(l, 2)
+	println(m^, a^, l^)
+;
+`}}, `Green b bc
+Node{n = 0, kids = [Node{n = 1, kids = [], more = [], pair = [[], []]}], more = [Node{n = 2, kids = [], more = [], pair = [[], []]}], pair = [[Node{n = 1, kids = [], more = [], pair = [[], []]}], [Node{n = 1, kids = [], more = [], pair = [[], []]}]]}
+{"a" = 1, "b" = 2} [1, 3, 3] [1, 2]
+`)
+}
+
+// --- Examples ---------------------------------------------------------------
+//
+// Every folder in examples/ is a program with an expected.txt holding exactly
+// what it should print. Each one is copied to a temp folder, built with
+// `build`, run with dotnet, and its output compared, so the examples can't
+// quietly stop working as the compiler changes. Adding an example needs no
+// test code: just a folder with its .nido file and expected.txt. An input.txt, if
+// there is one, is given to the program as if it were typed.
+
+EXAMPLES_DIR :: #directory + "/../../examples"
+
+@(test)
+examples_produce_their_expected_output :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	if _, found, _ := assembler.find_ilasm(context.temp_allocator); !found {
+		log.warn("skipped: Microsoft's ilasm was not found")
+		return
+	}
+
+	entries, err := os.read_all_directory_by_path(EXAMPLES_DIR, context.temp_allocator)
+	if !testing.expectf(t, err == nil, "can't read %s: %v", EXAMPLES_DIR, err) {
+		return
+	}
+	count := 0
+	for entry in entries {
+		if entry.type == .Directory {
+			count += 1
+			check_example(t, entry.name, entry.fullpath)
+		}
+	}
+	testing.expect(t, count > 0, "want at least one example")
+}
+
+// check_example builds and runs one example and compares its output.
+check_example :: proc(t: ^testing.T, name, path: string, loc := #caller_location) {
+	expected_data, err := os.read_entire_file(strings.concatenate({path, "/expected.txt"}, context.temp_allocator), context.temp_allocator)
+	if err != nil {
+		testing.expectf(t, false, "example %s: add expected.txt holding the output it should print", name)
+		return
+	}
+	expected := without_carriage_returns(string(expected_data))
+
+	parent, temp_err := os.make_directory_temp("", "nido-example-*", context.temp_allocator)
+	if !testing.expectf(t, temp_err == nil, "example %s: temp dir: %v", name, temp_err) {
+		return
+	}
+	defer os.remove_all(parent)
+	dir, dll_path, ok := build_example(t, name, path, parent, loc)
+	if !ok {
+		return
+	}
+
+	// It runs in its own folder, where it finds the text files it reads.
+	input, _ := os.open(strings.concatenate({path, "/input.txt"}, context.temp_allocator)) // nil if there is none
+	defer if input != nil do os.close(input)
+	state, stdout, stderr, run_err := os.process_exec({command = {"dotnet", dll_path}, stdin = input, working_dir = dir}, context.temp_allocator)
+	if run_err != nil {
+		log.warnf("skipped running example %s: dotnet could not be started: %v", name, run_err)
+		return
+	}
+	testing.expectf(t, state.exit_code == 0, "example %s: exit code %d, stderr: %s", name, state.exit_code, string(stderr))
+	got := without_carriage_returns(string(stdout))
+	testing.expectf(t, got == expected, "example %s: output differs\n--- got ---\n%s--- want ---\n%s", name, got, expected)
+}
+
+// build_example copies an example's files to a folder of the same name in
+// `parent` (the program's name comes from the folder), so building writes
+// nothing into examples/, and builds it there.
+build_example :: proc(t: ^testing.T, name, path, parent: string, loc := #caller_location) -> (dir, dll_path: string, ok: bool) {
+	dir = strings.concatenate({parent, "/", name}, context.temp_allocator)
+	copy_sources(t, path, dir)
+
+	result := build_verified(t, dir, name, NIDO_ROOT, loc)
+	for d in result.diagnostics {
+		testing.expectf(t, false, "example %s: %s", name, format_diagnostic(d, context.temp_allocator))
+	}
+	return dir, result.dll_path, len(result.diagnostics) == 0
+}
+
+// copy_sources copies a folder's .nido and .txt files, and those of the folders in it,
+// into a new folder `to`.
+copy_sources :: proc(t: ^testing.T, from, to: string) {
+	testing.expect(t, os.make_directory(to) == nil, "make example dir")
+	files, _ := os.read_all_directory_by_path(from, context.temp_allocator)
+	for f in files {
+		copy_path := strings.concatenate({to, "/", f.name}, context.temp_allocator)
+		if f.type == .Directory {
+			copy_sources(t, f.fullpath, copy_path)
+		} else if f.type == .Regular && (strings.has_suffix(f.name, ".nido") || strings.has_suffix(f.name, ".txt")) {
+			data, _ := os.read_entire_file(f.fullpath, context.temp_allocator)
+			testing.expect(t, os.write_entire_file(copy_path, data) == nil, "copy example file")
+		}
+	}
+}
+
+// without_carriage_returns removes \r, so expected.txt files saved with
+// Windows line endings still match.
+without_carriage_returns :: proc(s: string) -> string {
+	out, _ := strings.remove_all(s, "\r", context.temp_allocator)
+	return out
 }
 
 @(test)
