@@ -67,7 +67,7 @@ The finished ones are described in [docs/history/milestones.md](docs/history/mil
 | 9a | Interfaces, type switches, type checks (`s.(^Circle)`) | Shapes behind an interface (done) |
 | 9b | **Errors** as values: `error`, `or_return`, `or_else` for a second `bool`, .NET calls that give an `error`; a `System.IO` binding for reading and writing text files | A config file parser (done) |
 | 9c | **`core:strings`,** the first package of Nido's own library: splitting, trimming, finding, replacing and joining text, reading whole numbers, and writing a decimal with a chosen number of digits, all `func`s; and **default values and named arguments** (`Split(line, limit = 2)`) | A sales report (done) |
-| 10 | **Procs as values, and closures:** giving a proc to another one, and procs written inside a call, whose types can be left out (see "Milestone 10: procs as values, and closures") | A scoreboard, sorted by procs given to `sort` |
+| 10 | **Procs as values, and closures:** giving a proc to another one, and procs written inside a call, whose types can be left out | A scoreboard, sorted by procs given to `sort` (done) |
 | 11a | **Generic procs** (NIDO_DESIGN.md, "Generics"): `proc(items: []$T)`, compiled to .NET's own generic methods; settling how a proc requires `==` or `<` of its `T`, and whether procedure groups are still needed in ordinary code | Settled when the milestone starts |
 | 11b | **Generic types** (NIDO_DESIGN.md, "Generics"): structs that take types, such as `Stack($T)`, with methods, compiled to .NET's own generic types; the exact syntax is settled when the milestone starts | Settled when the milestone starts |
 | 11c | **The standard library:** the `core:` packages after `core:strings` (9c), such as sorting, math and sets, written in Nido, over bindings where they need .NET; raw bytes, with .NET arrays in bindings and `u8"…"` strings; which packages and what they hold is settled when the milestone starts | Settled when the milestone starts |
@@ -79,92 +79,6 @@ The finished ones are described in [docs/history/milestones.md](docs/history/mil
 - **11a:** default values in procedure groups. Groups are needed in ordinary code only if generic procs and interfaces leave enough out.
 - **11c:** how a Nido slice is passed to a .NET array parameter, and what a .NET array result becomes (a slice is a handle with a start and length, not a .NET array); whether a list that can't change is copied for .NET or can't be passed (NIDO_DESIGN.md, "Open questions"); how strings inside an array lose their hidden `null`s; and reading decimals.
 - **No milestone yet:** telling what kind of error a .NET one is, beyond its message; a flag that turns warnings into errors; ranges over runes in a `for` loop; and whether loops should drop `&`, as C#'s `foreach` has none, which wouldn't close the gap for `&` parameters and `self` (NIDO_DESIGN.md, "Known weak spots").
-
-### Milestone 10: procs as values, and closures
-
-Design agreed 2027-01-01.
-
-**Target program:** a scoreboard (agreed 2027-01-01). It gives procs to other procs: an ordinary `func` by its name, one written inside the call, and a closure that reads a variable outside it. A proc in a variable changes one.
-
-```odin
-import "core:strings" {Join}
-
-Player :: struct
-	name: string
-	score: int
-;
-
-Before as func(a, b: Player) -> bool
-
-// sort puts the players in the order that `before` gives.
-sort :: proc(players: []Player, before: Before)
-	for i in 1..<len(players)
-		j := i
-		for j > 0 && before(players[j], players[j - 1])
-			players[j], players[j - 1] = players[j - 1], players[j]
-			j -= 1
-		;
-	;
-;
-
-// pick gives the players that are wanted.
-pick :: func(players: []Player, wanted: func(p: Player) -> bool) -> [*]Player
-	picked: [*]Player
-	for p in players do if wanted(p) do append(&picked, p)
-	return picked
-;
-
-names :: func(players: []Player) -> string
-	all: [*]string
-	for p in players do append(&all, p.name)
-	return Join(all[:], ", ")
-;
-
-best_first :: func(a, b: Player) -> bool => a.score > b.score
-
-Main :: proc()
-	players := [*]Player{{"Cy", 5}, {"Ann", 3}, {"Bob", 9}}
-
-	sort(players[:], best_first)
-	println("best first:", names(players[:]))
-
-	sort(players[:], func(a, b) => a.name < b.name)
-	println("by name:", names(players[:]))
-
-	limit := 5
-	good := pick(players[:], func(p) => p.score >= limit)
-	println($"{limit} or more:", names(good[:]))
-
-	total := 0
-	add := proc(p: Player)
-		total += p.score
-	;
-	for p in players do add(p)
-	println("total:", total)
-;
-```
-
-It must print:
-
-```
-best first: Bob, Cy, Ann
-by name: Ann, Bob, Cy
-5 or more: Bob, Cy
-total: 17
-```
-
-**The rules** are in NIDO_DESIGN.md, "Proc values and closures": what can be left out of a proc written inside a call, which outside variables a `proc` and a `func` can use, and what works on a proc value.
-
-**Needs its own tests,** since the program doesn't have it: `nil`, comparing and printing proc values; procs in struct fields, lists and globals, and as results; `&` parameters in a proc type; a loop variable used by a closure; a closure inside another; two closures that share a variable; and proc values in the order globals are set up.
-
-**Not in scope:** generic procs and procedure groups in ordinary code (11a); passing procs to .NET (12); procs with a block inside a call (looked at again in 12); methods as values.
-
-**Build order,** one commit each, tests first:
-
-1. Proc types, and procs used by their name as values: calling one, `nil`, `==` with `nil`, printing, and the order globals are set up (built)
-2. Procs written where a value goes, with their types left out where the surroundings give them (built)
-3. Closures: the variables a `proc` shares, and the ones a `func` can read (built)
-4. The example and the docs
 
 ## Where the code is
 

@@ -1,0 +1,4 @@
+best first: Bob, Cy, Ann
+by name: Ann, Bob, Cy
+5 or more: Bob, Cy
+total: 17

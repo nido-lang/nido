@@ -12,18 +12,18 @@ Main :: proc()
 
 ## Status
 
-Milestones 1 to 9, out of 12, are done. Programs compile to .NET 10 and run, on Linux and Windows. What works:
+Milestones 1 to 10, out of 12, are done. Programs compile to .NET 10 and run, on Linux and Windows. What works:
 
 - **Values:** every number type, `bool`, `string` and `rune`, with constants, conversions and strings with values in them (`$"{name} has {hp} hp"`)
 - **Control flow:** `if`, every form of `for`, and `switch`
-- **Procs:** `proc` and `func`, several results, default values and named arguments, and methods
+- **Procs:** `proc` and `func`, several results, default values and named arguments, methods, procs as values, and closures
 - **Types:** structs, enums, interfaces, references (`^T`), aliases and distinct types
 - **Collections:** fixed arrays, slices, lists and maps
 - **Errors** as values, with `or_return` and `or_else`
 - **Packages:** programs of several files and folders, with private names and global variables
 - **Libraries:** `core:strings`, the first package of Nido's own, and .NET through the bindings that ship with Nido (`dotnet:System` and `dotnet:System.IO`)
 
-Next comes milestone 10, procs as values. The whole plan is in [COMPILER_DESIGN.md](COMPILER_DESIGN.md), "Development plan".
+Next comes milestone 11a, generic procs. The whole plan is in [COMPILER_DESIGN.md](COMPILER_DESIGN.md), "Development plan".
 
 ## Documents
 

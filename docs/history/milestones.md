@@ -1229,3 +1229,89 @@ Left out: a `Cut` that splits in two, since `Split` with `limit = 2` does it, an
 2. `core:` imports, and the functions of `core:strings` that take text apart, put it together and look inside it
 3. `ParseInt` and `Decimals`
 4. The example, the config example with `core:strings`, and the docs
+
+## Milestone 10: procs as values, and closures (done)
+
+Design agreed 2027-01-01, finished 2027-01-02; the program is [examples/scoreboard](../../examples/scoreboard/main.nido).
+
+**Target program,** now `examples/scoreboard`: a scoreboard (agreed 2027-01-01). It gives procs to other procs: an ordinary `func` by its name, one written inside the call, and a closure that reads a variable outside it. A proc in a variable changes one.
+
+```odin
+import "core:strings" {Join}
+
+Player :: struct
+	name: string
+	score: int
+;
+
+Before as func(a, b: Player) -> bool
+
+// sort puts the players in the order that `before` gives.
+sort :: proc(players: []Player, before: Before)
+	for i in 1..<len(players)
+		j := i
+		for j > 0 && before(players[j], players[j - 1])
+			players[j], players[j - 1] = players[j - 1], players[j]
+			j -= 1
+		;
+	;
+;
+
+// pick gives the players that are wanted.
+pick :: func(players: []Player, wanted: func(p: Player) -> bool) -> [*]Player
+	picked: [*]Player
+	for p in players do if wanted(p) do append(&picked, p)
+	return picked
+;
+
+names :: func(players: []Player) -> string
+	all: [*]string
+	for p in players do append(&all, p.name)
+	return Join(all[:], ", ")
+;
+
+best_first :: func(a, b: Player) -> bool => a.score > b.score
+
+Main :: proc()
+	players := [*]Player{{"Cy", 5}, {"Ann", 3}, {"Bob", 9}}
+
+	sort(players[:], best_first)
+	println("best first:", names(players[:]))
+
+	sort(players[:], func(a, b) => a.name < b.name)
+	println("by name:", names(players[:]))
+
+	limit := 5
+	good := pick(players[:], func(p) => p.score >= limit)
+	println($"{limit} or more:", names(good[:]))
+
+	total := 0
+	add := proc(p: Player)
+		total += p.score
+	;
+	for p in players do add(p)
+	println("total:", total)
+;
+```
+
+It must print:
+
+```
+best first: Bob, Cy, Ann
+by name: Ann, Bob, Cy
+5 or more: Bob, Cy
+total: 17
+```
+
+**The rules** are in NIDO_DESIGN.md, "Proc values and closures": what can be left out of a proc written inside a call, which outside variables a `proc` and a `func` can use, and what works on a proc value.
+
+**Needs its own tests,** since the program doesn't have it: `nil`, comparing and printing proc values; procs in struct fields, lists and globals, and as results; `&` parameters in a proc type; a loop variable used by a closure; a closure inside another; two closures that share a variable; and proc values in the order globals are set up.
+
+**Not in scope:** generic procs and procedure groups in ordinary code (11a); passing procs to .NET (12); procs with a block inside a call (looked at again in 12); methods as values.
+
+**Build order,** one commit each, tests first:
+
+1. Proc types, and procs used by their name as values: calling one, `nil`, `==` with `nil`, printing, and the order globals are set up
+2. Procs written where a value goes, with their types left out where the surroundings give them
+3. Closures: the variables a `proc` shares, and the ones a `func` can read
+4. The example and the docs

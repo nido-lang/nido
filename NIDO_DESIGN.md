@@ -80,7 +80,7 @@ for                            // forever, until `break`
 - **`break`** leaves the loop; **`again`** skips to its next pass (other languages' `continue`). Ported Go and Odin code turns `continue` into `again`.
 - **Labels** name a loop so `break` and `again` can target an outer one: `search: for row in grid` … `break search`. The parser tells a label from a declaration such as `x: int` because `for` follows it.
 - Porting note: when a Go three-part loop becomes a "while" loop, its update (`i += 1`) moves to the end of the body, so an `again` would skip it. The compiler can't catch this.
-- **The loop variable is a fresh variable on each pass and can't be assigned**: `i = 5` inside the loop is an error, as for a `::` variable. (Fresh each pass is Go's rule since Go 1.22; it matters once closures capture it.)
+- **The loop variable is a fresh variable on each pass and can't be assigned**: `i = 5` inside the loop is an error, as for a `::` variable. (Fresh each pass is Go's rule since Go 1.22; it matters when a closure captures it.)
 - **A range's bounds are worked out once**, before the loop starts; changing `n` inside `for i in 0..<n` doesn't change how many passes it makes.
 - **`step` must be a non-zero constant** for now, so the direction is known when compiling. A step that doesn't divide the range stops before passing the end: `0..=10 step 3` gives 0, 3, 6, 9. A range ending at its type's largest value doesn't wrap around into an endless loop.
 - **Ranges are over integers.** Both bounds have the same integer type (an untyped constant takes the other's type), and the loop variable gets it. Loops over slices, maps and strings arrive with those types.
@@ -598,7 +598,7 @@ Callback as proc(cmd: string) -> int
 - **`defer` takes a call, and runs it when the proc returns**, however it returns: by `return`, by reaching its end, or by a panic on the way up. Deferred calls run in reverse order, last deferred first: `f := open(…)` / `defer f.Close()`.
 - **The call's arguments are worked out when the `defer` line runs**, and the call itself happens later: after `x := 1`, `defer println(x)` and `x = 2`, it prints `1`. So is what is being called, such as the `f` in `f.Close()`.
 - **A `defer` in a loop or a branch** adds a call each time it runs; all of them wait until the proc returns. Cleanup per pass of a loop goes in a proc of its own.
-- **Deferred calls run after the results are set**, so in a proc with named results a deferred call can still change them, as in Go: `defer annotate(&err)` (once `&` exists) or a deferred closure (milestone 10).
+- **Deferred calls run after the results are set**, so in a proc with named results a deferred call can still change them, as in Go: `defer annotate(&err)` or a deferred closure.
 - **Compiles to one `try`/`finally` around the proc's body**: each `defer` saves its arguments in hidden locals and marks itself as pending, and the `finally` runs the pending calls in reverse; a `defer` that can run more than once (in a loop) keeps a list instead. A proc with no `defer` has no `try`.
 
 **Procedure groups**
