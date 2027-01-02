@@ -10,13 +10,27 @@ Main :: proc()
 ;
 ```
 
-**Status:** milestones 1 to 9, out of 12, are done. Programs compile to .NET 10 and run, with: every number type (`int`, `i8`–`i64`, `u8`–`u64`, `f32`, `f64`), `bool` and `string`; arithmetic, bitwise, comparison and logical operators, the conditional expression `a ? b : c` and conversions such as `f64(x)`; variables (`:=`, `::`, `=`, `+=` and the like, typed declarations), constants and `zero`; control flow: `if`/`else if`/`else`, `for` loops (with a condition, forever, or over a range with `step`), `break`, `again`, labels, and setup declarations (`if x := f(), x > 10`); procs and `func`s with parameters and results (several, named or not), `=>` bodies and return type inference; declarations and assignments with several names and `_`; structs as plain values, with fields, literals (`Date{2026, 12, 22}`, `Date{Year = 2026}`, or `{2026, 12, 22}` where the type is known), `==` and methods with `self`; references to structs (`^T`, `new Player{}`, `new(Player)`, `nil`, `p^`) shared between variables; `&` parameters that change the caller's variable (`move(&p, 1, 2)`); aliases (`Score as int`) and distinct types (`HP as distinct int`) with methods of their own; programs of several files and packages (`import "combat"`, then `combat.NewPlayer("Sam")`), with lowercase names private to their package; runes (`'a'`, `[]rune(text)`); reading strings by position (`s[0]`, `s[1:3]`) and strings with values in them (`$"{name} has {hp} hp"`); fixed arrays (`[3]int`, `[?]int{1, 2}`), which are plain values and can hold each other; slices (`[]int`), which look at elements, and lists (`[*]int`), which own them and grow, with `make`, `len`, `append`, `pop`, `delete`, `clear` and slicing (`s[1:3]`); maps (`map[string]int{"ann" = 30}`), which keep the order their keys were added in, with `or_else` for a missing key (`ages["bob"] or_else 0`) and structs, enums and more as keys; loops over strings, arrays, slices, lists and maps (`for x, i in nums`, or `for &x in nums` to change the elements); `min` and `max`; enums (`Color.Red`, or `.Red` where the type is known), with methods and loops over their values; `switch` on numbers, strings, runes, `bool`s and enums, with ranges (`case 1..=5`), `case else`, a check that every value of an enum is covered, and a form with conditions instead of a value; global variables, set up in the order they need each other; warnings for unused variables and imports; and `println` with any of these values, structs, references, arrays, slices, lists and maps included. A program crash prints the error and exits with code 2. .NET can be called through the bindings that ship with Nido (`import "dotnet:System"`): `System.Console` for reading what is typed, colored text, `System.Random`, `System.Math`, `System.Int32.TryParse`, and `System.IO.File` for reading and writing text files. Interfaces (`Shape :: interface`) hold any type with the right methods, and `switch shape in s` looks inside one. Errors are values: a proc gives an `error` as its last result, `or_return` passes it on, and one can't be ignored by accident. Parameters can have default values, and arguments can be named (`Split(line, ",", limit = 2)`). `core:strings` is the first package of Nido's own library: it splits, joins, trims, searches and replaces text, and reads and writes numbers. An import can list names to use without the package's (`import "core:strings" {Trim, Replace}`). Next come procs as values; the rest of the design follows milestone by milestone (see [COMPILER_DESIGN.md](COMPILER_DESIGN.md), "Development plan").
+## Status
+
+Milestones 1 to 9, out of 12, are done. Programs compile to .NET 10 and run, on Linux and Windows. What works:
+
+- **Values:** every number type, `bool`, `string` and `rune`, with constants, conversions and strings with values in them (`$"{name} has {hp} hp"`)
+- **Control flow:** `if`, every form of `for`, and `switch`
+- **Procs:** `proc` and `func`, several results, default values and named arguments, and methods
+- **Types:** structs, enums, interfaces, references (`^T`), aliases and distinct types
+- **Collections:** fixed arrays, slices, lists and maps
+- **Errors** as values, with `or_return` and `or_else`
+- **Packages:** programs of several files and folders, with private names and global variables
+- **Libraries:** `core:strings`, the first package of Nido's own, and .NET through the bindings that ship with Nido (`dotnet:System` and `dotnet:System.IO`)
+
+Next comes milestone 10, procs as values. The whole plan is in [COMPILER_DESIGN.md](COMPILER_DESIGN.md), "Development plan".
 
 ## Documents
 
 - [NIDO_DESIGN.md](NIDO_DESIGN.md): the language design.
 - [GRAMMAR.md](GRAMMAR.md): the formal grammar.
 - [COMPILER_DESIGN.md](COMPILER_DESIGN.md): how the compiler is split up and the order it is built in.
+- [docs/history/](docs/history/): finished milestones and old plan reviews.
 
 ## Requirements
 
