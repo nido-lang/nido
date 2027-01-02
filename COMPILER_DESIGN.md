@@ -170,6 +170,52 @@ total: 17
 
 Each part is a package under `src/`: `lexer`, `parser`, `ast`, `loader`, `checker`, `emitter`, `assembler`, `driver`, and `nido` (the command). Each package has its tests next to it. `./test.sh` runs every suite (or the packages it is given) and exits with 1 if any fails or any test was skipped (`--allow-skips` accepts skips); `odin test src/<package>` runs one. The driver's tests give every program they build to ilverify, which checks its IL against IL's rules; .NET doesn't do that when it runs a program.
 
+The two largest packages, file by file:
+
+**`src/checker/`**
+
+- `assignments.odin`: assignments, and what can be changed
+- `builtins.odin`: calls of the built-in procs, such as `len`, `append` and `min`
+- `calls.odin`: calls of procs and methods, and matching arguments to parameters
+- `checker.odin`: the results (`Info`), the checker's state, the order packages are checked in, and reporting errors
+- `constants.odin`: constants: working them out, and giving them a type
+- `declarations.odin`: what a file declares at its top level: imports, types, methods and fields
+- `dotnet.odin`: .NET bindings: classes, properties, and choosing a member of a group
+- `enums.odin`: enums and their values
+- `errors.odin`: `or_return`, `or_else`, and the record of an `error` that is lost
+- `expressions.odin`: values, names, literals, fields, conversions and `? :`
+- `globals.odin`: global variables: their types, and the order they are set up in
+- `interfaces.odin`: which types fit an interface, type checks and type switches
+- `maps.odin`: map types, keys and literals
+- `names.odin`: what names refer to: entities, scopes, and what other packages can see
+- `operators.odin`: unary and binary operators
+- `procs.odin`: signatures, default values, bodies, results, and the missing-`return` check
+- `slices.odin`: indexing and slicing, and finding slices inside other types
+- `statements.odin`: loops, `if`, `switch`, blocks and local declarations
+- `strings.odin`: strings and runes: reading by position, and values inside strings
+- `types.odin`: the types themselves: making, comparing and naming them, and reading one from the source
+
+**`src/emitter/`**
+
+- `arrays.odin`: fixed arrays: their IL types, elements and copying
+- `calls.odin`: calls of procs, methods and built-in procs, and their arguments
+- `dotnet.odin`: calls of .NET members, and .NET properties
+- `emitter.odin`: the program as a whole: header, classes, globals, methods and the entry point; IL type names, and writing instructions
+- `enums.odin`: enums: their IL types, conversions and methods
+- `errors.odin`: `or_return`, and turning .NET's exceptions into errors
+- `expressions.odin`: values, addresses, constants and zero values
+- `generated.odin`: methods generated per type: copying, comparing and printing
+- `helpers.odin`: helper methods such as `__rune`, written only if a program needs them
+- `interfaces.odin`: interfaces: their IL types, values going in and out, and type switches
+- `lists.odin`: the IL of `__List<T>`
+- `loops.odin`: every form of `for`
+- `maps.odin`: the IL of `__Map<K, V>`, and its keys and hashing
+- `operators.odin`: operators, and conversions between types
+- `slices.odin`: the IL of `__Slice<T>`, and loading and storing elements
+- `statements.odin`: assignments, `if`, `switch`, blocks and hidden locals
+- `structs.odin`: structs, distinct types and tuples: their IL types, fields and conversions
+- `text.odin`: printing, each type as text, and string literals
+
 ## How it works today
 
 What the compiler can build so far, and the shortcuts it takes until later stages replace them.
