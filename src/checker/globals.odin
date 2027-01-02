@@ -109,7 +109,7 @@ resolve_global :: proc(c: ^Checker, d: ^ast.Var_Decl, e: ^Entity = nil) {
 	}
 	values, value_types, counts_match := check_values_for(c, d.values[:], len(d.names), d.pos)
 
-	c.scope, c.proc_decl, c.global_decl = saved_scope, saved_proc, saved_global
+	defer c.scope, c.proc_decl, c.global_decl = saved_scope, saved_proc, saved_global
 	pop(&c.chain)
 	if c.globals_typed[d] {
 		return // marked invalid by a cycle found inside
@@ -137,15 +137,15 @@ use_global :: proc(c: ^Checker, e: ^Entity) {
 
 // add_use records what the proc or global being checked uses. What belongs
 // to another package is left out: that package is set up before this one, and
-// can't use anything in it.
+// can't use anything in it, except through a proc or a value in an interface that it
+// is given. What those use counts where they are made: see check_name and use_methods.
 add_use :: proc(c: ^Checker, use: Node_Use) {
 	pos: lexer.Pos
 	switch n in use.node {
 	case ^ast.Proc_Decl: pos = n.pos
 	case ^ast.Var_Decl:  pos = n.pos
 	}
-	m, is_proc := use.node.(^ast.Proc_Decl)
-	if package_of(c.info, pos) != c.pkg && !(is_proc && m.in_interface != nil) {
+	if package_of(c.info, pos) != c.pkg {
 		return
 	}
 	user: Node
@@ -164,6 +164,19 @@ add_use :: proc(c: ^Checker, use: Node_Use) {
 		}
 	}
 	append(uses, use)
+}
+
+// use_methods records that the code being checked puts a value of type `t` into an
+// interface. That counts as using every method of the type: from there on any package
+// may call them, and a type switch can reach those of other interfaces too.
+use_methods :: proc(c: ^Checker, t: ^Type) {
+	s := t.elem if t.kind == .Pointer else t
+	if s.kind == .Interface {
+		return // counted where the value went into that one
+	}
+	for m in s.methods {
+		add_use(c, {node = m, boxed = s})
+	}
 }
 
 // check_func_reads reports whether a `func` can read a global: only one that
@@ -193,28 +206,14 @@ order_globals :: proc(c: ^Checker) {
 		decl: ^ast.Var_Decl,
 		path: []string, // the names on the way to it: the procs, then the global
 		entity: ^Entity, // the global
+		boxed: ^Type, // the first type on the way whose methods count because it goes into an interface
 	}
 	State :: enum u8 {Unvisited, Visiting, Done}
-
-	// A call through an interface may reach the method of any type that fits it.
-	for i in c.info.interfaces {
-		for s in types_with_methods(c.info, c.allocator) {
-			if package_of(c.info, s.pos) != c.pkg || !could_fit(c, s, i) {
-				continue
-			}
-			for m in i.methods {
-				if m not_in c.node_uses {
-					c.node_uses[m] = make([dynamic]Node_Use, c.allocator)
-				}
-				append(&c.node_uses[m], Node_Use{node = find_method(s, m.name.name)})
-			}
-		}
-	}
 
 	// Every global is searched for on its own, through the procs: what one
 	// search has seen says nothing about another when procs call each other.
 	needs := make(map[^ast.Var_Decl][dynamic]Need, c.allocator)
-	collect :: proc(c: ^Checker, node: Node, seen: ^map[Node]bool, path: []string, needs: ^[dynamic]Need) {
+	collect :: proc(c: ^Checker, node: Node, seen: ^map[Node]bool, path: []string, boxed: ^Type, needs: ^[dynamic]Need) {
 		uses := c.node_uses[node] // a copy: looping over a missing key would crash
 		for use in uses {
 			if seen[use.node] {
@@ -227,18 +226,18 @@ order_globals :: proc(c: ^Checker) {
 			case ^ast.Var_Decl:
 				if len(n.values) > 0 {
 					names[len(path)] = use.entity.name
-					append(needs, Need{n, names, use.entity})
+					append(needs, Need{n, names, use.entity, boxed})
 				}
 			case ^ast.Proc_Decl:
 				names[len(path)] = proc_name(c, n)
-				collect(c, n, seen, names, needs)
+				collect(c, n, seen, names, boxed if boxed != nil else use.boxed, needs)
 			}
 		}
 	}
 	for d in c.global_decls {
 		found := make([dynamic]Need, c.allocator)
 		seen := make(map[Node]bool, c.allocator)
-		collect(c, d, &seen, nil, &found)
+		collect(c, d, &seen, nil, nil, &found)
 		needs[d] = found
 	}
 
@@ -269,13 +268,21 @@ order_globals :: proc(c: ^Checker) {
 				}
 				b := strings.builder_make(c.allocator)
 				fmt.sbprintf(&b, "`%s`", need.path[len(need.path) - 1])
+				boxed: ^Type
 				for step in path[start:] {
+					boxed = boxed if boxed != nil else step.boxed
 					for name in step.path {
 						fmt.sbprintf(&b, " -> `%s`", name)
 					}
 				}
 				for name in need.path {
 					fmt.sbprintf(&b, " -> `%s`", name)
+				}
+				boxed = boxed if boxed != nil else need.boxed
+				if boxed != nil {
+					// Nothing in the source calls the method, so say why it counts.
+					fmt.sbprintf(&b, "; putting %s in an interface counts as using its methods, so declare `%s` without a value and set it in %s",
+						a_type(c, boxed), need.entity.name, "`Main`" if c.pkg.path == "" else "a proc")
 				}
 				errorf(c, need.entity.pos, "initialization cycle: %s", strings.to_string(b))
 			}

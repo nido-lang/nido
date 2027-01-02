@@ -131,7 +131,6 @@ check_interface_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Sel
 		return false
 	}
 	c.info.calls[call] = m
-	add_use(c, {node = m})
 	return check_arguments(c, call, m, proc_name(c, m))
 }
 

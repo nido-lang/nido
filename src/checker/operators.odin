@@ -134,7 +134,8 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 			return t_invalid
 		}
 		if t.kind == .Pointer && t.elem.kind == .Struct || goes_in_by_value(t) {
-			return t_bool if assign_to(c, value, t, i) != t_invalid else t_invalid
+			// Not assign_to: comparing calls no methods, so it uses none.
+			return t_bool if assign_to_interface(c, value, t, i) != t_invalid else t_invalid
 		}
 		errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op_text, a_type(c, rt))
 		return t_invalid

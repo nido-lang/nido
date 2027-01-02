@@ -338,7 +338,7 @@ Main :: proc()
 		"/main.nido:77:11: error: expected a range, a string, a slice, a list, a fixed array, a map or the name of an enum after `in`, got a `Shape`",
 		"/main.nido:78:13: error: expected a `Shape`, got a `^[*]int`",
 	})
-	// The methods a call may reach count when the globals are put in order.
+	// The methods of what goes into an interface count when the globals are put in order.
 	expect_problems(t, {{"main.nido", `S :: interface
 	Get :: func -> int
 ;
@@ -349,7 +349,7 @@ call :: func(s: S) -> int => s.Get()
 X :: call(A{})
 Main :: proc() => println(X)
 `}}, {
-		"/main.nido:8:1: error: initialization cycle: `X` -> `call` -> `S.Get` -> `A.Get` -> `X`",
+		"/main.nido:8:1: error: initialization cycle: `X` -> `A.Get` -> `X`; putting an `A` in an interface counts as using its methods, so declare `X` without a value and set it in `Main`",
 	})
 	_, stderr, code, ok := run_files(t, {{"main.nido", "S :: interface\n\tGo :: proc()\n;\nMain :: proc()\n\ts: S\n\ts.Go()\n;\n"}})
 	testing.expectf(t, !ok || code == 2 && strings.contains(stderr, "NullReferenceException"), "exit code %d, stderr: %s", code, stderr)
@@ -848,5 +848,140 @@ f :: proc(s: Shape) => println(s)
 		"/main.nido:13:13: error: expected a `Shape`, got a `Named`: it has no method `Grow`",
 		"/main.nido:15:6: error: expected a `Named`, got an `Other`: its `Name` is a `proc`, not a `func`",
 		"/main.nido:17:4: error: expected a `Shape`, got a `Named`: it has no method `Grow`",
+	})
+}
+
+@(test)
+order_of_globals_with_interfaces :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	LIB :: `Shape :: interface
+	Area :: proc -> int
+;
+Measure :: proc(s: Shape) -> int => s.Area()
+`
+	// A method that only another package calls: what it reads is set up first.
+	expect_output(t, {{"main.nido", `import "lib"
+x := lib.Measure(new Circle{2})
+Circle :: struct
+	r: int
+;
+Circle.Area :: proc() -> int => self.r * scale
+scale := later()
+later :: func() -> int => 5
+Main :: proc() => println(x)
+`}, {"lib/lib.nido", LIB}}, "10\n")
+
+	// A type that never goes into an interface causes no cycle, though it would fit.
+	SQUARE :: `Square :: struct
+	side: int
+;
+Square.Area :: proc() -> int => self.side * self.side
+Circle :: struct
+	r: int
+;
+Circle.Area :: proc() -> int => self.r * unit
+Main :: proc()
+	c := new Circle{2}
+	println(unit, c.Area())
+;
+`
+	expect_output(t, {{"main.nido", "unit := Measure(new Square{3})\n" + SQUARE + LIB}}, "9 18\n")
+	expect_output(t, {{"main.nido", "import \"lib\"\nunit := lib.Measure(new Square{3})\n" + SQUARE}, {"lib/lib.nido", LIB}}, "9 18\n")
+
+	// Every way into an interface: a declared type, a field, an element, a result, one of
+	// several results, an enum, and by way of another interface.
+	expect_output(t, {{"main.nido", `import "lib"
+declared := lib.Measure(held)
+held: lib.Shape = new Circle{1}
+field := lib.Measure(Holder{new Circle{2}}.s)
+element := lib.Measure([]lib.Shape{new Circle{3}}[0])
+result := lib.Measure(make(4))
+first, second: lib.Shape = two()
+several := lib.Measure(second)
+from_enum := lib.Measure(Level.High)
+other := named(new Circle{6})
+Holder :: struct
+	s: lib.Shape
+;
+Named :: interface
+	Name :: func -> string
+;
+Circle :: struct
+	r: int
+;
+Circle.Area :: func() -> int => self.r * scale
+Circle.Name :: func() -> string => "circle"
+Level :: enum
+	Low
+	High
+;
+Level.Area :: func() -> int => scale
+make :: proc(r: int) -> lib.Shape => new Circle{r}
+two :: proc() -> (^Circle, ^Circle)
+	return new Circle{4}, new Circle{5}
+;
+named :: proc(n: Named) -> int
+	s, ok := n.(lib.Shape)
+	return ok ? lib.Measure(s) : 0
+;
+scale :: later()
+later :: func() -> int => 10
+Main :: proc()
+	println(declared, field, element, result, several, from_enum, other, first != nil)
+;
+`}, {"lib/lib.nido", "Shape :: interface\n\tArea :: func -> int\n;\nMeasure :: proc(s: Shape) -> int => s.Area()\n"}}, "10 20 30 40 50 10 60 true\n")
+
+	// Comparing with an interface calls no methods.
+	expect_output(t, {{"main.nido", `Named :: interface
+	Name :: func -> string
+;
+Level :: enum
+	Low
+	High
+;
+Level.Name :: func() -> string => same ? "same" : "other"
+nothing: Named
+same :: nothing == Level.High
+Main :: proc() => println(same, Level.High.Name())
+`}}, "false other\n")
+
+	// A global that its own methods read, straight away and through a proc.
+	expect_problems(t, {{"main.nido", `import "lib"
+current: lib.Shape = new Circle{2}
+Circle :: struct
+	r: int
+;
+Circle.Area :: proc() -> int => current == nil ? 0 : self.r
+start := make()
+Square :: struct
+;
+Square.Area :: proc() -> int => read()
+read :: proc() -> int => start == nil ? 0 : 1
+make :: proc() -> lib.Shape => new Square{}
+Main :: proc() => println(current, start)
+`}, {"lib/lib.nido", LIB}}, {
+		"/main.nido:2:1: error: initialization cycle: `current` -> `Circle.Area` -> `current`; putting a `Circle` in an interface counts as using its methods, so declare `current` without a value and set it in `Main`",
+		"/main.nido:7:1: error: initialization cycle: `start` -> `make` -> `Square.Area` -> `read` -> `start`; putting a `Square` in an interface counts as using its methods, so declare `start` without a value and set it in `Main`",
+	})
+	// What the message says to do works.
+	expect_output(t, {{"main.nido", `import "lib"
+current: lib.Shape
+Circle :: struct
+	r: int
+;
+Circle.Area :: proc() -> int => current == nil ? 0 : self.r
+Main :: proc()
+	current = new Circle{2}
+	println(lib.Measure(current))
+;
+`}, {"lib/lib.nido", LIB}}, "2\n")
+	// An imported package has no Main.
+	expect_problems(t, {{"main.nido", "import \"lib\"\nMain :: proc() => println(lib.Current)\n"}, {"lib/lib.nido", LIB + `Current: Shape = new Circle{2}
+Circle :: struct
+	r: int
+;
+Circle.Area :: proc() -> int => Current == nil ? 0 : self.r
+`}}, {
+		"/lib/lib.nido:5:1: error: initialization cycle: `Current` -> `Circle.Area` -> `Current`; putting a `Circle` in an interface counts as using its methods, so declare `Current` without a value and set it in a proc",
 	})
 }

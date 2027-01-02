@@ -25,6 +25,7 @@ assign_to :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 	}
 	if !identical(vt, target) {
 		if target.kind == .Interface {
+			use_methods(c, vt)
 			return assign_to_interface(c, e, vt, target)
 		}
 		if fits_proc_type(c, vt, target) {
