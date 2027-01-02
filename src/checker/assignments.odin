@@ -27,6 +27,9 @@ assign_to :: proc(c: ^Checker, e: ast.Expr, vt, target: ^Type) -> ^Type {
 		if target.kind == .Interface {
 			return assign_to_interface(c, e, vt, target)
 		}
+		if fits_proc_type(c, vt, target) {
+			return target
+		}
 		errorf(c, ast.expr_pos(e), "expected %s, got %s", a_type(c, target), a_type(c, vt))
 		return t_invalid
 	}

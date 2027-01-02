@@ -127,10 +127,10 @@ is_zero :: proc(e: ast.Expr) -> bool {
 	return is_lit && lit.kind == .Zero
 }
 
-// is_nilable reports whether a type is a reference, which `nil` is for: a `^T` or an
-// interface. `zero` is for every other.
+// is_nilable reports whether a type is a reference, which `nil` is for: a `^T`, an
+// interface or a proc type. `zero` is for every other.
 is_nilable :: proc(t: ^Type) -> bool {
-	return t.kind == .Pointer || t.kind == .Interface
+	return t.kind == .Pointer || t.kind == .Interface || t.kind == .Proc
 }
 
 // is_nil reports whether an expression is the literal `nil`.
@@ -254,7 +254,7 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 	case .Zero:
 		report_no_type(c, e)
 		return t_invalid
-	case .Struct, .Pointer, .Slice, .List, .Array, .Map, .Interface:
+	case .Struct, .Pointer, .Slice, .List, .Array, .Map, .Interface, .Proc:
 		// Not a constant: the emitter makes a zeroed value, or a null
 		// reference.
 		c.info.types[key] = to

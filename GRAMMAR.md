@@ -306,8 +306,9 @@ EnumDecl     = identifier "::" "enum" [ Type ] NL { EnumValue NL } ";" .
 EnumValue    = identifier [ "=" Expr ] .
 AliasDecl    = identifier "as" [ "distinct" ] Type .
 FieldGroup   = identifier { "," identifier } ":" Type .
-Type         = TypeName | "^" Type | "[" [ "*" | "?" | Expr ] "]" Type | MapType .
+Type         = TypeName | "^" Type | "[" [ "*" | "?" | Expr ] "]" Type | MapType | ProcType .
 MapType      = "map" "[" Type "]" Type .
+ProcType     = ( "proc" | "func" ) ( Signature [ "->" Results ] | "->" Results ) .
 TypeName     = identifier [ "." identifier ] .
 ```
 
@@ -324,6 +325,7 @@ TypeName     = identifier [ "." identifier ] .
 - A struct lists one group of fields per line, with no commas between lines, and ends with `;`: `Date :: struct`, then `Year, Month, Day: int`, then `;`. Structs are declared only at the top level (milestone 5a).
 - A `TypeName` with a `.` is a type from another package, by the name the file imports it under: `combat.Player` (milestone 6). It can be written wherever a type can: `p: ^combat.Player`, `new combat.Player{}`, `new(combat.Player)`, `Fighter as combat.Player`. The parser reads one `.` at most.
 - `Type` is a name, a built-in type (`int`, `i8`, `i16`, `i32`, `i64`, `uint`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool`, `string`, `rune` or `error`) or one declared in the program, or `^` and a type: a reference, `^Player` (milestone 5b). The grammar allows `^` before any type; the checker allows only a struct, a list, a fixed array, a map or a .NET class after it.
+- A `ProcType` is the type of a proc used as a value (milestone 10): `Before as func(a, b: Player) -> bool`, `on_click: proc()`, `[]func -> int`. It can be written wherever a type can. Without `()` it must have a `->`. A `->` belongs to the nearest proc type before it, so `func() -> func() -> int` gives a `func() -> int`. The parser reads default values in it; the checker doesn't allow them.
 
 ### Blocks
 
@@ -416,7 +418,7 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 10, procedure values:** proc types (declared with `as`), proc literals and closures.
+- **Milestone 10, procedure values:** proc literals and closures.
 - **Milestone 11a, generic procs:** `$T` in a parameter's type, and `where` before the body; perhaps procedure groups (`proc{A, B}`) in ordinary code.
 - **Milestone 11b, generic types:** type parameters after `struct`, and types with arguments (`Stack(string)`).
 - **Milestone 12, `defer`:** `defer` and the call it runs when the proc returns.

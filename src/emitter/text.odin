@@ -179,6 +179,15 @@ write_text :: proc(e: ^Emitter, t: ^checker.Type, inside := false) {
 	case .Array, .Map:
 		e.texts[t] = true
 		opf(e, 0, "call %s", generated_name(e, {.Text, t, nil}))
+	case .Proc:
+		some, done := new_label(e), new_label(e)
+		opf(e, -1, "brtrue L%d", some)
+		op(e, `ldstr "nil"`, +1)
+		opf(e, 0, "br L%d", done)
+		write_label(e, some)
+		e.stack -= 1 // this path arrives without the "nil"
+		op(e, `ldstr "func"` if t.signature.is_func else `ldstr "proc"`, +1)
+		write_label(e, done)
 	case .Pointer:
 		if !inside && (has_elements(t.elem) || t.elem.kind == .Map) {
 			e.texts[t.elem] = true

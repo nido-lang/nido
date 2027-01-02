@@ -101,6 +101,7 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 	}
 	lt, rt := lt, rt
 	with_zero := is_zero(left) || is_zero(right)
+	with_nil := is_nil(left) || is_nil(right)
 
 	// `zero` takes the type of the other side, which must have one.
 	if lt == t_zero || rt == t_zero {
@@ -285,30 +286,30 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 
 	case .Cmp_Eq, .Not_Eq:
 		// Structs compare field by field; both sides must be the same one.
-		// One that holds a slice can't be compared.
+		// One that holds a slice or a proc can't be compared.
 		if lt.kind == .Struct || rt.kind == .Struct {
 			if !identical(lt, rt) {
 				errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op_text, a_type(c, rt))
 				return t_invalid
 			}
-			if contains(lt, {.Slice}) {
-				errorf(c, ast.expr_pos(left), "%s can't be compared: %s", a_type(c, lt), describe_slice_inside(c, lt))
+			if contains(lt, INCOMPARABLE) {
+				errorf(c, ast.expr_pos(left), "%s can't be compared: %s", a_type(c, lt), describe_incomparable(c, lt))
 				return t_invalid
 			}
 			return t_bool
 		}
 		if (lt.kind == .List || lt.kind == .Map) && identical(lt, rt) {
 			// Lists compare their elements, and maps their keys and values.
-			if !with_zero && contains(lt, {.Slice}) {
-				errorf(c, ast.expr_pos(left), "%s can't be compared: %s", a_type(c, lt), describe_slice_inside(c, lt))
+			if !with_zero && contains(lt, INCOMPARABLE) {
+				errorf(c, ast.expr_pos(left), "%s can't be compared: %s", a_type(c, lt), describe_incomparable(c, lt))
 				return t_invalid
 			}
 			return t_bool
 		}
 		if lt.kind == .Array && identical(lt, rt) {
 			// So do fixed arrays, with `zero` too.
-			if contains(lt, {.Slice}) {
-				errorf(c, ast.expr_pos(left), "%s can't be compared: %s", a_type(c, lt), describe_slice_inside(c, lt))
+			if contains(lt, INCOMPARABLE) {
+				errorf(c, ast.expr_pos(left), "%s can't be compared: %s", a_type(c, lt), describe_incomparable(c, lt))
 				return t_invalid
 			}
 			return t_bool
@@ -327,6 +328,12 @@ check_binary_types :: proc(c: ^Checker, kind: lexer.Token_Kind, op_text: string,
 				return t_invalid
 			}
 			return t_bool
+		}
+		if lt.kind == .Proc && rt.kind == .Proc && !with_nil {
+			// The same proc can be behind two values, and two closures written the
+			// same way are not equal, so the answer would often look wrong.
+			errorf(c, ast.expr_pos(right), "%s can only be compared with `nil`", a_type(c, lt))
+			return t_invalid
 		}
 		if lt != rt {
 			errorf(c, ast.expr_pos(right), "expected %s on the right of `%s`, got %s", a_type(c, lt), op_text, a_type(c, rt))

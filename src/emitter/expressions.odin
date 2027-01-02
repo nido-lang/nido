@@ -33,6 +33,10 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		return
 	}
 	if entity := checker.entity_of(e.info, expr); entity != nil {
+		if entity.kind == .Proc {
+			write_proc_value(e, entity.proc_decl, t)
+			return
+		}
 		if through_address(entity) {
 			// `self` and `&` parameters are addresses; the value is copied
 			// out.
@@ -49,8 +53,8 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 	}
 	switch n in expr {
 	case ^ast.Basic_Lit:
-		// `zero` or `nil` for a `^T` is a null reference, and so is an empty map.
-		if t.kind == .Pointer || t.kind == .Map || t.kind == .Interface {
+		// `nil` is a null reference, and so is an empty map.
+		if t.kind == .Pointer || t.kind == .Map || t.kind == .Interface || t.kind == .Proc {
 			op(e, "ldnull", +1)
 			return
 		}
@@ -399,6 +403,8 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		panic("emitter: a fixed array type used as a value")
 	case ^ast.Map_Type:
 		panic("emitter: a map type used as a value")
+	case ^ast.Proc_Type:
+		panic("emitter: a proc type used as a value")
 	case nil:
 		panic("emitter: an expression that is missing")
 	}
@@ -520,7 +526,7 @@ write_zero :: proc(e: ^Emitter, t: ^checker.Type) {
 	case .Enum:                write_zero(e, t.elem)
 	case .F32:                 op(e, "ldc.r4 0.0", +1)
 	case .F64:                 op(e, "ldc.r8 0.0", +1)
-	case .String, .Pointer, .Map, .Interface: op(e, "ldnull", +1)
+	case .String, .Pointer, .Map, .Interface, .Proc: op(e, "ldnull", +1)
 	case .Rune:
 		op(e, "ldc.i4 0", +1)
 		op(e, NEW_RUNE, 0)

@@ -12,7 +12,7 @@ import "../lexer"
 // to check later.
 check_key_type :: proc(c: ^Checker, t: ^Type, pos: lexer.Pos) -> bool {
 	switch {
-	case t.kind == .Slice:
+	case t.kind in INCOMPARABLE:
 		errorf(c, pos, "expected a type that works with `==` as the key of a map, got %s", a_type(c, t))
 		return false
 	case !c.methods_known:
@@ -20,22 +20,22 @@ check_key_type :: proc(c: ^Checker, t: ^Type, pos: lexer.Pos) -> bool {
 	case contains(t, {.Interface}):
 		errorf(c, pos, "%s as the key of a map is not supported in this version of Nido", a_type(c, t))
 		return false
-	case contains(t, {.Slice}):
-		errorf(c, pos, "%s can't be the key of a map: %s", a_type(c, t), describe_slice_inside(c, t))
+	case contains(t, INCOMPARABLE):
+		errorf(c, pos, "%s can't be the key of a map: %s", a_type(c, t), describe_incomparable(c, t))
 		return false
 	}
 	return true
 }
 
-// describe_slice_inside says where the slice is that stops a type from being
+// describe_incomparable says where the slice or proc is that stops a type from being
 // compared: "its field `items` is a `[]int`".
-describe_slice_inside :: proc(c: ^Checker, t: ^Type) -> string {
+describe_incomparable :: proc(c: ^Checker, t: ^Type) -> string {
 	if t.kind != .Struct {
-		return fmt.aprintf("it holds %s", a_type(c, slice_inside(c, t)), allocator = c.allocator)
+		return fmt.aprintf("it holds %s", a_type(c, incomparable_inside(c, t)), allocator = c.allocator)
 	}
-	path, in_field := find_slice(c, t)
-	verb := "is" if in_field.kind == .Slice else "holds"
-	return fmt.aprintf("its field `%s` %s %s", path, verb, a_type(c, slice_inside(c, in_field)), allocator = c.allocator)
+	path, in_field := find_incomparable(c, t)
+	verb := "is" if in_field.kind in INCOMPARABLE else "holds"
+	return fmt.aprintf("its field `%s` %s %s", path, verb, a_type(c, incomparable_inside(c, in_field)), allocator = c.allocator)
 }
 
 // map_in is the map that `[`, `len`, `delete` and loops work on in a value of

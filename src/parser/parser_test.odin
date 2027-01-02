@@ -1205,3 +1205,25 @@ or_return_values :: proc(t: ^testing.T) {
 	expect_message(t, in_main("x := f() or_return + 1"), 2, 11, "`or_return` must come last on its line")
 	expect_message(t, in_main("return f() or_return"), 2, 13, "`or_return` can only end a declaration, an assignment or a call on its own")
 }
+
+@(test)
+proc_types :: proc(t: ^testing.T) {
+	expect_ast(t, "Before as func(a, b: Player) -> bool\nAction as proc()", "(file (as Before (func (params (a Player) (b Player)) (result bool))) (as Action (proc)))")
+	expect_ast(t, "f: proc() = nil\ng: func -> int\nh: proc() : run", "(file (var f : (proc) = nil) (var g : (func (result int))) (imm h : (proc) = run))")
+	expect_ast(t, "Button :: struct\n\tx: int\n\ton_click, on_key: proc(n: int)\n;", "(file (struct Button (x int) (on_click (proc (params (n int)))) (on_key (proc (params (n int))))))")
+	expect_ast(t, "run :: proc(f: proc(p: &Pos), n: int) -> func() -> func() -> int => f", "(file (proc run (params (f (proc (params (p (& Pos))))) (n int)) (result (func (result (func (result int))))) (=> f)))")
+	expect_ast(t, "f: proc() -> (int, string)\ng: proc() -> (n: int, s: string)", "(file (var f : (proc (results int string))) (var g : (proc (results (n int) (s string)))))")
+	expect_ast(t, in_main("x := []proc(){a, b}\n\ty := [*]func() -> int{a}\n\tm: map[string]proc()"), main_tree("(var x = (lit ([] (proc)) a b)) (var y = (lit ([*] (func (result int))) a)) (var m : (map string (proc)))"))
+	expect_ast(t, in_main("f: proc(\n\t\ta: int,\n\t\tb: int,\n\t)"), main_tree("(var f : (proc (params (a int) (b int))))"))
+	// Calls of what an expression gives.
+	expect_ast(t, in_main("a[0](1)\n\tf()()\n\tb.c()"), main_tree("(call (index a 0) 1) (call (call f)) (call (. b c))"))
+
+	expect_message(t, "f: proc\ng := 1", 1, 8, "expected `(` or `->` after `proc`, got a new line")
+	expect_message(t, "run :: proc() -> func => 1", 1, 23, "expected `(` or `->` after `func`, got `=>`")
+	expect_message(t, "x := []proc{a}", 1, 12, "expected `(` or `->` after `proc`, got `{`")
+	expect_message(t, "F as func(int) -> int", 1, 14, "expected `,` or `:` after the parameter `int`, got `)`")
+	expect_message(t, "F as proc(", 1, 11, "expected a parameter name or `)`, got the end of the file")
+	expect_message(t, "a := new proc()", 1, 10, "expected a type, `(` or `{` after `new`, got `proc`")
+	// Procs written where a value goes come next (step 2).
+	expect_message(t, in_main("x := proc() => 1"), 2, 7, "expected an expression, got `proc`")
+}

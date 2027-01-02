@@ -196,7 +196,7 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 	case ^ast.Text_Expr:
 		return check_text(c, n)
 
-	case ^ast.Pointer_Type, ^ast.Ref_Type, ^ast.Slice_Type, ^ast.List_Type, ^ast.Array_Type, ^ast.Map_Type:
+	case ^ast.Pointer_Type, ^ast.Ref_Type, ^ast.Slice_Type, ^ast.List_Type, ^ast.Array_Type, ^ast.Map_Type, ^ast.Proc_Type:
 		error_at(c, ast.expr_pos(n), "expected a value, got a type")
 		return t_invalid
 
@@ -257,7 +257,17 @@ check_name :: proc(c: ^Checker, name: ast.Expr, entity: ^Entity) -> ^Type {
 			c.info.values[expr_key(name)] = entity.value
 		}
 		return entity.type
-	case .Proc, .Type, .Package:
+	case .Proc:
+		if entity.proc_decl == nil {
+			errorf(c, ast.expr_pos(name), "`%s` is built in, so it can only be called", selector_text(c, name))
+			return t_invalid
+		}
+		// Naming a proc counts as using it: whoever gets the value may call it, and by
+		// then the globals it uses must have their values.
+		add_use(c, {node = entity.proc_decl})
+		know_signature_of(c, entity.proc_decl)
+		return proc_type_of(c, entity.proc_decl)
+	case .Type, .Package:
 		if entity.alias != nil && entity.type == t_invalid {
 			return t_invalid // its declaration was reported
 		}
@@ -628,6 +638,10 @@ check_conversion :: proc(c: ^Checker, call: ^ast.Call_Expr, name: string, to: ^T
 		c.info.calls[call] = to
 		return to
 	}
+	if to.kind == .Proc {
+		errorf(c, call.pos, "a value can't be converted to the proc type `%s`", name)
+		return t_invalid
+	}
 	if !(is_number(from) || (from.kind == .Rune || from.kind == .Enum) && is_integer(to)) || !is_number(to) {
 		errorf(c, ast.expr_pos(arg), "expected a number to convert to `%s`, got %s", name, a_type(c, from))
 		return t_invalid
@@ -696,6 +710,10 @@ check_ternary :: proc(c: ^Checker, n: ^ast.Ternary_Expr) -> ^Type {
 		result = et
 	case fits_string_constant(c, n.else_value, et, tt):
 		convert_string_constant(c, n.else_value, tt)
+		result = tt
+	case tt != et && fits_proc_type(c, tt, et):
+		result = et
+	case tt != et && fits_proc_type(c, et, tt):
 		result = tt
 	case tt != et:
 		errorf(c, ast.expr_pos(n.else_value), "expected %s after `:`, got %s", a_type(c, tt), a_type(c, et))

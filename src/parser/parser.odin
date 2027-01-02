@@ -450,7 +450,7 @@ at_declaration :: proc(p: ^Parser) -> bool {
 	return false
 }
 
-// Type = TypeName | "^" Type | "&" Type | "[" [ "*" | "?" | Expr ] "]" Type | "map" "[" Type "]" Type .  (More type forms arrive with later milestones.)
+// Type = TypeName | "^" Type | "&" Type | "[" [ "*" | "?" | Expr ] "]" Type | "map" "[" Type "]" Type | ProcType .  (More type forms arrive with later milestones.)
 parse_type :: proc(p: ^Parser) -> ast.Expr {
 	if p.tok.kind == .And {
 		// `&T`: the checker allows it only as a parameter's type.
@@ -539,6 +539,23 @@ parse_type :: proc(p: ^Parser) -> ast.Expr {
 			return nil
 		}
 		return m
+	}
+	if p.tok.kind == .Proc || p.tok.kind == .Func {
+		// ProcType = ( "proc" | "func" ) ( Signature [ "->" Results ] | "->" Results ) .
+		n := new_node(p, ast.Proc_Type)
+		n.pos = p.tok.pos
+		n.decl = new_node(p, ast.Proc_Decl)
+		n.decl.pos = n.pos
+		word := p.tok.text
+		if after := peek_kind(p, 1); after != .Open_Paren && after != .Arrow {
+			next(p) // proc or func
+			error_here(p, fmt.aprintf("expected `(` or `->` after `%s`, got %s", word, describe(p, p.tok), allocator = p.allocator))
+			return nil
+		}
+		if parse_signature(p, n.decl) == .Failed {
+			return nil
+		}
+		return n
 	}
 	if p.tok.kind != .Ident {
 		error_here(p, fmt.aprintf("expected a type, got %s", describe(p, p.tok), allocator = p.allocator))
@@ -2289,6 +2306,7 @@ type_text :: proc(p: ^Parser, e: ast.Expr) -> string {
 	case ^ast.Slice_Type:   return fmt.aprintf("[]%s", type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.List_Type:    return fmt.aprintf("[*]%s", type_text(p, n.elem), allocator = p.allocator)
 	case ^ast.Map_Type:     return fmt.aprintf("map[%s]%s", type_text(p, n.key), type_text(p, n.elem), allocator = p.allocator)
+	case ^ast.Proc_Type:    return "func(…)" if n.decl.is_func else "proc(…)"
 	case ^ast.Array_Type:
 		size := "?" if n.size == nil else "…"
 		#partial switch s in n.size {

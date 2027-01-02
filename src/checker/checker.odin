@@ -78,6 +78,7 @@ Info :: struct {
 	boxed: map[rawptr]Boxed,
 	classes: [dynamic]^Type, // the .NET classes that bindings declare
 	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
+	proc_types: map[^ast.Proc_Decl]^Type,        // each proc type, by its `signature`
 	group_names: map[^ast.Proc_Decl]string, // the .NET name of a proc in a binding that gets it from its group
 	globals: [dynamic]^Entity,                   // every global variable, by package, in the order declared
 	init_order: [dynamic]^ast.Var_Decl,          // the globals' declarations that have values, in the order to work them out, by package
@@ -132,6 +133,7 @@ expr_key :: proc(e: ast.Expr) -> rawptr {
 	case ^ast.List_Type:     return n
 	case ^ast.Array_Type:    return n
 	case ^ast.Map_Type:      return n
+	case ^ast.Proc_Type:     return n
 	case ^ast.Index_Expr:    return n
 	case ^ast.Slice_Expr:    return n
 	case ^ast.Text_Expr:     return n
@@ -193,6 +195,8 @@ Checker :: struct {
 	maps:      [dynamic]^Type, // each `map[K]V`
 	keys:      [dynamic]Type_Made, // keys of maps written before the package's structs had their fields
 	sequences: [dynamic]Type_Made, // each `[]T`, `[*]T` and `map[K]V` written
+	proc_types: [dynamic]^Type, // each proc type made
+	signatures: [dynamic]^ast.Proc_Decl, // of each proc type written
 	tuples:    [dynamic]^Type,  // every tuple made, whose names hold their types' names
 
 	packages:   []^ast.Package,  // the whole program, dependencies first
@@ -265,6 +269,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	info.implements = make(map[^Type][dynamic]^Type, allocator)
 	info.boxed = make(map[rawptr]Boxed, allocator)
 	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
+	info.proc_types = make(map[^ast.Proc_Decl]^Type, allocator)
 	info.group_names = make(map[^ast.Proc_Decl]string, allocator)
 	info.globals = make([dynamic]^Entity, allocator)
 	info.init_order = make([dynamic]^ast.Var_Decl, allocator)
@@ -275,6 +280,8 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		errors    = &errors,
 		allocator = allocator,
 		tuples    = make([dynamic]^Type, allocator),
+		proc_types = make([dynamic]^Type, allocator),
+		signatures = make([dynamic]^ast.Proc_Decl, allocator),
 		packages  = packages,
 		scopes    = make(map[^ast.Package]^Scope, allocator),
 		imports   = make(map[File_Name]^Entity, allocator),
@@ -370,6 +377,9 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 					errorf(&c, made.pos, "a key of %s takes %d bytes, and it can take at most %d", a_type(&c, made.type), key, MAX_KEY)
 				}
 			}
+		}
+		for d in c.signatures {
+			check_signature_size(&c, d)
 		}
 		for pkg in packages {
 			for file in pkg.files {
@@ -577,6 +587,8 @@ name_with_package :: proc(c: ^Checker, structs, distincts, enums, interfaces: []
 		case .List:    return strings.concatenate({"[*]", name_of(c, t.elem)}, c.allocator)
 		case .Map:     return strings.concatenate({"map[", name_of(c, t.key), "]", name_of(c, t.elem)}, c.allocator)
 		case .Array:   return fmt.aprintf("[%d]%s", t.size, name_of(c, t.elem), allocator = c.allocator)
+		case .Tuple:   return tuple_name(c, t.elems, name_of)
+		case .Proc:    return signature_name(c, t.signature, name_of)
 		}
 		return t.name
 	}
@@ -592,7 +604,10 @@ name_with_package :: proc(c: ^Checker, structs, distincts, enums, interfaces: []
 		t.name = name_of(c, t)
 	}
 	for t in c.tuples {
-		t.name = tuple_name(c, t.elems)
+		t.name = name_of(c, t)
+	}
+	for t in c.proc_types {
+		t.name = name_of(c, t)
 	}
 }
 

@@ -26,11 +26,27 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 		if callee, is_sel := call.callee.(^ast.Selector_Expr); is_sel {
 			return check_method_call(c, call, callee)
 		}
-		error_at(c, call.pos, "only procs can be called")
-		return false
+		t := check_value(c, call.callee)
+		if t == t_invalid {
+			return false
+		}
+		if t.kind != .Proc {
+			error_at(c, call.pos, "only procs can be called")
+			return false
+		}
+		return check_value_call(c, call, t)
 	}
 	if e == nil {
 		return false
+	}
+	if e.kind == .Variable {
+		t := check_value(c, call.callee)
+		if t == t_invalid {
+			return false
+		}
+		if t.kind == .Proc {
+			return check_value_call(c, call, t)
+		}
 	}
 	if e.kind != .Proc {
 		errorf(c, call.pos, "expected a proc to call, got %s", describe_entity(c, e))
@@ -76,7 +92,23 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 	}
 	c.info.calls[call] = e.proc_decl
 	add_use(c, {node = e.proc_decl})
-	return check_arguments(c, call, e.proc_decl)
+	return check_arguments(c, call, e.proc_decl, proc_name(c, e.proc_decl))
+}
+
+// check_value_call checks a call through a value of a proc type, such as a variable or a
+// field. Which proc is in it isn't known, so it is recorded as a call to the type's
+// signature.
+check_value_call :: proc(c: ^Checker, call: ^ast.Call_Expr, t: ^Type) -> bool {
+	name := selector_text(c, call.callee)
+	if in_func(c) && !t.signature.is_func {
+		errorf(c, call.pos, "`%s` is a `proc`, and a `func` can only call `func`s", name)
+		return false
+	}
+	if refuse_names(c, call, fmt.aprintf("`%s`", name, allocator = c.allocator)) {
+		return false
+	}
+	c.info.calls[call] = t.signature
+	return check_arguments(c, call, t.signature, name)
 }
 
 // check_method_call checks `value.Method(args)`. A `proc` method may change
@@ -109,6 +141,10 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		return false
 	}
 	m := find_method(t, name)
+	if f, _ := find_field(t, name); m == nil && f != nil && f.type.kind == .Proc && !is_private_here(c, name, f.pos) {
+		c.info.types[callee] = f.type
+		return check_value_call(c, call, f.type)
+	}
 	if m == nil && !c.methods_known && package_of(c.info, t.pos) == c.pkg {
 		// Working out the size of a fixed array in a struct or an alias.
 		error_at(c, callee.field.pos, "a method can't be called in the size of a type in this version of Nido")
@@ -152,13 +188,13 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 	}
 	c.info.calls[call] = m
 	add_use(c, {node = m})
-	return check_arguments(c, call, m)
+	return check_arguments(c, call, m, proc_name(c, m))
 }
 
 // check_arguments checks a call's arguments against the proc's parameters:
-// the same number, each of its parameter's type.
-check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) -> bool {
-	if !match_arguments(c, call, d) {
+// the same number, each of its parameter's type. `name` is what messages call the proc.
+check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl, name: string) -> bool {
+	if !match_arguments(c, call, d, name) {
 		return false
 	}
 	types, ok := check_argument_values(c, call)
@@ -167,7 +203,7 @@ check_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) ->
 
 // match_arguments finds the parameter of each argument, and notes them in `orders` if
 // they aren't simply all of them in order.
-match_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) -> bool {
+match_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl, proc_name: string) -> bool {
 	least := 0 // how many have no default
 	for param in d.params {
 		if param.default == nil {
@@ -186,7 +222,7 @@ match_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) ->
 		if least < len(d.params) {
 			want = fmt.aprintf("at %s %s", "least" if n < least else "most", count_of(c, least if n < least else len(d.params), "argument"), allocator = c.allocator)
 		}
-		errorf(c, pos, "expected %s to `%s`, got %s", want, proc_name(c, d), number_or_none(c, n))
+		errorf(c, pos, "expected %s to `%s`, got %s", want, proc_name, number_or_none(c, n))
 		return false
 	}
 	if !named && len(call.args) == len(d.params) {
@@ -214,11 +250,11 @@ match_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) ->
 			}
 		}
 		if found < 0 {
-			errorf(c, name.pos, "`%s` has no parameter `%s`", proc_name(c, d), name.name)
+			errorf(c, name.pos, "`%s` has no parameter `%s`", proc_name, name.name)
 			return false
 		}
 		if given[found] {
-			errorf(c, name.pos, "the parameter `%s` of `%s` is given twice", name.name, proc_name(c, d))
+			errorf(c, name.pos, "the parameter `%s` of `%s` is given twice", name.name, proc_name)
 			return false
 		}
 		order[i] = found
@@ -226,7 +262,7 @@ match_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl) ->
 	}
 	for param, i in d.params {
 		if !given[i] && param.default == nil {
-			errorf(c, call.close, "the parameter `%s` of `%s` has no value", param.name.name, proc_name(c, d))
+			errorf(c, call.close, "the parameter `%s` of `%s` has no value", param.name.name, proc_name)
 			return false
 		}
 	}
@@ -425,6 +461,8 @@ call_name :: proc(c: ^Checker, e: ast.Expr) -> string {
 		return callee.name
 	case ^ast.Selector_Expr:
 		return selector_text(c, callee)
+	case ^ast.Index_Expr:
+		return selector_text(c, callee)
 	}
-	return ""
+	return "…"
 }

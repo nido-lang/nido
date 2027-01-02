@@ -15,6 +15,10 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 			write_foreign_call(e, call, target)
 			return
 		}
+		if t := e.info.proc_types[target]; t != nil {
+			write_value_call(e, call, t)
+			return
+		}
 		if target.in_interface != nil {
 			write_expr(e, call.callee.(^ast.Selector_Expr).expr)
 			write_args(e, call)
@@ -27,24 +31,7 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 			return
 		}
 		write_args(e, call)
-		params := e.info.params[target]
-		result := e.info.results[target]
-		b := strings.builder_make(e.allocator)
-		strings.write_string(&b, "call ")
-		strings.write_string(&b, il_type(e, result) if result != nil else "void")
-		strings.write_byte(&b, ' ')
-		strings.write_string(&b, class_at(e, target.pos))
-		strings.write_string(&b, "::'")
-		strings.write_string(&b, target.name.name)
-		strings.write_string(&b, "'(")
-		for param, i in params {
-			if i > 0 {
-				strings.write_string(&b, ", ")
-			}
-			strings.write_string(&b, param_type(e, param))
-		}
-		strings.write_byte(&b, ')')
-		op(e, strings.to_string(b), (1 if result != nil else 0) - len(params))
+		op(e, strings.concatenate({"call ", method_ref(e, target)}, e.allocator), (1 if e.info.results[target] != nil else 0) - len(e.info.params[target]))
 	case checker.Builtin:
 		switch target {
 		case .Println, .Print:
@@ -86,6 +73,23 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 	case:
 		panic("emitter: a call the checker didn't resolve")
 	}
+}
+
+// method_ref names a proc for `call` and `ldftn`: its result, class, name and parameters,
+// as in `int32 'Arena'::'add'(int32, int32)`.
+method_ref :: proc(e: ^Emitter, d: ^ast.Proc_Decl) -> string {
+	result := e.info.results[d]
+	return fmt.aprintf("%s %s::'%s'(%s)", il_type(e, result) if result != nil else "void", class_at(e, d.pos), d.name.name, param_types(e, d), allocator = e.allocator)
+}
+
+// param_types lists the IL types of a proc's parameters.
+param_types :: proc(e: ^Emitter, d: ^ast.Proc_Decl) -> string {
+	params := e.info.params[d]
+	types := make([]string, len(params), e.allocator)
+	for param, i in params {
+		types[i] = param_type(e, param)
+	}
+	return strings.join(types, ", ", e.allocator)
 }
 
 // write_min_max writes a call to `min` or `max`: the first two values, then each

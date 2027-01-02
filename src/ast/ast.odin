@@ -327,6 +327,7 @@ Expr :: union {
 	^List_Type,
 	^Array_Type,
 	^Map_Type,
+	^Proc_Type,
 	^Index_Expr,
 	^Slice_Expr,
 	^Text_Expr,
@@ -376,6 +377,12 @@ Map_Type :: struct {
 	pos:  Pos, // `map`
 	key:  Expr,
 	elem: Expr,
+}
+
+// proc(a: int) -> bool, or with `func`: the type of a proc used as a value.
+Proc_Type :: struct {
+	pos:  Pos, // `proc` or `func`
+	decl: ^Proc_Decl, // only its signature: it has no name and no body
 }
 
 // expr[low:high], a slice of some of the elements. Without `low` it starts at
@@ -535,6 +542,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^List_Type:     return n.pos
 	case ^Array_Type:    return n.pos
 	case ^Map_Type:      return n.pos
+	case ^Proc_Type:     return n.pos
 	case ^Index_Expr:    return n.pos
 	case ^Slice_Expr:    return n.pos
 	case ^Text_Expr:     return n.pos

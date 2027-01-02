@@ -479,13 +479,14 @@ integers_must_fit_int :: proc(t: ^testing.T) {
 value_errors :: proc(t: ^testing.T) {
 	// A name that isn't declared.
 	expect_message(t, with_main("println(x)"), 2, 10, "`x` is not declared")
-	// A proc isn't a value.
-	expect_message(t, "Main :: proc()\n\tprintln(Greet)\n;\nGreet :: proc()\n;", 2, 10, "expected a value, got the proc `Greet`")
+	// A proc is a value, but not for everything.
+	expect_ok(t, "Main :: proc()\n\tprintln(Greet)\n;\nGreet :: proc()\n;")
+	expect_message(t, "Main :: proc()\n\tprintln(Greet + 1)\n;\nGreet :: proc()\n;", 2, 10, "expected a number on the left of `+`, got a `proc()`")
 	// A call to a proc that returns nothing isn't a value.
 	expect_message(t, "Main :: proc()\n\tprintln(Greet())\n;\nGreet :: proc()\n;", 2, 10, "expected a value, got a call that returns nothing")
 	expect_message(t, with_main("println(println())"), 2, 10, "expected a value, got a call that returns nothing")
 	// println itself isn't a value.
-	expect_message(t, with_main("println(println)"), 2, 10, "expected a value, got the proc `println`")
+	expect_message(t, with_main("println(println)"), 2, 10, "`println` is built in, so it can only be called")
 	// u8 strings aren't supported yet.
 	expect_message(t, with_main(`println(u8"x")`), 2, 10, "`u8` strings are not supported in this version of Nido")
 }
@@ -1643,7 +1644,7 @@ slice_errors :: proc(t: ^testing.T) {
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(len(5))", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 14, "expected a string, a slice, a list, a fixed array or a map in `len`, got an `int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tprintln(len())", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 14, "expected 1 argument to `len`, got none")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tlen(s)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 2, "`len` is a `func`, so its result must be used")
-	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := len", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 7, "expected a value, got the proc `len`")
+	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := len", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 7, "`len` is built in, so it can only be called")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := make(int, 3)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 12, "expected a slice or list type in `make`, got the type `int`")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := make([]int)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 17, "expected 2 arguments to `make`, got 1")
 	expect_message(t, with_procs("s := []int{1, 2}\n\tprintln(s[0])\n\tx := make([]int, -1)", "Pos :: struct\n\tX: int\n;\nBag :: struct\n\titems: []int\n;\nTwo :: struct\n\tb: Bag\n;\n"), 4, 19, "expected a size from 0 to 2147483647, got -1")
@@ -2291,4 +2292,113 @@ lost_errors :: proc(t: ^testing.T) {
 	// What happens in a branch or a loop isn't followed.
 	fine(t, "err := save()\n\tif 1 < 2 do err = save()\n\terr = save()\n\tshow(err)")
 	fine(t, "err := save()\n\tfor _ in 0..<2\n\t\tshow(err)\n\t\terr = save()\n\t;")
+}
+
+// The declarations that the tests of proc values use. Each test's own code comes first.
+PROCS :: `
+Button :: struct
+	text: string
+	on_click: proc()
+;
+Button.Press :: proc()
+;
+Action as proc()
+greet :: proc()
+;
+twice :: func(n: int) -> int => n * 2
+act :: proc(n: int) -> int => n
+`
+
+@(test)
+proc_values :: proc(t: ^testing.T) {
+	good :: proc(t: ^testing.T, body: string, more := "", loc := #caller_location) {
+		expect_ok(t, with_procs(body, strings.concatenate({more, PROCS}, context.temp_allocator)), loc)
+	}
+	good(t, "f := twice\n\tprintln(f(1) + 1)")
+	good(t, "f: proc() = greet\n\tf = nil\n\tf()")
+	good(t, "f: Action = greet\n\tg: proc() = f\n\tg()")
+	// Names don't matter, and a `func` fits where a `proc` is wanted.
+	good(t, "f: func(x: int) -> int = twice\n\tg: proc(y: int) -> int = f\n\tg(1)")
+	good(t, "f := act\n\tf = twice\n\tprintln(f(1))")
+	good(t, "b := Button{\"a\", greet}\n\tb.on_click()\n\tb.on_click = nil\n\tprintln(b.on_click == nil, nil != b.on_click)")
+	good(t, "b := new Button{}\n\tb.on_click()")
+	good(t, "fs := [*]proc(){greet, nil}\n\tfs[0]()\n\tprintln(fs == zero)\n\tappend(&fs, greet)")
+	good(t, "fs := make([]proc(), 3)\n\tfor f in fs do f()")
+	good(t, "m := map[string]proc(){\"a\" = greet}\n\tm[\"a\"]()")
+	good(t, "pick()()", "pick :: proc() -> proc() => greet\n")
+	good(t, "pick()()", "pick :: proc => greet\n")
+	good(t, "ok := true\n\tf := ok ? greet : nil\n\t(ok ? f : greet)()")
+	// A `func` and a `proc` in one `? :` make a `proc`.
+	good(t, "ok := true\n\tf: proc(n: int) -> int = ok ? act : twice\n\tg := ok ? twice : act\n\tg = act\n\tf = g")
+	good(t, "run()\n\trun(greet)\n\trun(f = greet)", "run :: proc(f: proc() = nil)\n\tif f != nil do f()\n;\n")
+	good(t, "n := 1\n\tf := bump\n\tf(&n)", "bump :: proc(n: &int)\n\tn += 1\n;\n")
+	good(t, "println(Main)")
+	good(t, "println(use(1))", "use :: func(n: int) -> int => handler(n)\nhandler :: twice\n")
+	good(t, "println(use())", "use :: func() -> string => ok.text\nok :: Button{\"a\", greet}\n")
+	good(t, "println(apply(twice))", "apply :: func(f: func(n: int) -> int) -> int => f(1)\n")
+	// A struct can hold a proc that takes the struct itself.
+	good(t, "n: Node\n\tn.visit(n)", "Node :: struct\n\tvisit: proc(n: Node)\n;\n")
+	expect_ok(t, "f := g\nn := f()\ng :: proc() -> int => 1\nMain :: proc()\n;")
+}
+
+@(test)
+proc_value_errors :: proc(t: ^testing.T) {
+	// `body` starts at 2:2.
+	bad :: proc(t: ^testing.T, body: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(strings.concatenate({"f, g: proc()\n\tb: Button\n\t", body}, context.temp_allocator), PROCS), line, column, message, loc)
+	}
+	top :: proc(t: ^testing.T, decl: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, strings.concatenate({decl, "\nMain :: proc()\n;", PROCS}, context.temp_allocator), line, column, message, loc)
+	}
+	bad(t, "h: func(n: int) -> int = act", 4, 27, "expected a `func(int) -> int`, got a `proc(int) -> int`")
+	bad(t, "h: proc() = twice", 4, 14, "expected a `proc()`, got a `func(int) -> int`")
+	bad(t, "h: proc(n: &int) -> int = act", 4, 28, "expected a `proc(&int) -> int`, got a `proc(int) -> int`")
+	bad(t, "h: []proc(n: int) -> int = []func(n: int) -> int{twice}", 4, 29, "expected a `[]proc(int) -> int`, got a `[]func(int) -> int`")
+	bad(t, "f = 5", 4, 6, "expected a `proc()`, got an `int`")
+	bad(t, "f = zero", 4, 6, "expected a `proc()`, got `zero`")
+	bad(t, "f = {}", 4, 6, "expected a `proc()`, got a `{…}` literal")
+	bad(t, "x: int = greet", 4, 11, "expected an `int`, got a `proc()`")
+	bad(t, "println(f == g)", 4, 15, "a `proc()` can only be compared with `nil`")
+	bad(t, "println(f == 5)", 4, 15, "expected a `proc()` on the right of `==`, got an `int`")
+	bad(t, "println(f == zero)", 4, 15, "expected a `proc()` on the right of `==`, got `zero`")
+	bad(t, "println(f < g)", 4, 10, "expected a number on the left of `<`, got a `proc()`")
+	bad(t, "println(b == b)", 4, 10, "a `Button` can't be compared: its field `on_click` is a `proc()`")
+	bad(t, "x := [*]proc(){}\n\tprintln(x == x)", 5, 10, "a `[*]proc()` can't be compared: it holds a `proc()`")
+	bad(t, "x := [*]Button{}\n\tprintln(x == x)", 5, 10, "a `[*]Button` can't be compared: it holds a `proc()`")
+	bad(t, "m: map[proc()]int", 4, 9, "expected a type that works with `==` as the key of a map, got a `proc()`")
+	bad(t, "m: map[Button]int", 4, 9, "a `Button` can't be the key of a map: its field `on_click` is a `proc()`")
+	bad(t, "ok := true\n\th := ok ? twice : act\n\th2: func(n: int) -> int = h", 6, 28, "expected a `func(int) -> int`, got a `proc(int) -> int`")
+	bad(t, "ok := true\n\th := ok ? twice : greet", 5, 20, "expected a `func(int) -> int` after `:`, got a `proc()`")
+	bad(t, "h := twice\n\th()", 5, 4, "expected 1 argument to `h`, got none")
+	bad(t, "h := twice\n\th(\"a\")", 5, 4, "expected an `int`, got a `string`")
+	bad(t, "h := twice\n\th(n = 1)", 5, 4, "the arguments of `h` have no names")
+	bad(t, "h := twice\n\th(1)", 5, 2, "`h` is a `func`, so its result must be used")
+	bad(t, "b.on_click(1)", 4, 13, "expected no arguments to `b.on_click`, got 1")
+	bad(t, "x := f()", 4, 7, "expected a value, got a call that returns nothing")
+	bad(t, "x := b.Press", 4, 9, "expected a value, got the method `Button.Press`")
+	bad(t, "b.text()", 4, 4, "expected a proc to call, got the field `Button.text`")
+	bad(t, "x := 1\n\tx()", 5, 2, "expected a proc to call, got the variable `x`")
+	bad(t, "5()", 4, 2, "only procs can be called")
+	bad(t, "nil()", 4, 2, "only procs can be called")
+	bad(t, "x := len", 4, 7, "`len` is built in, so it can only be called")
+	bad(t, "x := Action(f)", 4, 7, "a value can't be converted to the proc type `Action`")
+	bad(t, "greet = f", 4, 2, "expected a variable on the left of `=`, got the proc `greet`")
+	bad(t, "p: ^proc()", 4, 6, "expected a struct, list, fixed array or map type after `^`, got the type `proc()`")
+	bad(t, "switch f\n\tcase nil do greet()\n\t;", 4, 9, "expected a number, a string, a rune, a `bool` or an enum after `switch`, got a `proc()`")
+	top(t, "use :: func(h: proc())\n\th()\n;", 2, 2, "`h` is a `proc`, and a `func` can only call `func`s")
+	top(t, "use :: func(b: Button)\n\tb.on_click()\n;", 2, 2, "`b.on_click` is a `proc`, and a `func` can only call `func`s")
+	top(t, "handler := twice\nuse :: func() -> int => handler(1)", 2, 25, "a `func` can only read immutable global data, got `handler`")
+	top(t, "F as proc(n: int = 1)", 1, 20, "a parameter of a proc type can't have a default value")
+	top(t, "F as proc(f: F)", 1, 1, "`F` is defined in terms of itself: `F` -> `F`")
+	top(t, "F as distinct proc()", 1, 15, "expected a number type, `string` or a struct after `distinct`, got the type `proc()`")
+	top(t, "F as proc(f: Nope)", 1, 14, "`Nope` is not declared")
+	top(t, "const F := greet", 1, 12, "the value of a `const` must be known at compile time")
+	top(t, "run :: proc(f: proc() = greet)\n;", 1, 25, "a default value must be known at compile time")
+	top(t, "button := Button{\"a\", refresh}\nrefresh :: proc() => println(button.text)", 1, 1, "initialization cycle: `button` -> `refresh` -> `button`")
+	top(t, "f :: proc() -> proc(a: [70000]int, b: int) => nil", 1, 36, "the parameters before this one take 280000 bytes, and they can take at most 65535")
+	// What can't be compared is found in types that hold themselves too.
+	top(t, "W :: struct\n\tkids: [*]W\n\ton: proc()\n;\nsame :: func(a, b: W) -> bool => a == b", 5, 34, "a `W` can't be compared: its field `on` is a `proc()`")
+	top(t, "W :: struct\n\tkids: [*]W\n\ton: proc()\n;\nm: map[W]int", 5, 8, "a `W` can't be the key of a map: its field `on` is a `proc()`")
+	top(t, "A :: struct\n\tbs: [*]B\n;\nB :: struct\n\tup: [*]A\n\tcs: [*]C\n;\nC :: struct\n\ton: []int\n;\nsame :: func(a, b: A) -> bool => a == b", 11, 34, "an `A` can't be compared: its field `bs` holds a `[]int`")
+	top(t, "A :: struct\n\tb: B\n;\nB :: struct\n\tup: [*]A\n\tc: C\n;\nC :: struct\n\ton: proc()\n;\nsame :: func(a, b: A) -> bool => a == b", 11, 34, "an `A` can't be compared: its field `b.c.on` is a `proc()`")
 }

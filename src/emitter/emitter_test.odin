@@ -1177,3 +1177,31 @@ globals_emit :: proc(t: ^testing.T) {
 	il = emit_src(t, "n: int\nMain :: proc()\n\tn = 1\n;")
 	testing.expectf(t, !strings.contains(il, "__init"), "want no __init in the IL:\n%s", il)
 }
+
+@(test)
+proc_values_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	// A proc type is a delegate class of the program's own. A `func` and a `proc` with the
+	// same parameters and result share one.
+	src := "twice :: func(n: int) -> int => n * 2\nbump :: proc(n: &int)\n\tn += 1\n;\nMain :: proc()\n" +
+		"\tf: proc(n: int) -> int\n\tf = twice\n\tg := twice\n\tg = nil\n\tx := f(3)\n\th := bump\n\th(&x)\n\tprintln(g == nil, h)\n;\n"
+	il := emit_src(t, src)
+	for want in ([]string{
+		"\n.class private auto ansi sealed '__Proc_0'\n  extends [System.Runtime]System.MulticastDelegate\n{\n" +
+		"  .method public hidebysig specialname rtspecialname instance void .ctor(object, native int) runtime managed {}\n" +
+		"  .method public hidebysig newslot virtual instance int32 'Invoke'(int32) runtime managed {}\n}\n",
+		"  .method public hidebysig newslot virtual instance void 'Invoke'(int32&) runtime managed {}\n",
+		"    ldnull\n    stloc 0\n    ldnull\n    ldftn int32 'Hello'::'twice'(int32)\n    newobj instance void '__Proc_0'::.ctor(object, native int)\n    stloc 0\n",
+		"    ldloc 0\n    ldc.i4 3\n    callvirt instance int32 '__Proc_0'::'Invoke'(int32)\n    stloc 2\n",
+		"    ldloc 3\n    ldloca 2\n    callvirt instance void '__Proc_1'::'Invoke'(int32&)\n",
+		"    ldloc 1\n    ldnull\n    ceq\n",
+		"    brtrue L2\n    ldstr \"nil\"\n    br L3\n  L2:\n    ldstr \"proc\"\n  L3:\n",
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+	testing.expectf(t, !strings.contains(il, "'__Proc_2'"), "want two classes in the IL:\n%s", il)
+	il = emit_src(t, "f :: func(n: int) -> int => n\nMain :: proc() => println(f(1))")
+	testing.expectf(t, !strings.contains(il, "__Proc"), "want no delegate in the IL:\n%s", il)
+}

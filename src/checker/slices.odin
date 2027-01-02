@@ -108,30 +108,54 @@ check_slicing :: proc(c: ^Checker, n: ^ast.Slice_Expr) -> ^Type {
 	return t
 }
 
-// find_slice finds a slice inside a struct, which then can't be compared: the
-// path to the field, as in `bag.items`, and its type, or nil if there is none.
-find_slice :: proc(c: ^Checker, t: ^Type) -> (path: string, type: ^Type) {
+// INCOMPARABLE is what `==` doesn't work on, nor on anything that holds one: it only
+// says if they are `zero` or `nil`.
+INCOMPARABLE :: bit_set[Type_Kind]{.Slice, .Proc}
+
+// find_incomparable finds a slice or a proc inside a struct, which then can't be compared: the
+// path to the field, as in `bag.items`, and its type, or nil if there is none. A field that
+// is one itself is found before one that only holds one. `inside` is as in `contains`.
+find_incomparable :: proc(c: ^Checker, t: ^Type, inside: ^Containing = nil) -> (path: string, type: ^Type) {
 	for f in t.fields {
-		if f.type.kind == .Slice || (f.type.kind == .List || f.type.kind == .Array || f.type.kind == .Map) && contains(f.type, {.Slice}) {
+		if f.type.kind in INCOMPARABLE {
 			return f.name, f.type
 		}
-		if f.type.kind == .Struct && contains(f.type, {.Slice}) {
-			inner, inner_type := find_slice(c, f.type)
+	}
+	if is_inside(t, inside) {
+		return "", nil
+	}
+	here := Containing{t, inside}
+	for f in t.fields {
+		if f.type.kind != .Struct {
+			if incomparable_inside(c, f.type, &here) != nil {
+				return f.name, f.type
+			}
+			continue
+		}
+		if inner, inner_type := find_incomparable(c, f.type, &here); inner_type != nil {
 			return strings.concatenate({f.name, ".", inner}, c.allocator), inner_type
 		}
 	}
 	return "", nil
 }
 
-// slice_inside is the first slice the elements of a list or fixed array, or the
-// values of a map, hold.
-slice_inside :: proc(c: ^Checker, t: ^Type) -> ^Type {
+// incomparable_inside is the first slice or proc that a type is or holds: in the elements of
+// a list or fixed array, the values of a map, or a struct's fields. It is nil if there is none.
+incomparable_inside :: proc(c: ^Checker, t: ^Type, inside: ^Containing = nil) -> ^Type {
+	if t.kind in INCOMPARABLE {
+		return t
+	}
+	if is_inside(t, inside) {
+		return nil
+	}
+	here := Containing{t, inside}
 	#partial switch t.kind {
 	case .List, .Array, .Map:
-		return slice_inside(c, t.elem)
+		return incomparable_inside(c, t.elem, &here)
 	case .Struct:
-		_, inner := find_slice(c, t)
-		return slice_inside(c, inner)
+		if _, field := find_incomparable(c, t, inside); field != nil {
+			return incomparable_inside(c, field, &here)
+		}
 	}
-	return t
+	return nil
 }

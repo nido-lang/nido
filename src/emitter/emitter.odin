@@ -38,6 +38,7 @@ Emitter :: struct {
 	lists:   bool, // and a list, so it needs LIST
 	maps:    bool, // and a map, so it needs MAP
 	held:    bool, // and a `^T` or a map as a key, or a `^map[K]V`, so it needs HELD
+	procs:   [dynamic]^checker.Type, // the proc types it uses, one for each shape (see delegate_name)
 	arrays:  [dynamic]int, // the sizes of the fixed arrays it uses, each an ARRAY; with any, it needs ARRAYS
 	casts:   bool, // it uses a field with an untyped fixed array, so it needs CAST
 	printing: bool, // it prints a slice that can hold itself, so it needs PRINTING
@@ -102,6 +103,7 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 		to_enums    = make(map[^checker.Type]bool, allocator),
 		tries       = make([dynamic]^ast.Proc_Decl, allocator),
 		generated   = make([dynamic]Generated, allocator),
+		procs       = make([dynamic]^checker.Type, allocator),
 		arrays      = make([dynamic]int, allocator),
 		slice_types = make(map[^checker.Type]^checker.Type, allocator),
 		hoisted     = make(map[rawptr]int, allocator),
@@ -231,6 +233,8 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 	if len(e.tries) > 0 {
 		write_caught(&e, &il_text)
 	}
+	// Before the rest, since a parameter's type can need any of them.
+	write_delegates(&e, &il_text)
 	if e.slices {
 		strings.write_byte(&il_text, '\n')
 		strings.write_string(&il_text, SLICE)
@@ -672,6 +676,7 @@ il_kind_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 		e.maps = true
 		return fmt.aprintf("class '__Map'<%s, %s>", key_il(e, t), il_type(e, t.elem), allocator = e.allocator)
 	case .Interface: return fmt.aprintf("class %s", type_name(e, t), allocator = e.allocator)
+	case .Proc: return fmt.aprintf("class %s", delegate_name(e, t), allocator = e.allocator)
 	case .Pointer:
 		if t.elem.kind == .Class {
 			return fmt.aprintf("class %s", dotnet_type(e, t.elem.class_decl.foreign_block, t.elem), allocator = e.allocator)

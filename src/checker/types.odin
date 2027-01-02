@@ -33,6 +33,7 @@ Type_Kind :: enum u8 {
 	Array,   // `[N]T`, `N` elements, a value like a struct
 	Map,     // `map[K]V`, values found by their keys, a value that owns both
 	Enum,    // a number with a name for each of its values
+	Proc,    // `proc(a: int) -> bool` or a `func`: a proc used as a value, or nil
 	Ref,     // `&T`, a variable passed by reference; named only in messages
 }
 
@@ -60,6 +61,9 @@ Type :: struct {
 	fields_state: enum u8 {Unknown, Working_Out, Known}, // see know_fields, and know_values for an enum
 
 	interface_decl: ^ast.Interface_Decl,
+	// A proc type's, which the checker makes: what a call through a value is recorded as
+	// a call to. Its parameters and result are in `Info`, as any proc's are.
+	signature: ^ast.Proc_Decl,
 	class_decl: ^ast.Class_Decl, // a .NET class's; nil for the members of a built-in type
 	properties: [dynamic]Property, // a .NET class's
 	constants: map[string]^Entity, // and its constants
@@ -95,15 +99,21 @@ find_field :: proc(t: ^Type, name: string) -> (^Field, int) {
 	return nil, -1
 }
 
+// current_name is a type's name as it is now. tuple_name and signature_name take another
+// proc when every name is being worked out again (name_with_package).
+current_name :: proc(c: ^Checker, t: ^Type) -> string {
+	return t.name
+}
+
 // tuple_name is a tuple's name in messages, such as `(int, string)`.
-tuple_name :: proc(c: ^Checker, elems: []^Type) -> string {
+tuple_name :: proc(c: ^Checker, elems: []^Type, name_of := current_name) -> string {
 	b := strings.builder_make(c.allocator)
 	strings.write_byte(&b, '(')
 	for t, i in elems {
 		if i > 0 {
 			strings.write_string(&b, ", ")
 		}
-		strings.write_string(&b, t.name)
+		strings.write_string(&b, name_of(c, t))
 	}
 	strings.write_byte(&b, ')')
 	return strings.to_string(b)
@@ -462,6 +472,14 @@ resolve_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 		}
 		return note_sequence(c, map_of(c, key, elem), m.pos)
 	}
+	if p, is_proc := e.(^ast.Proc_Type); is_proc {
+		check_signature(c, p.decl)
+		t := proc_type_of(c, p.decl)
+		if t != t_invalid {
+			append(&c.signatures, p.decl)
+		}
+		return t
+	}
 	entity, is_name := resolve_name(c, e)
 	if !is_name {
 		report_no_package(c, e, "expected a type")
@@ -589,7 +607,7 @@ size_of :: proc(t: ^Type) -> (size, align: int) {
 	#partial switch t.kind {
 	case .Bool:             return 1, 1
 	case .Rune:             return 4, 4
-	case .String, .Pointer, .Map, .Interface: return 8, 8
+	case .String, .Pointer, .Map, .Interface, .Proc: return 8, 8
 	case .Slice, .List:     return 16, 8
 	case .Array:
 		size, align = size_of(t.elem)
@@ -615,6 +633,82 @@ pointer_to :: proc(c: ^Checker, t: ^Type) -> ^Type {
 	p^ = Type{kind = .Pointer, name = fmt.aprintf("^%s", t.name, allocator = c.allocator), elem = t}
 	c.pointers[t] = p
 	return p
+}
+
+// proc_type_of returns the type of a proc used as a value, the same one for every proc
+// with the same parameters and results: names and default values aren't part of it. The
+// proc's signature must be known. It is t_invalid if that had an error.
+proc_type_of :: proc(c: ^Checker, d: ^ast.Proc_Decl) -> ^Type {
+	params, result := c.info.params[d], result_of(c, d)
+	if result == t_invalid {
+		return t_invalid
+	}
+	for param in params {
+		if param.type == t_invalid {
+			return t_invalid
+		}
+	}
+	for made in c.proc_types {
+		if made.signature.is_func == d.is_func && same_shape(c.info, made.signature, d) {
+			return made
+		}
+	}
+	signature := new(ast.Proc_Decl, c.allocator)
+	signature.is_func = d.is_func
+	signature.params = make([dynamic]^ast.Param, c.allocator)
+	for _ in params {
+		append(&signature.params, new(ast.Param, c.allocator))
+	}
+	c.info.params[signature] = params
+	c.info.results[signature] = result
+	t := new(Type, c.allocator)
+	t^ = Type{kind = .Proc, name = signature_name(c, signature), signature = signature}
+	c.info.proc_types[signature] = t
+	append(&c.proc_types, t)
+	return t
+}
+
+// fits_proc_type reports whether a proc value of type `t` can be used where `to` is wanted,
+// though they aren't the same: a `func` can do all that a `proc` must.
+fits_proc_type :: proc(c: ^Checker, t, to: ^Type) -> bool {
+	return t.kind == .Proc && to.kind == .Proc && !to.signature.is_func && same_shape(c.info, t.signature, to.signature)
+}
+
+// same_shape reports whether two procs, whose signatures are known, have the same
+// parameters and results. One can still be a `func` and the other a `proc`.
+same_shape :: proc(info: ^Info, a, b: ^ast.Proc_Decl) -> bool {
+	a_params, b_params := info.params[a], info.params[b]
+	a_result, b_result := info.results[a], info.results[b]
+	if len(a_params) != len(b_params) || (a_result == nil) != (b_result == nil) {
+		return false
+	}
+	for p, i in a_params {
+		if p.by_ref != b_params[i].by_ref || !identical(p.type, b_params[i].type) {
+			return false
+		}
+	}
+	return a_result == nil || identical(a_result, b_result)
+}
+
+// signature_name writes the type of a proc whose signature is known:
+// `func(f64, &int) -> string`.
+signature_name :: proc(c: ^Checker, d: ^ast.Proc_Decl, name_of := current_name) -> string {
+	b := strings.builder_make(c.allocator)
+	strings.write_string(&b, "func(" if d.is_func else "proc(")
+	params := c.info.params[d]
+	for p, i in params {
+		if i > 0 {
+			strings.write_string(&b, ", ")
+		}
+		strings.write_string(&b, "&" if p.by_ref else "")
+		strings.write_string(&b, name_of(c, p.type))
+	}
+	strings.write_byte(&b, ')')
+	if result := c.info.results[d]; result != nil {
+		strings.write_string(&b, " -> ")
+		strings.write_string(&b, name_of(c, result))
+	}
+	return strings.to_string(b)
 }
 
 // slice_of returns the type `[]t`, the same one every time.
@@ -674,10 +768,8 @@ contains :: proc(t: ^Type, kinds: bit_set[Type_Kind], inside: ^Containing = nil)
 	if t.kind != .Struct && t.kind != .List && t.kind != .Array && t.kind != .Map {
 		return false
 	}
-	for outer := inside; outer != nil; outer = outer.inside {
-		if outer.type == t {
-			return false // a type inside itself, already being looked at
-		}
+	if is_inside(t, inside) {
+		return false // a type inside itself, already being looked at
 	}
 	here := Containing{t, inside}
 	if t.kind != .Struct {
@@ -695,6 +787,16 @@ contains :: proc(t: ^Type, kinds: bit_set[Type_Kind], inside: ^Containing = nil)
 Containing :: struct {
 	type:   ^Type,
 	inside: ^Containing,
+}
+
+// is_inside reports whether a type is already being looked at.
+is_inside :: proc(t: ^Type, inside: ^Containing) -> bool {
+	for outer := inside; outer != nil; outer = outer.inside {
+		if outer.type == t {
+			return true
+		}
+	}
+	return false
 }
 
 // ref_to returns the type `&t`, which only messages use: "expected a

@@ -358,7 +358,6 @@ problems_with_names_from_packages :: proc(t: ^testing.T) {
 		"/main.nido:40:2: error: expected a variable on the left of `=`, got the package `combat`",
 		"/main.nido:41:10: error: expected a value, got the package `combat`",
 		"/main.nido:41:18: error: expected a value, got the type `combat.Player`",
-		"/main.nido:41:33: error: expected a value, got the proc `combat.Hit`",
 		"/main.nido:41:45: error: `hidden` is private to the package `combat`",
 		"/main.nido:41:63: error: `combat.Zip` is not declared",
 		"/main.nido:42:16: error: expected an `int`, got a `string`",
@@ -664,7 +663,7 @@ Player.Run :: proc()
 HP.Run :: proc()
 ;
 Main :: proc()
-	println(Next)
+	println(Next + 1)
 ;
 `}, {"combat/c.nido", COMBAT}}, {
 		"/main.nido:1:30: error: `strings.Nope` is not declared",
@@ -675,6 +674,6 @@ Main :: proc()
 		"/main.nido:4:34: error: `System.writeString` is not declared",
 		"/main.nido:6:1: error: `Player` is from the package `combat`, and a method must be in the same package as its type",
 		"/main.nido:8:1: error: `HP` is from the package `combat`, and a method must be in the same package as its type",
-		"/main.nido:11:10: error: expected a value, got the proc `combat.Next`",
+		"/main.nido:11:10: error: expected a number on the left of `+`, got a `proc() -> int`",
 	})
 }

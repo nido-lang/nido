@@ -209,7 +209,7 @@ check_dotnet_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 		return false
 	}
 	c.info.calls[call] = m
-	return check_arguments(c, call, m)
+	return check_arguments(c, call, m, proc_name(c, m))
 }
 
 // How freely a constant in a call to a group takes a parameter's type. Each is tried

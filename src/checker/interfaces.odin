@@ -2,7 +2,6 @@ package checker
 
 import "core:fmt"
 import "core:mem"
-import "core:strings"
 import "../ast"
 import "../lexer"
 
@@ -95,47 +94,25 @@ why_not_fits :: proc(c: ^Checker, s, i: ^Type, by_reference: bool) -> string {
 	return ""
 }
 
-// signature_of returns a method's parameters and result, which may not be worked out
-// yet in its own package.
-signature_of :: proc(c: ^Checker, m: ^ast.Proc_Decl) -> (params: [dynamic]^Entity, result: ^Type) {
-	if package_of(c.info, m.pos) == c.pkg {
-		know_signature(c, m)
+// know_signature_of makes sure that the parameters and the result of a proc of any
+// package are worked out. In its own package they may not be yet.
+know_signature_of :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
+	if package_of(c.info, d.pos) == c.pkg {
+		know_signature(c, d)
 	}
-	return c.info.params[m], result_of(c, m)
+	result_of(c, d)
 }
 
 same_signature :: proc(c: ^Checker, a, b: ^ast.Proc_Decl) -> bool {
-	a_params, a_result := signature_of(c, a)
-	b_params, b_result := signature_of(c, b)
-	if len(a_params) != len(b_params) || (a_result == nil) != (b_result == nil) {
-		return false
-	}
-	for p, i in a_params {
-		if p.by_ref != b_params[i].by_ref || !identical(p.type, b_params[i].type) {
-			return false
-		}
-	}
-	return a_result == nil || identical(a_result, b_result)
+	know_signature_of(c, a)
+	know_signature_of(c, b)
+	return same_shape(c.info, a, b)
 }
 
 // signature_text writes a method's type: `func(f64) -> string`.
 signature_text :: proc(c: ^Checker, m: ^ast.Proc_Decl) -> string {
-	params, result := signature_of(c, m)
-	b := strings.builder_make(c.allocator)
-	strings.write_string(&b, "func(" if m.is_func else "proc(")
-	for p, i in params {
-		if i > 0 {
-			strings.write_string(&b, ", ")
-		}
-		strings.write_string(&b, "&" if p.by_ref else "")
-		strings.write_string(&b, p.type.name)
-	}
-	strings.write_byte(&b, ')')
-	if result != nil {
-		strings.write_string(&b, " -> ")
-		strings.write_string(&b, result.name)
-	}
-	return strings.to_string(b)
+	know_signature_of(c, m)
+	return signature_name(c, m)
 }
 
 // check_interface_call checks `shape.Area()`, a call to whichever type is inside.
@@ -155,7 +132,7 @@ check_interface_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Sel
 	}
 	c.info.calls[call] = m
 	add_use(c, {node = m})
-	return check_arguments(c, call, m)
+	return check_arguments(c, call, m, proc_name(c, m))
 }
 
 // check_type_check checks `s.(^Circle)`, which gives what is inside an interface.

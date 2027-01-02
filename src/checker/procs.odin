@@ -133,6 +133,9 @@ check_which_defaults :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		before = param
 		pos := ast.expr_pos(param.default)
 		switch {
+		case d.name == nil:
+			error_at(c, pos, "a parameter of a proc type can't have a default value")
+			return
 		case d.in_interface != nil:
 			error_at(c, pos, "a parameter of an interface's method can't have a default value")
 			return

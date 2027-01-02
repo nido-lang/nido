@@ -38,6 +38,51 @@ write_file :: proc(b: ^strings.Builder, f: ^File) {
 	strings.write_byte(b, ')')
 }
 
+// write_signature writes a proc's parameters and results, each after a space.
+write_signature :: proc(b: ^strings.Builder, d: ^Proc_Decl) {
+	if len(d.params) > 0 {
+		// (params (a int) (b int))
+		strings.write_string(b, " (params")
+		for param in d.params {
+			strings.write_string(b, " (")
+			strings.write_string(b, param.name.name)
+			strings.write_byte(b, ' ')
+			write_expr(b, param.type)
+			if param.default != nil {
+				strings.write_string(b, " = ")
+				write_expr(b, param.default)
+			}
+			strings.write_byte(b, ')')
+		}
+		strings.write_byte(b, ')')
+	}
+	switch {
+	case len(d.results) == 0:
+	case d.results[0].name != nil:
+		// (results (q int) (r int))
+		strings.write_string(b, " (results")
+		for r in d.results {
+			strings.write_string(b, " (")
+			strings.write_string(b, r.name.name)
+			strings.write_byte(b, ' ')
+			write_expr(b, r.type)
+			strings.write_byte(b, ')')
+		}
+		strings.write_byte(b, ')')
+	case len(d.results) == 1:
+		strings.write_string(b, " (result ")
+		write_expr(b, d.results[0].type)
+		strings.write_byte(b, ')')
+	case:
+		strings.write_string(b, " (results")
+		for r in d.results {
+			strings.write_byte(b, ' ')
+			write_expr(b, r.type)
+		}
+		strings.write_byte(b, ')')
+	}
+}
+
 write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 	switch d in decl {
 	case ^Var_Decl:
@@ -56,47 +101,7 @@ write_decl :: proc(b: ^strings.Builder, decl: Decl) {
 			strings.write_byte(b, '.')
 		}
 		strings.write_string(b, d.name.name if d.name != nil else "<nil>")
-		if len(d.params) > 0 {
-			// (params (a int) (b int))
-			strings.write_string(b, " (params")
-			for param in d.params {
-				strings.write_string(b, " (")
-				strings.write_string(b, param.name.name)
-				strings.write_byte(b, ' ')
-				write_expr(b, param.type)
-				if param.default != nil {
-					strings.write_string(b, " = ")
-					write_expr(b, param.default)
-				}
-				strings.write_byte(b, ')')
-			}
-			strings.write_byte(b, ')')
-		}
-		switch {
-		case len(d.results) == 0:
-		case d.results[0].name != nil:
-			// (results (q int) (r int))
-			strings.write_string(b, " (results")
-			for r in d.results {
-				strings.write_string(b, " (")
-				strings.write_string(b, r.name.name)
-				strings.write_byte(b, ' ')
-				write_expr(b, r.type)
-				strings.write_byte(b, ')')
-			}
-			strings.write_byte(b, ')')
-		case len(d.results) == 1:
-			strings.write_string(b, " (result ")
-			write_expr(b, d.results[0].type)
-			strings.write_byte(b, ')')
-		case:
-			strings.write_string(b, " (results")
-			for r in d.results {
-				strings.write_byte(b, ' ')
-				write_expr(b, r.type)
-			}
-			strings.write_byte(b, ')')
-		}
+		write_signature(b, d)
 		if d.arrow != nil {
 			strings.write_string(b, " (=> ")
 			write_expr(b, d.arrow)
@@ -484,6 +489,11 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		write_expr(b, e.key)
 		strings.write_byte(b, ' ')
 		write_expr(b, e.elem)
+		strings.write_byte(b, ')')
+	case ^Proc_Type:
+		// (func (params (a int)) (result bool))
+		strings.write_string(b, "(func" if e.decl.is_func else "(proc")
+		write_signature(b, e.decl)
 		strings.write_byte(b, ')')
 	case ^Text_Expr:
 		// ($ "text" value), text as written

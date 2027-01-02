@@ -35,7 +35,7 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 			if target, is_proc := c.info.calls[call].(^ast.Proc_Decl); is_proc && !passes && last_result(result_of(c, target)) == c.info.error {
 				errorf(c, call.pos, "`%s` gives an `error`, which must be used", selector_text(c, call.callee))
 			} else if is_proc && target.is_func && !(passes && result_of(c, target) == c.info.error) && result_of(c, target) != nil {
-				name := proc_name(c, target) if target.foreign_block == nil else selector_text(c, call.callee)
+				name := selector_text(c, call.callee) if target.foreign_block != nil || target in c.info.proc_types else proc_name(c, target)
 				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", name)
 			}
 		}
