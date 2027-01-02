@@ -676,7 +676,7 @@ il_kind_type :: proc(e: ^Emitter, t: ^checker.Type) -> string {
 		if t.elem.kind == .Class {
 			return fmt.aprintf("class %s", dotnet_type(e, t.elem.class_decl.foreign_block, t.elem), allocator = e.allocator)
 		}
-		return "object" // a boxed struct (NIDO_DESIGN.md, ".NET interop")
+		return "object" // a boxed struct (NIDO_DESIGN.md, ".NET interop and CIL mapping")
 	}
 	panic("emitter: a type with no IL name")
 }

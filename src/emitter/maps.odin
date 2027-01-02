@@ -22,7 +22,7 @@ write_map :: proc(e: ^Emitter, expr: ast.Expr) -> ^checker.Type {
 
 DICTIONARY :: "class [System.Collections]System.Collections.Generic.Dictionary`2<!0, int32>"
 
-// MAP is the .NET type of every map (COMPILER_DESIGN.md, "Milestone 7d: maps"):
+// MAP is the .NET type of every map (COMPILER_DESIGN.md, "Decisions"):
 // the keys and values in the order they were added, `used` places of them, and
 // each key's place. A place is `live` while it holds a key. `added` counts the
 // keys added, for `check_loop`: a loop over the map calls it before each pass. An empty map is null until it gets a key. Assigning one in .NET

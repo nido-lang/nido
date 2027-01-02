@@ -64,7 +64,7 @@ problems_in_several_files :: proc(t: ^testing.T) {
 
 @(test)
 build_and_run_packages :: proc(t: ^testing.T) {
-	// Milestone 6's target program (COMPILER_DESIGN.md).
+	// Milestone 6's target program (docs/history/milestones.md).
 	defer free_all(context.temp_allocator)
 	expect_output(t, {
 		{"main.nido", `import "combat"
