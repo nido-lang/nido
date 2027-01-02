@@ -123,10 +123,10 @@ is_fresh :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 }
 
 // write_returned pushes a value to return. A local variable ends here, so it
-// gives its lists away, unless it is returned twice.
+// gives its lists away, unless it is returned twice or something may have kept a slice.
 write_returned :: proc(e: ^Emitter, value: ast.Expr, values: []ast.Expr) {
 	entity := checker.entity_of(e.info, value)
-	if entity == nil || entity.global || entity.param || entity.loop_var || through_address(entity) {
+	if entity == nil || entity.global || entity.param || entity.loop_var || entity.sliced || through_address(entity) {
 		write_owned(e, value)
 		return
 	}

@@ -190,10 +190,14 @@ write_elements :: proc(e: ^Emitter, elem: ^checker.Type, values: []ast.Expr) {
 write_method_call :: proc(e: ^Emitter, call: ^ast.Call_Expr, m: ^ast.Proc_Decl) {
 	receiver := call.callee.(^ast.Selector_Expr).expr
 	t := e.info.receivers[m]
-	if is_reference(e, receiver) || addressable(e, receiver) {
+	if !e.info.copied[call] && (is_reference(e, receiver) || addressable(e, receiver)) {
 		write_struct_address(e, receiver)
 	} else {
-		write_expr(e, receiver)
+		if e.info.copied[call] {
+			write_owned(e, receiver)
+		} else {
+			write_expr(e, receiver)
+		}
 		temp := new_temp(e, e.proc_decl, "__receiver", t)
 		opf(e, -1, "stloc %d", temp)
 		opf(e, +1, "ldloca %d", temp)

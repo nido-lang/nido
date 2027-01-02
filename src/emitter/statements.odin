@@ -62,11 +62,11 @@ write_statement :: proc(e: ^Emitter, stmt: ast.Stmt, d: ^ast.Proc_Decl) {
 				if through_address(result) {
 					write_variable_address(e, result)
 					opf(e, 0, "ldobj %s", il_type(e, result.type))
-					if holds_list(result.type) { // its closures keep their own
-						write_copy(e, result.type)
-					}
 				} else {
 					opf(e, +1, "ldloc %d", result.local)
+				}
+				if (result.captured || result.sliced) && holds_list(result.type) {
+					write_copy(e, result.type) // something else may keep this one
 				}
 			}
 			if len(named) > 1 {

@@ -224,6 +224,7 @@ enter_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	if t := c.info.receivers[d]; t != nil {
 		self := new_entity(c, .Variable, "self", d.pos, t)
 		self.is_self = true
+		c.info.selfs[d] = self
 		declare(c, c.scope, self)
 	}
 	for param in c.info.params[d] {

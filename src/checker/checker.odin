@@ -80,6 +80,8 @@ Info :: struct {
 	receivers: map[^ast.Proc_Decl]^Type,         // each method's struct
 	proc_types: map[^ast.Proc_Decl]^Type,        // each proc type, by its `signature`
 	captures: map[^ast.Proc_Decl][dynamic]^Entity, // the variables outside it that each closure shares, itself or for one inside it
+	selfs: map[^ast.Proc_Decl]^Entity, // each method's `self`
+	copied: map[^ast.Call_Expr]bool, // the calls of a `func` method that may give a slice of a list in a value that can't change, or that something else holds, so it gets a copy
 	inline_procs: [dynamic]^ast.Proc_Decl, // every proc written where a value goes, in the order checked
 	group_names: map[^ast.Proc_Decl]string, // the .NET name of a proc in a binding that gets it from its group
 	globals: [dynamic]^Entity,                   // every global variable, by package, in the order declared
@@ -209,6 +211,7 @@ Checker :: struct {
 	pkg:        ^ast.Package,    // the package being checked
 	imports:    map[File_Name]^Entity, // the packages each file imports, by the name it uses
 	func_reads: [dynamic]Func_Read, // in the package being checked
+	lent: [dynamic]Lent, // in the package being checked
 	only_read: map[^ast.Slice_Expr]bool, // those through which nothing can change
 	lost_errors: [dynamic]Lost_Error, // reported if there are no errors
 	listed: map[File_Name]Listed_Name, // the names in imports' lists, which are in `imports` too
@@ -278,6 +281,8 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 	info.receivers = make(map[^ast.Proc_Decl]^Type, allocator)
 	info.proc_types = make(map[^ast.Proc_Decl]^Type, allocator)
 	info.inline_procs = make([dynamic]^ast.Proc_Decl, allocator)
+	info.selfs = make(map[^ast.Proc_Decl]^Entity, allocator)
+	info.copied = make(map[^ast.Call_Expr]bool, allocator)
 	info.captures = make(map[^ast.Proc_Decl][dynamic]^Entity, allocator)
 	info.group_names = make(map[^ast.Proc_Decl]string, allocator)
 	info.globals = make([dynamic]^Entity, allocator)
@@ -298,6 +303,7 @@ check_program :: proc(packages: []^ast.Package, allocator := context.allocator) 
 		can_be_unused = make([dynamic]^Entity, allocator),
 		lost_errors = make([dynamic]Lost_Error, allocator),
 		func_reads = make([dynamic]Func_Read, allocator),
+		lent = make([dynamic]Lent, allocator),
 		only_read = make(map[^ast.Slice_Expr]bool, allocator),
 		slice_changes = make([dynamic]Slice_Change, allocator),
 		pointers  = make(map[^Type]^Type, allocator),
@@ -551,6 +557,7 @@ check_package :: proc(c: ^Checker, pkg: ^ast.Package) {
 			check_proc(c, d)
 		}
 	}
+	follow_lent(c)
 	check_func_captures(c)
 	order_globals(c)
 

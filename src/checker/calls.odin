@@ -197,8 +197,14 @@ check_method_call :: proc(c: ^Checker, call: ^ast.Call_Expr, callee: ^ast.Select
 	if on := c.info.types[expr_key(callee.expr)]; on == nil || on.kind != .Pointer {
 		if !m.is_func {
 			note_change(c, callee.expr)
-		} else if !only_reads(c, m) {
-			note_slice_given(c, callee.expr)
+		}
+		if on != nil && contains(on, {.List}) && !only_reads(c, m) {
+			#partial switch why, _ := why_unchangeable(c, callee.expr); why {
+			case .Changeable, .In_Func, .In_Slice:
+				note_lent(c, callee.expr, m, -1)
+			case:
+				append(&c.lent, Lent{call = call, to = m, param = -1})
+			}
 		}
 	}
 	c.info.calls[call] = m
@@ -394,10 +400,11 @@ assign_arguments :: proc(c: ^Checker, call: ^ast.Call_Expr, d: ^ast.Proc_Decl, t
 				// In a `proc` in a `func`, whose variables are outside both.
 				errorf(c, ast.expr_pos(ref.operand), "`%s` can't be changed in a `func`", selector_text(c, ref.operand))
 				ok = false
-			} else if !d.is_func {
-				note_change(c, ref.operand)
-			} else if !only_reads(c, d) {
-				note_slice_given(c, ref.operand)
+			} else {
+				if !d.is_func {
+					note_change(c, ref.operand)
+				}
+				note_lent(c, ref.operand, d, order[i] if has_order else i)
 			}
 		case param.by_ref:
 			// Without a `&`, a `^T`: it already refers to a `T`.

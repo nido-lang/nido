@@ -2629,6 +2629,10 @@ closures :: proc(t: ^testing.T) {
 	// What a `func` is given with `&`, or as a slice, it can't change.
 	good(t, "n := 1\n\txs := [*]int{1}\n\tf := func => peek(&n) + sum(xs[:]) + n + xs[0]\n\tprintln(f(), peek(&n), sum(xs[:]))")
 	good(t, "xs := [*]int{1}\n\tys := [*]int{}\n\tf := func => xs[0]\n\tfor x in xs[:] do println(x)\n\tprintln(len(xs[:]), xs[:], $\"{xs[:]}\", f())\n\tappend(&ys, ..xs[:])\n\tys = [*]int(xs[:])")
+	// A method that gives a slice of its own, and not of the list.
+	good(t, "b := Board{}\n\tf := func => b.Count()\n\tprintln(b.Fresh(), b.Check() == nil, f())", "Board.Fresh :: func() -> []int => []int{len(self.items)}\nBoard.Check :: func() -> error => nil\n")
+	// A slice of what can't change, or of a converted value, looks at a copy.
+	good(t, "b := Board{}\n\tc :: b\n\tf := func => b.Count() + c.Count()\n\ts := Table(b).items[:]\n\ts = Table(b).Show()\n\ts = c.All()\n\ts[0] = 2\n\tprintln(f())")
 	// Nor can anything change a variable without a list through what such a `func` gives.
 	good(t, "p := Player{}\n\tn := 1\n\tf := func => p.score + n\n\tprintln(p.Check() == nil, same_as(&n), f())", "Player.Check :: func() -> error => nil\nsame_as :: func(n: &int) -> []int => []int{n}\n")
 	// A variable of the same name, and one that is new on each pass.
@@ -2686,9 +2690,6 @@ closure_errors :: proc(t: ^testing.T) {
 	bad(t, "xs := [*]int{1}\n\tf := func => xs[:]\n\tprintln(f())", 4, 15, SLICED)
 	bad(t, "b: Board\n\tf := func => b.Count()\n\ts := b.All()\n\ts[0] = 2\n\tprintln(f())", 4, 15, "`b` can change through a slice, so a `func` can't read it")
 
-	// A conversion gives the same list.
-	bad(t, "b := Board{}\n\tf := func => b.Count()\n\ts := Table(b).items[:]\n\ts[0] = 2\n\tprintln(f())", 4, 15, "`b` can change through a slice, so a `func` can't read it")
-	bad(t, "b := Board{}\n\tf := func => b.Count()\n\ts := Table(b).Show()\n\ts[0] = 2\n\tprintln(f())", 4, 15, "`b` can change through a slice, so a `func` can't read it")
 	bad(t, "xs := [*]int{1}\n\tf := func => xs[0]\n\tfor &x in xs[:] do x = 2\n\tprintln(f())", 4, 15, SLICED)
 	bad(t, "xs := [*]int{1}\n\tall: [*][]int\n\tf := func => xs[0]\n\tappend(&all, xs[:])\n\tprintln(f())", 5, 15, SLICED)
 
@@ -2737,4 +2738,82 @@ expect_only :: proc(t: ^testing.T, src: string, line, column: int, message: stri
 	_, _, errors := check_src(t, src, loc)
 	only := len(errors) == 1 && errors[0].pos.line == line && errors[0].pos.column == column && errors[0].message == message
 	testing.expectf(t, only, "src %q\n  got:  %v\n  want: %d:%d %s", src, errors[:], line, column, message, loc = loc)
+}
+
+// A `func` can't change what it was given through another slice of it: its own, or one
+// that another `func` gives back.
+@(test)
+func_changes_through_slices :: proc(t: ^testing.T) {
+	bad :: proc(t: ^testing.T, decl: string, line, column: int, got: string, loc := #caller_location) {
+		src := strings.concatenate({decl, `H :: struct
+	s: []int
+;
+same :: func(ns: []int) -> []int => ns
+two :: func(ns: []int) -> ([]int, int)
+	return ns, 1
+;
+hold :: func(ns: []int) -> H => {ns}
+Main :: proc()
+;
+`}, context.temp_allocator)
+		expect_only(t, src, line, column, strings.concatenate({"a `func` can only change the elements of a slice it made, got ", got}, context.temp_allocator), loc)
+	}
+	bad(t, "a1 :: func(a: []int)\n\tb := a[1:]\n\tb[0] = 1\n;\n", 3, 2, "`b`")
+	bad(t, "a2 :: func(a: []int)\n\ta[1:][0] = 1\n;\n", 2, 2, "`a[1:]`")
+	bad(t, "a3 :: func(a: []int)\n\tfor &x in a[1:] do x = 1\n;\n", 2, 21, "`a[1:]`")
+	bad(t, "a4 :: func(a: []int)\n\tb := make([]int, 2)\n\tb[0] = 1\n\tb = a[:]\n;\n", 3, 2, "`b`")
+	bad(t, "a5 :: func(a: []int) -> (r: []int)\n\tr = a[:1]\n\tr[0] = 1\n\treturn\n;\n", 3, 2, "`r`")
+	bad(t, "a6 :: func(a: []int)\n\tb := a[:][:1]\n\tc := b\n\tc[0] = 1\n;\n", 4, 2, "`c`")
+	// Given back by another `func`.
+	bad(t, "b1 :: func(a: []int)\n\tb := same(a)\n\tb[0] = 1\n;\n", 3, 2, "`b`")
+	bad(t, "b2 :: func(a: []int)\n\tsame(a)[0] = 1\n;\n", 2, 2, "a call's result")
+	bad(t, "b3 :: func(a: []int)\n\tb, _ := two(a)\n\tb[0] = 1\n;\n", 3, 2, "`b`")
+	bad(t, "b4 :: func(a: []int)\n\th := hold(a)\n\th.s[0] = 1\n;\n", 3, 2, "`h.s`")
+	bad(t, "b5 :: func(a: []int)\n\tfor &x in same(a) do x = 1\n;\n", 2, 23, "a call's result")
+	bad(t, "b6 :: func(a: []int)\n\tf := func(n: []int) => n\n\tb := f(a)\n\tb[0] = 1\n;\n", 4, 2, "`b`")
+	bad(t, "b7 :: func(a: []int)\n\tb := true ? same(a) : a\n\tb[0] = 1\n;\n", 3, 2, "`b`")
+	bad(t, "b8 :: func(a: [][*]int)\n\tb := a[:]\n\tappend(&b[0], 1)\n;\n", 3, 10, "`b`")
+	expect_ok(t, `H :: struct
+	s: []int
+;
+fine :: func(a: []int) -> []int
+	b := []int(a[1:])
+	b[0] = 1
+	return b
+;
+Main :: proc()
+;
+`)
+}
+
+// Whether a `func` can call an interface's method depends on how the interface declares it.
+@(test)
+funcs_and_interface_methods :: proc(t: ^testing.T) {
+	DECLS :: `
+Counter :: interface
+	Next :: proc() -> int
+;
+Sized :: interface
+	Size :: func() -> int
+;
+Real :: struct
+	n: int
+;
+Real.Next :: proc() -> int
+	self.n += 1
+	return self.n
+;
+Real.Size :: proc() -> int => 1
+Calm :: struct
+;
+Calm.Next :: func() -> int => 1
+Main :: proc()
+;
+`
+	expect_only(t, "use :: func(c: Counter) -> int => c.Next()" + DECLS, 1, 35, "`Counter.Next` is a `proc`, and a `func` can only call `func`s")
+	// Even if the one inside is a `func`.
+	expect_only(t, "use :: func() -> int\n\tc: Counter = new Calm{}\n\treturn c.Next()\n;" + DECLS, 3, 9, "`Counter.Next` is a `proc`, and a `func` can only call `func`s")
+	expect_ok(t, "use :: func(s: Sized) -> int => s.Size()" + DECLS)
+	// And a `proc` never fits a `func` of an interface.
+	expect_only(t, "use :: proc(r: ^Real) -> Sized => r" + DECLS, 1, 35, "expected a `Sized`, got a `^Real`: its `Size` is a `proc`, not a `func`")
 }

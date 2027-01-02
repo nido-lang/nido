@@ -45,7 +45,7 @@ Entity :: struct {
 	reads, writes: int,        // how often a variable is read, and given a value after its declaration
 	captured:  bool,           // a local variable that a closure uses
 	changed:   bool,           // a local variable that gets another value after its declaration, or a part of it does
-	sliced:    bool,           // a local variable with a list whose elements something may change through a slice
+	sliced:    bool,           // a local variable with a list that something else may have a slice of
 	used:      bool,           // a local variable that is read or passed by reference, or an import whose name is used
 	builtin:   Maybe(Builtin), // a proc built into the compiler, which has no `proc_decl`
 

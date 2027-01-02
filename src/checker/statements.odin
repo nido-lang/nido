@@ -217,7 +217,11 @@ check_each :: proc(c: ^Checker, s: ^ast.For_Stmt) {
 // be read, and false is returned, with the slice it is reached through, if any.
 check_elements_changeable :: proc(c: ^Checker, list: ast.Expr) -> (owned: bool, slice: ast.Expr) {
 	pos := ast.expr_pos(list)
-	kind := c.info.types[expr_key(list)].kind
+	t := c.info.types[expr_key(list)]
+	kind := t.kind
+	if kind != .Pointer && contains(t.elem, {.List}) {
+		note_slice_given(c, list) // the loop's variable is the element, so it can be sliced
+	}
 	elements := "values" if kind == .Map else "elements"
 	switch why, root := why_unchangeable(c, list); why {
 	case .Changeable:

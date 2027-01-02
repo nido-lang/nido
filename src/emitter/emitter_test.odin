@@ -1245,3 +1245,54 @@ closures_emit :: proc(t: ^testing.T) {
 	il = emit_src(t, "Main :: proc()\n\tn := 1\n\tf := proc(a: int) => println(a)\n\tf(n)\n;\n")
 	testing.expect(t, !strings.contains(il, "__Box") && !strings.contains(il, "__Closure"))
 }
+
+// Only a method that slices `self`, itself or through another one, needs a copy of what
+// can't change.
+@(test)
+receivers_are_copied_only_if_sliced :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	DECLS :: `
+B :: struct
+	items: [*]int
+	lists: [*][*]int
+;
+B.Check :: func() -> error => len(self.items) > 2 ? nil : self.Inner()
+B.Inner :: func() -> error => sum(self.items[:]) > 1 ? nil : self.Check()
+B.Fresh :: func() -> []int => []int{len(self.items)}
+B.All :: func() -> []int => self.items[:]
+B.Via :: func() -> []int => self.Deep()
+B.Deep :: func() -> []int => by_ref(&self)
+B.Loop :: func() -> []int
+	for &list in self.lists do return list[:]
+	return zero
+;
+by_ref :: func(b: &B) -> []int => b.items[:]
+sum :: func(xs: []int) -> int => len(xs)
+fill :: proc(xs: &[*]int)
+	append(&xs, 1)
+;
+keep :: proc(xs: &[*]int)
+	kept = xs[:]
+;
+kept: []int
+`
+	COPY :: "'__copy_"
+	copies :: proc(t: ^testing.T, body: string, want: bool, loc := #caller_location) {
+		il := emit_src(t, strings.concatenate({DECLS, body}))
+		start := strings.index(il, "'use'(")
+		end := strings.index(il[start:], "\n  }\n")
+		use := il[start:][:end]
+		testing.expectf(t, (strings.contains(use, COPY) || strings.contains(use, "::'copy'")) == want, "%q: want a copy: %v, in\n%s", body, want, use, loc = loc)
+	}
+	for name in ([]string{"Check", "Inner", "Fresh"}) {
+		copies(t, strings.concatenate({"use :: proc(b: B)\n\tx := b.", name, "()\n\tprintln(x == nil)\n;\nMain :: proc()\n;\n"}) if name != "Fresh" else "use :: proc(b: B)\n\tx := b.Fresh()\n\tprintln(x)\n;\nMain :: proc()\n;\n", false)
+	}
+	for name in ([]string{"All", "Via", "Deep", "Loop"}) {
+		copies(t, strings.concatenate({"use :: proc(b: B)\n\tx := b.", name, "()\n\tprintln(x)\n;\nMain :: proc()\n;\n"}), true)
+	}
+	// So does returning a list, if what it was lent to keeps a slice.
+	copies(t, "use :: proc() -> [*]int\n\txs: [*]int\n\tfill(&xs)\n\treturn xs\n;\nMain :: proc()\n;\n", false)
+	copies(t, "use :: proc() -> [*]int\n\txs: [*]int\n\tkeep(&xs)\n\treturn xs\n;\nMain :: proc()\n;\n", true)
+}

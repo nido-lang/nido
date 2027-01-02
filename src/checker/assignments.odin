@@ -141,8 +141,7 @@ use_variable :: proc(c: ^Checker, name: ast.Expr, e: ^Entity) -> ^Type {
 
 // variable_changed returns the variable that changes when `place` does: `a` for `a`,
 // `a.Opened.Day` and `a.items[0]`. It is nil for what is reached through a reference or a
-// slice, which isn't part of any variable. Converting a struct or a fixed array gives the
-// same lists, so those of `Q(a)` are the ones in `a`.
+// slice, which isn't part of any variable.
 variable_changed :: proc(c: ^Checker, place: ast.Expr) -> ^Entity {
 	root := place
 	for {
@@ -158,12 +157,6 @@ variable_changed :: proc(c: ^Checker, place: ast.Expr) -> ^Entity {
 				return nil
 			}
 			inside = n.expr
-		case ^ast.Call_Expr:
-			to, is_conversion := c.info.calls[n].(^Type)
-			if !is_conversion || to.kind != .Struct && to.kind != .Array {
-				return nil
-			}
-			inside = n.args[0]
 		case:
 			return nil
 		}
@@ -181,13 +174,58 @@ note_change :: proc(c: ^Checker, place: ast.Expr) {
 	}
 }
 
-// note_slice_given notes that something may now have a slice of a list in `place`, and
-// change its elements through that.
+// note_slice_given notes that something may now have a slice of a list in `place`. It can
+// change the elements through that, and may keep it for longer than the variable.
 note_slice_given :: proc(c: ^Checker, place: ast.Expr) {
 	t := c.info.types[expr_key(place)]
 	if e := variable_changed(c, place); e != nil && t != nil && contains(t, {.List}) {
 		e.sliced = true
 	}
+}
+
+// Lent is a value with a list in it that a call passes by reference, as `&x` or as the
+// value of a method, to a proc that could keep a slice of the list or give one back.
+Lent :: struct {
+	var:   ^Entity,        // the variable it is in, or nil if the proc gets a copy
+	call:  ^ast.Call_Expr, // the call whose receiver is copied, if so
+	to:    ^ast.Proc_Decl,
+	param: int,            // which parameter gets it, or -1 for `self`
+}
+
+// note_lent notes that `place` is passed by reference to parameter `param` of `to`.
+note_lent :: proc(c: ^Checker, place: ast.Expr, to: ^ast.Proc_Decl, param: int) {
+	t := c.info.types[expr_key(place)]
+	if e := variable_changed(c, place); e != nil && t != nil && contains(t, {.List}) && !only_reads(c, to) {
+		append(&c.lent, Lent{var = e, to = to, param = param})
+	}
+}
+
+// follow_lent works out what was lent to a proc that does slice it, itself or through
+// another one, now that every body of the package is checked. Nothing is known about a proc
+// without a body, such as the one in a variable.
+follow_lent :: proc(c: ^Checker) {
+	slices :: proc(c: ^Checker, lent: Lent) -> bool {
+		if lent.to.body == nil && lent.to.arrow == nil {
+			return true
+		}
+		e := c.info.selfs[lent.to] if lent.param < 0 else c.info.params[lent.to][lent.param]
+		return e == nil || e.sliced
+	}
+	for found := true; found; {
+		found = false
+		for lent in c.lent {
+			if lent.var != nil && !lent.var.sliced && slices(c, lent) {
+				lent.var.sliced = true
+				found = true
+			}
+		}
+	}
+	for lent in c.lent {
+		if lent.var == nil && slices(c, lent) {
+			c.info.copied[lent.call] = true
+		}
+	}
+	clear(&c.lent)
 }
 
 // check_part_changeable reports whether a part of a value, a field such as

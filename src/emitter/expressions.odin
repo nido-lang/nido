@@ -158,6 +158,9 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		if is_string {
 			write_string_value(e, n.expr)
 		} else if from := write_sequence(e, n.expr); from.kind == .List {
+			if is_borrowed(e, n.expr) {
+				write_copy(e, from) // the slice can change it
+			}
 			write_all(e, from)
 		}
 		if n.low == nil && n.high == nil {
@@ -428,6 +431,30 @@ addressable :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 		return true
 	}
 	return false
+}
+
+// is_borrowed reports whether an expression is a part of a value that has no address of
+// its own, and whose lists something else holds: `Q(a).items`, where `a` is a variable.
+is_borrowed :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
+	root := expr
+	for {
+		if checker.entity_of(e.info, root) != nil || is_reference(e, root) {
+			return false
+		}
+		#partial switch n in root {
+		case ^ast.Selector_Expr:
+			root = n.expr
+		case ^ast.Index_Expr:
+			if checker.type_of(e.info, n.expr).kind == .Slice {
+				return false
+			}
+			root = n.expr
+		case ^ast.Deref_Expr:
+			return false
+		case:
+			return !is_fresh(e, root)
+		}
+	}
 }
 
 // is_reference reports whether an expression is a `^T`.
