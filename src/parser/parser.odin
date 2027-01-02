@@ -879,6 +879,54 @@ parse_proc_decl :: proc(p: ^Parser, receiver: ^ast.Ident = nil, receiver_pos := 
 	return d
 }
 
+// ProcLit = ( "proc" | "func" ) [ Signature | "(" NameList [ "," ] ")" ] [ "->" Results ] ( Block | "=>" Expr ) .
+// A proc written where a value goes. A block can't be inside brackets, and then all the
+// types are written. Returns nil after reporting an error in the header.
+parse_proc_lit :: proc(p: ^Parser) -> ^ast.Proc_Lit {
+	n := new_node(p, ast.Proc_Lit)
+	n.pos = p.tok.pos
+	d := new_node(p, ast.Proc_Decl)
+	n.decl = d
+	d.pos = n.pos
+	d.is_value = true
+	d.name = new_node(p, ast.Ident)
+	d.name^ = {pos = n.pos, name = "func(…)" if p.tok.kind == .Func else "proc(…)"}
+	parens := parse_signature(p, d)
+	if parens == .Failed {
+		return nil
+	}
+	if p.tok.kind == .Fat_Arrow {
+		next(p) // =>
+		d.arrow = parse_expr(p)
+		if d.arrow == nil {
+			return nil
+		}
+		return n
+	}
+	if parens == .Left_Out {
+		error_here(p, fmt.aprintf("`%s` has no `()`, so its body must start with `=>`", d.name.name, allocator = p.allocator))
+		return nil
+	}
+	if p.tok.kind == .Newline {
+		// The block is still parsed after either error, so that it causes no more.
+		if p.bracket_depth > 0 {
+			error_at(p, n.pos, "a proc with a block can't be written inside brackets: give it a name first, and use that")
+		} else if len(d.params) > 0 && d.params[0].type == nil {
+			first := d.params[0].name
+			error_at(p, first.pos, fmt.aprintf("the parameter `%s` needs a type: only a proc with `=>` can leave them out", first.name, allocator = p.allocator))
+		}
+	}
+	// Its lines end as any block's do, whatever is around it.
+	saved := p.bracket_depth
+	p.bracket_depth = 0
+	d.body = parse_block(p, fmt.aprintf("the body of `%s`", d.name.name, allocator = p.allocator), d.pos)
+	p.bracket_depth = saved
+	if d.body == nil {
+		return nil
+	}
+	return n
+}
+
 // parse_signature parses `proc` or `func`, the parameters and the results. The
 // `()` can be left out if there are no parameters.
 parse_signature :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> (parens: enum u8 {Failed, Given, Left_Out}) {
@@ -1107,7 +1155,7 @@ parse_params :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> bool {
 	defer p.bracket_depth -= 1
 	next(p) // (
 	skip_newlines(p)
-	if !parse_groups(p, &d.params, "parameter") {
+	if !parse_groups(p, &d.params, "parameter", can_leave_out = d.is_value) {
 		return false
 	}
 	next(p) // )
@@ -1116,8 +1164,9 @@ parse_params :: proc(p: ^Parser, d: ^ast.Proc_Decl) -> bool {
 
 // parse_groups parses named groups (`a, b: int, label: string`) up to the
 // closing `)`, which it leaves for the caller. `what` names them in error
-// messages: "parameter" or "result".
-parse_groups :: proc(p: ^Parser, list: ^[dynamic]^ast.Param, what: string) -> bool {
+// messages: "parameter" or "result". If `can_leave_out`, it can also be names alone,
+// `a, b`, whose types are then nil.
+parse_groups :: proc(p: ^Parser, list: ^[dynamic]^ast.Param, what: string, can_leave_out := false) -> bool {
 	for p.tok.kind != .Close_Paren {
 		if p.tok.kind != .Ident {
 			error_here(p, fmt.aprintf("expected a %s name or `)`, got %s", what, describe(p, p.tok), allocator = p.allocator))
@@ -1132,6 +1181,24 @@ parse_groups :: proc(p: ^Parser, list: ^[dynamic]^ast.Param, what: string) -> bo
 			skip_newlines(p)
 			if p.tok.kind == .Colon {
 				break
+			}
+			if can_leave_out && p.tok.kind == .Comma {
+				next(p) // ,
+				skip_newlines(p)
+				if p.tok.kind != .Close_Paren {
+					if p.tok.kind != .Ident {
+						error_here(p, fmt.aprintf("expected a %s name, got %s", what, describe(p, p.tok), allocator = p.allocator))
+						return false
+					}
+					continue
+				}
+			}
+			if can_leave_out && p.tok.kind == .Close_Paren {
+				if first > 0 {
+					error_at(p, list[first].name.pos, fmt.aprintf("the parameter `%s` needs a type, since others here have one", list[first].name.name, allocator = p.allocator))
+					return false
+				}
+				return true
 			}
 			if p.tok.kind != .Comma {
 				error_here(p, fmt.aprintf("expected `,` or `:` after the %s `%s`, got %s", what, param.name.name, describe(p, p.tok), allocator = p.allocator))
@@ -2102,6 +2169,13 @@ parse_primary_expr :: proc(p: ^Parser) -> ast.Expr {
 			return nil
 		}
 		expr = lit
+	case .Proc, .Func:
+		// Nothing comes after it: an `=>` takes in the rest, and a block ends its line.
+		n := parse_proc_lit(p)
+		if n == nil {
+			return nil
+		}
+		return n
 	case .Open_Bracket, .Map:
 		// A slice, list, fixed array or map type: before a literal, or as the first argument of `make`.
 		expr = parse_type(p)

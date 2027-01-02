@@ -69,12 +69,16 @@ check_constructor :: proc(c: ^Checker, d: ^ast.Proc_Decl, result: ^Type) -> bool
 	return false
 }
 
-check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
+// A proc written as a value can leave out its parameters' types, which are then those of
+// `given`.
+check_signature :: proc(c: ^Checker, d: ^ast.Proc_Decl, given: []^Entity = nil) {
 	params := make([dynamic]^Entity, c.allocator)
 	t: ^Type
 	by_ref: bool
 	for param, i in d.params {
-		if i == 0 || param.type != d.params[i - 1].type {
+		if param.type == nil {
+			t, by_ref = given[i].type, given[i].by_ref
+		} else if i == 0 || param.type != d.params[i - 1].type {
 			// `&T` is a parameter that gets the caller's variable by reference.
 			ref, is_ref := param.type.(^ast.Ref_Type)
 			by_ref = is_ref
@@ -133,6 +137,9 @@ check_which_defaults :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		before = param
 		pos := ast.expr_pos(param.default)
 		switch {
+		case d.is_value:
+			error_at(c, pos, "a parameter of a proc used as a value can't have a default value")
+			return
 		case d.name == nil:
 			error_at(c, pos, "a parameter of a proc type can't have a default value")
 			return
@@ -184,6 +191,13 @@ check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 		return
 	}
 	enter_proc(c, d)
+	check_body(c, d)
+	c.scope = c.package_scope
+	c.proc_decl = nil
+}
+
+// check_body checks the block of a proc that was entered.
+check_body :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	clear(&c.slice_changes)
 	check_statements(c, d.body.stmts[:])
 	// Only now is every value the variables get known.
@@ -195,16 +209,16 @@ check_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	if len(d.results) > 0 && !is_terminating_block(c, d.body) {
 		errorf(c, d.body.end, "missing `return` at the end of `%s`", proc_name(c, d))
 	}
-	c.scope = c.package_scope
-	c.proc_decl = nil
 }
 
 // enter_proc starts checking a proc's body. The parameters are in the body's
-// own scope, as in Go, so the body can't declare one of their names again.
+// own scope, as in Go, so the body can't declare one of their names again. What is
+// around a proc written as a value is around its body too.
 enter_proc :: proc(c: ^Checker, d: ^ast.Proc_Decl) {
 	c.info.locals[d] = make([dynamic]^Entity, c.allocator)
 	c.proc_decl = d
-	c.scope = new_scope(c, c.package_scope)
+	c.scope = new_scope(c, c.scope if d.is_value else c.package_scope)
+	c.scope.inline = d.is_value
 	if t := c.info.receivers[d]; t != nil {
 		self := new_entity(c, .Variable, "self", d.pos, t)
 		self.is_self = true
@@ -409,4 +423,164 @@ check_return :: proc(c: ^Checker, s: ^ast.Return_Stmt) {
 // in_func reports whether the code being checked is in a `func`.
 in_func :: proc(c: ^Checker) -> bool {
 	return c.proc_decl != nil && c.proc_decl.is_func
+}
+
+// --- Procs written as values ------------------------------------------------
+
+// has_own_type reports whether a proc written as a value, or one that a `? :` picks, has
+// types for all its parameters. Its result can still come from its surroundings.
+has_own_type :: proc(e: ast.Expr) -> bool {
+	#partial switch n in e {
+	case ^ast.Proc_Lit:
+		return len(n.decl.params) == 0 || n.decl.params[0].type != nil
+	case ^ast.Ternary_Expr:
+		return has_own_type(n.then_value) || has_own_type(n.else_value)
+	}
+	return false
+}
+
+// holds_proc_lit reports whether an expression is a proc written as a value, or a `? :`
+// with one.
+holds_proc_lit :: proc(e: ast.Expr) -> bool {
+	#partial switch n in e {
+	case ^ast.Proc_Lit:
+		return true
+	case ^ast.Ternary_Expr:
+		return holds_proc_lit(n.then_value) || holds_proc_lit(n.else_value)
+	}
+	return false
+}
+
+// own_type gives a proc written as a value, or a `? :` with one, its type where nothing
+// around it does.
+own_type :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
+	if !has_own_type(e) {
+		report_no_type(c, e)
+		return t_invalid
+	}
+	#partial switch n in e {
+	case ^ast.Proc_Lit:
+		return check_proc_lit(c, n, nil)
+	case ^ast.Ternary_Expr:
+		// The one that has a type gives it to the other.
+		first, second, place := n.then_value, n.else_value, " after `:`"
+		if !has_own_type(first) {
+			first, second, place = second, first, " after `?`"
+		}
+		t := own_type(c, first)
+		if t == t_invalid {
+			return t_invalid
+		}
+		t = beside(c, second, t)
+		if convert_zero(c, second, t, place) == t_invalid {
+			return t_invalid
+		}
+		c.info.types[n] = t
+		return t
+	}
+	return t_invalid
+}
+
+// beside is the type that a value with none of its own gets in a `? :` from the other one,
+// of type `t`. A `proc` and a `func` make a `proc`.
+beside :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> ^Type {
+	// has_proc reports whether one that it picks is a `proc`.
+	has_proc :: proc(e: ast.Expr) -> bool {
+		#partial switch n in e {
+		case ^ast.Proc_Lit:
+			return !n.decl.is_func
+		case ^ast.Ternary_Expr:
+			return has_proc(n.then_value) || has_proc(n.else_value)
+		}
+		return false
+	}
+	if t.kind != .Proc || !t.signature.is_func || !has_proc(e) {
+		return t
+	}
+	d := new(ast.Proc_Decl, c.allocator)
+	c.info.params[d] = c.info.params[t.signature]
+	c.info.results[d] = c.info.results[t.signature]
+	return proc_type_of(c, d)
+}
+
+// check_proc_lit checks a proc written as a value and returns its type: `to`, which its
+// surroundings expect and which gives it what it leaves out, or its own if that is nil.
+// It must be called only once for each, since it checks the body.
+check_proc_lit :: proc(c: ^Checker, n: ^ast.Proc_Lit, to: ^Type, place := "") -> ^Type {
+	d := n.decl
+	want: [dynamic]^Entity
+	if to != nil {
+		if to.kind != .Proc {
+			errorf(c, n.pos, "expected %s%s, got %s", a_type(c, to), place, describe_value(c, n, t_zero))
+			return t_invalid
+		}
+		want = c.info.params[to.signature]
+		if len(d.params) != len(want) {
+			errorf(c, n.pos, "expected %s%s, got %s with %s", a_type(c, to), place, describe_value(c, n, t_zero), count_of(c, len(d.params), "parameter"))
+			return t_invalid
+		}
+		if to.signature.is_func && !d.is_func {
+			errorf(c, n.pos, "expected %s%s, got %s", a_type(c, to), place, describe_value(c, n, t_zero))
+			return t_invalid
+		}
+	}
+	check_signature(c, d, want[:])
+	if has_broken_signature(c, d) {
+		return t_invalid
+	}
+	infers := d.arrow != nil && len(d.results) == 0
+	if to != nil {
+		if infers {
+			c.info.results[d] = c.info.results[to.signature]
+			c.inferred[d] = true
+		}
+		if own := proc_type_of(c, d); own != to && !fits_proc_type(c, own, to) {
+			errorf(c, n.pos, "expected %s%s, got %s", a_type(c, to), place, a_type(c, own))
+			return t_invalid
+		}
+	}
+	append(&c.info.inline_procs, d)
+	append(&c.signatures, d)
+	// As for a proc's name: whoever gets the value may call it.
+	add_use(c, {node = d, named = true})
+
+	// This is in the middle of checking something else.
+	saved_scope, saved_proc, saved_loops, saved_changes := c.scope, c.proc_decl, c.loops, c.slice_changes
+	c.loops = make([dynamic]^ast.For_Stmt, c.allocator)
+	c.slice_changes = make([dynamic]Slice_Change, c.allocator)
+	append(&c.chain, Link{proc_decl = d})
+	enter_proc(c, d)
+	ok := true
+	switch {
+	case d.body != nil:
+		check_body(c, d)
+	case infers && to == nil:
+		t := check_arrow_value(c, d.arrow)
+		if c.info.results[d] == nil { // or else a cycle was found inside
+			c.info.results[d] = t
+		}
+		c.inferred[d] = true
+	case c.info.results[d] == nil:
+		// Only run, like a call on a line of its own.
+		call, is_call := d.arrow.(^ast.Call_Expr)
+		if !is_call || is_conversion(c, call) {
+			errorf(c, ast.expr_pos(d.arrow), "expected a call after `=>`, since %s has no result", a_type(c, to))
+			ok = false
+		} else if check_call(c, call) {
+			check_dropped(c, call)
+		} else {
+			ok = false
+		}
+	case:
+		ok = assign_to(c, d.arrow, check_value_or_tuple(c, d.arrow), c.info.results[d]) != t_invalid
+	}
+	pop(&c.chain)
+	c.scope, c.proc_decl, c.loops, c.slice_changes = saved_scope, saved_proc, saved_loops, saved_changes
+
+	if !ok || c.info.results[d] == t_invalid {
+		return t_invalid
+	}
+	t := to if to != nil else proc_type_of(c, d)
+	c.info.types[n] = t
+	return t
 }

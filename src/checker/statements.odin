@@ -27,17 +27,7 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 			}
 		}
 		if passes || check_call(c, call) {
-			// A func has no side effects, so a call that drops its result
-			// can't do anything.
-			if target, is_builtin := c.info.calls[call].(Builtin); is_builtin && (target == .Len || target == .Make || target == .Min || target == .Max) {
-				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", selector_text(c, call.callee))
-			}
-			if target, is_proc := c.info.calls[call].(^ast.Proc_Decl); is_proc && !passes && last_result(result_of(c, target)) == c.info.error {
-				errorf(c, call.pos, "`%s` gives an `error`, which must be used", selector_text(c, call.callee))
-			} else if is_proc && target.is_func && !(passes && result_of(c, target) == c.info.error) && result_of(c, target) != nil {
-				name := selector_text(c, call.callee) if target.foreign_block != nil || target in c.info.proc_types else proc_name(c, target)
-				errorf(c, call.pos, "`%s` is a `func`, so its result must be used", name)
-			}
+			check_dropped(c, call, passes)
 		}
 	case ^ast.Var_Decl:
 		check_local_decl(c, s)
@@ -53,6 +43,22 @@ check_statement :: proc(c: ^Checker, stmt: ast.Stmt) {
 		check_branch(c, s)
 	case ^ast.Return_Stmt:
 		check_return(c, s)
+	}
+}
+
+// check_dropped checks a call whose result nothing uses, which was valid in itself. Only
+// an `error` is used if it is followed by `or_return` (`passes`).
+check_dropped :: proc(c: ^Checker, call: ^ast.Call_Expr, passes := false) {
+	// A func has no side effects, so a call that drops its result
+	// can't do anything.
+	if target, is_builtin := c.info.calls[call].(Builtin); is_builtin && (target == .Len || target == .Make || target == .Min || target == .Max) {
+		errorf(c, call.pos, "`%s` is a `func`, so its result must be used", selector_text(c, call.callee))
+	}
+	if target, is_proc := c.info.calls[call].(^ast.Proc_Decl); is_proc && !passes && last_result(result_of(c, target)) == c.info.error {
+		errorf(c, call.pos, "`%s` gives an `error`, which must be used", selector_text(c, call.callee))
+	} else if is_proc && target.is_func && !(passes && result_of(c, target) == c.info.error) && result_of(c, target) != nil {
+		name := selector_text(c, call.callee) if target.foreign_block != nil || target in c.info.proc_types else proc_name(c, target)
+		errorf(c, call.pos, "`%s` is a `func`, so its result must be used", name)
 	}
 }
 
@@ -685,6 +691,12 @@ check_declaration_value :: proc(c: ^Checker, d: ^ast.Var_Decl) -> (t: ^Type, val
 	vt := check_value(c, v)
 	if vt == t_invalid || declared == t_invalid {
 		return t_invalid, nil, false
+	}
+	if vt == t_zero && declared == nil && holds_proc_lit(v) {
+		vt = use_value(c, v, vt)
+		if vt == t_invalid {
+			return t_invalid, nil, false
+		}
 	}
 	if vt == t_zero && declared == nil {
 		report_no_type(c, v)

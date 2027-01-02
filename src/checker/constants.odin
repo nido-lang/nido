@@ -68,6 +68,9 @@ constant_less :: proc(a, b: Constant) -> bool {
 use_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> ^Type {
 	#partial switch t.kind {
 	case .Zero:
+		if holds_proc_lit(e) {
+			return own_type(c, e)
+		}
 		report_no_type(c, e)
 		return t_invalid
 	case .Untyped_Int:   return convert_constant(c, e, t_int)
@@ -112,6 +115,12 @@ report_no_type :: proc(c: ^Checker, e: ast.Expr) {
 		error_at(c, ast.expr_pos(e), NEW_HAS_NO_TYPE)
 	} else if dot, is_dot := e.(^ast.Dot_Name); is_dot {
 		errorf(c, dot.pos, "`.%s` has no type of its own, and nothing here gives it one", dot.name.name)
+	} else if inline, is_inline := e.(^ast.Proc_Lit); is_inline {
+		if has_own_type(e) {
+			errorf(c, inline.pos, "`%s` can't be used here", inline.decl.name.name)
+		} else {
+			errorf(c, inline.pos, "the parameters of `%s` need types, since nothing here gives them", inline.decl.name.name)
+		}
 	} else if ternary, is_ternary := e.(^ast.Ternary_Expr); is_ternary {
 		report_no_type(c, ternary.then_value)
 	} else if call, _, ok := is_min_max(c, e); ok {
@@ -190,6 +199,13 @@ convert_zero :: proc(c: ^Checker, e: ast.Expr, to: ^Type, place := "") -> ^Type 
 			return t_invalid
 		}
 		return check_enum_value(c, e, dot.name, to)
+	}
+	if lit, is_lit := e.(^ast.Proc_Lit); is_lit {
+		if to.kind == .Zero {
+			report_no_type(c, e)
+			return t_invalid
+		}
+		return check_proc_lit(c, lit, to, place)
 	}
 	if lit, is_lit := e.(^ast.Composite_Lit); is_lit {
 		switch {

@@ -158,18 +158,21 @@ resolve_global :: proc(c: ^Checker, d: ^ast.Var_Decl, e: ^Entity = nil) {
 	}
 	values, value_types, counts_match := check_values_for(c, d.values[:], len(d.names), d.pos)
 
+	// While the global is still in the chain, since a proc written as its value is checked
+	// here and may use it.
+	types := make([]^Type, len(values) if counts_match else 0, c.allocator)
+	for &t, i in types {
+		t = value_type_for(c, values[i], value_types[i], declared)
+	}
+
 	defer c.scope, c.proc_decl, c.global_decl = saved_scope, saved_proc, saved_global
 	pop(&c.chain)
 	if c.globals_typed[d] {
 		return // marked invalid by a cycle found inside
 	}
 	c.globals_typed[d] = true
-	if !counts_match || len(values) == 0 {
-		return
-	}
-	for name, i in d.names {
-		t := value_type_for(c, values[i], value_types[i], declared)
-		if v := c.info.defs[name]; v != nil {
+	for t, i in types {
+		if v := c.info.defs[d.names[i]]; v != nil {
 			v.type = t
 		}
 	}

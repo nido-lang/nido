@@ -263,3 +263,164 @@ Main :: proc()
 		"/main.nido:7:2: error: expected a variable on the left of `=`, got the proc `lib.Long`",
 	})
 }
+
+@(test)
+build_and_run_procs_written_as_values :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	expect_output(t, {{"main.nido", `Player :: struct
+	name: string
+	score: int
+;
+Before as func(a, b: Player) -> bool
+Button :: struct
+	text: string
+	on_click: proc()
+;
+sort :: proc(players: []Player, before: Before)
+	for i in 1..<len(players)
+		j := i
+		for j > 0 && before(players[j], players[j - 1])
+			players[j], players[j - 1] = players[j - 1], players[j]
+			j -= 1
+		;
+	;
+;
+show :: proc(players: []Player)
+	for p in players do print(p.name, "")
+	println()
+;
+clicks := 0
+click :: proc() -> int
+	clicks += 1
+	return clicks
+;
+times :: func(k: int) -> func(n: int) -> int => k == 2 ? func(n) => n * 2 : func(n) => n * 3
+apply :: proc(n: int, f: proc(n: int) -> int) => println(f(n))
+change :: proc(f: proc(n: &int))
+	x := 10
+	f(&x)
+	println(x)
+;
+check :: proc(n: int) -> (int, error)
+	if n > 2 do return 0, new Bad{n}
+	return n * 10, nil
+;
+Bad :: struct
+	n: int
+;
+Bad.Message :: func -> string => $"bad {self.n}"
+
+Main :: proc()
+	players := [*]Player{{"Cy", 5}, {"Ann", 3}, {"Bob", 9}}
+	sort(players[:], func(a, b) => a.score > b.score)
+	show(players[:])
+	sort(players[:], func(a, b: Player) => a.name < b.name)
+	show(players[:])
+	sort(before = func(a, b) =>
+		a.score < b.score, players = players[:])
+	show(players[:])
+
+	// Everywhere that gives a type.
+	f: func(n: int) -> int = func(n) => n + 1
+	print(f(1), "")
+	f = func(n) => n + 2
+	print(f(1), "")
+	fs := [*]func(n: int) -> int{func(n) => n + 3}
+	append(&fs, func(n) => n + 4)
+	print(fs[0](1), fs[1](1), "")
+	m := map[string]func(n: int) -> int{"a" = func(n) => n + 5}
+	g := m["b"] or_else func(n) => n + 6
+	println(m["a"](1), g(1), times(2)(10), times(3)(10))
+	half: func(n: int) -> f64 = func(n) => 1
+	println(half(1) / 2)
+
+	b := Button{"OK", proc => click()}
+	b.on_click()
+	b.on_click = proc() => click()
+	b.on_click()
+	println(clicks, b)
+
+	// With a block.
+	add_up := proc(n: int) -> int
+		sum := 0
+		for i in 1..=n
+			if i == 3 do again
+			sum += i
+		;
+		return sum
+	;
+	println(add_up(4), add_up)
+	parts :: func(n: int) -> (tens, ones: int)
+		tens = n / 10
+		ones = n % 10
+		return
+	;
+	tens, ones := parts(42)
+	println(tens, ones)
+	try := proc(n: int) -> error
+		x := check(n) or_return
+		println(x)
+		return nil
+	;
+	println(try(1) == nil)
+	println(try(3).Message())
+
+	// One inside another, and one called where it is written.
+	outer := proc(n: int) -> int
+		inner := func(n: int) => n * n
+		apply(n, func(n) => n - 1)
+		return inner(n) + 1
+	;
+	println(outer(5), (func(a, b: int) => a * b)(6, 7))
+
+	change(proc(n) => bump(&n))
+	change(proc(n: &int) => bump(&n))
+	apply(3, func(n) => n * 100)
+	println($"{(func(n: int) => n + 1)(1)}")
+;
+bump :: proc(n: &int)
+	n += 1
+;
+`}}, `Bob Cy Ann 
+Ann Bob Cy 
+Ann Cy Bob 
+2 3 4 5 6 7 20 30
+0.5
+2 Button{text = "OK", on_click = proc}
+7 proc
+4 2
+10
+true
+bad 3
+4
+26 42
+11
+11
+300
+2
+`)
+}
+
+@(test)
+procs_written_as_values_and_packages :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	// The globals that one reads are set up before a global that it is given to.
+	expect_output(t, {{"main.nido", `import "lib"
+x := lib.Apply(func(n) => n * 2)
+z := lib.Apply(proc(n) => n + y)
+y := later()
+later :: func() -> int => 5
+twice := func(n: int) => n * 2
+Main :: proc()
+	println(x, z, twice(4), lib.Make()(1), lib.Kept(1))
+;
+`}, {"lib/lib.nido", `Apply :: proc(f: proc(n: int) -> int) -> int => f(10)
+Make :: func() -> func(n: int) -> int => func(n) => n + seven
+seven :: 7
+Kept := proc(n: int) -> int
+	s := n
+	for s < 100 do s *= 3
+	return s
+;
+`}}, "20 15 8 8 243\n")
+}

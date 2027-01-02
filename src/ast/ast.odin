@@ -163,6 +163,8 @@ Proc_Decl :: struct {
 	body:   ^Block, // nil for an `=>` body
 	arrow:  Expr,   // the expression after `=>`; nil for a block body
 
+	is_value: bool, // written where a value goes, in a Proc_Lit; then `name` is only for messages, `func(…)`
+
 	in_interface: ^Interface_Decl, // for a method of an interface, which has no body
 
 	// A member of a .NET type, which has no body either: `static proc() = "WriteLine"`.
@@ -176,7 +178,7 @@ Proc_Decl :: struct {
 // each, sharing the same type expression. An unnamed result has no name.
 Param :: struct {
 	name:    ^Ident,
-	type:    Expr,
+	type:    Expr, // nil if it is left out, in a Proc_Lit
 	default: Expr, // the value it has when a call leaves it out, shared too; nil if there is none
 }
 
@@ -328,6 +330,7 @@ Expr :: union {
 	^Array_Type,
 	^Map_Type,
 	^Proc_Type,
+	^Proc_Lit,
 	^Index_Expr,
 	^Slice_Expr,
 	^Text_Expr,
@@ -383,6 +386,12 @@ Map_Type :: struct {
 Proc_Type :: struct {
 	pos:  Pos, // `proc` or `func`
 	decl: ^Proc_Decl, // only its signature: it has no name and no body
+}
+
+// func(a, b) => a < b, or with types and a block: a proc written where a value goes.
+Proc_Lit :: struct {
+	pos:  Pos, // `proc` or `func`
+	decl: ^Proc_Decl,
 }
 
 // expr[low:high], a slice of some of the elements. Without `low` it starts at
@@ -543,6 +552,7 @@ expr_pos :: proc(e: Expr) -> Pos {
 	case ^Array_Type:    return n.pos
 	case ^Map_Type:      return n.pos
 	case ^Proc_Type:     return n.pos
+	case ^Proc_Lit:      return n.pos
 	case ^Index_Expr:    return n.pos
 	case ^Slice_Expr:    return n.pos
 	case ^Text_Expr:     return n.pos

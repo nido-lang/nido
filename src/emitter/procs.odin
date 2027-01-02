@@ -47,6 +47,15 @@ invoke_ref :: proc(e: ^Emitter, t: ^checker.Type, class: string) -> string {
 	return fmt.aprintf("%s %s'Invoke'(%s)", il_type(e, result) if result != nil else "void", class, param_types(e, t.signature), allocator = e.allocator)
 }
 
+// proc_il_name is a proc's name in IL. One written as a value has none of its own, and
+// gets a number.
+proc_il_name :: proc(e: ^Emitter, d: ^ast.Proc_Decl) -> string {
+	if !d.is_value {
+		return d.name.name
+	}
+	return fmt.aprintf("__inline_%d", e.inline_numbers[d], allocator = e.allocator)
+}
+
 // write_proc_value pushes a proc as a value: a new delegate, with no object to go with it.
 write_proc_value :: proc(e: ^Emitter, d: ^ast.Proc_Decl, t: ^checker.Type) {
 	op(e, "ldnull", +1)

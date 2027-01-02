@@ -56,6 +56,7 @@ Entity :: struct {
 // package's top level, or a proc's body.
 Scope :: struct {
 	parent: ^Scope,
+	inline: bool, // of a proc written as a value: variables further out aren't its own
 	names:  map[string]^Entity,
 }
 
@@ -86,6 +87,22 @@ find :: proc(c: ^Checker, id: ^ast.Ident) -> ^Entity {
 		}
 	}
 	return nil
+}
+
+// is_outside reports whether a name that was found is a variable of a proc around the one
+// being checked, which is written as a value.
+is_outside :: proc(c: ^Checker, e: ^Entity) -> bool {
+	if e.kind != .Variable || e.global {
+		return false
+	}
+	outside := false
+	for s := c.scope; s != nil; s = s.parent {
+		if s.names[e.name] == e {
+			return outside
+		}
+		outside = outside || s.inline
+	}
+	return false
 }
 
 // find_name finds what a plain name, or a name after a package's as in
@@ -150,6 +167,9 @@ resolve_name :: proc(c: ^Checker, e: ast.Expr) -> (entity: ^Entity, is_name: boo
 	#partial switch n in e {
 	case ^ast.Ident:
 		switch {
+		case entity != nil && is_outside(c, entity):
+			errorf(c, n.pos, "`%s` is declared outside this `%s`, which can't use it in this version of Nido", n.name, "func" if in_func(c) else "proc")
+			return nil, true
 		case entity != nil:
 			c.info.uses[n] = entity
 		case n.name == "self":

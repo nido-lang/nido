@@ -44,6 +44,11 @@ write_signature :: proc(b: ^strings.Builder, d: ^Proc_Decl) {
 		// (params (a int) (b int))
 		strings.write_string(b, " (params")
 		for param in d.params {
+			if param.type == nil {
+				strings.write_byte(b, ' ')
+				strings.write_string(b, param.name.name)
+				continue
+			}
 			strings.write_string(b, " (")
 			strings.write_string(b, param.name.name)
 			strings.write_byte(b, ' ')
@@ -494,6 +499,19 @@ write_expr :: proc(b: ^strings.Builder, expr: Expr) {
 		// (func (params (a int)) (result bool))
 		strings.write_string(b, "(func" if e.decl.is_func else "(proc")
 		write_signature(b, e.decl)
+		strings.write_byte(b, ')')
+	case ^Proc_Lit:
+		// (func-value (params a b) (=> (< a b))), with a block in place of the `=>`
+		strings.write_string(b, "(func-value" if e.decl.is_func else "(proc-value")
+		write_signature(b, e.decl)
+		if e.decl.arrow != nil {
+			strings.write_string(b, " (=> ")
+			write_expr(b, e.decl.arrow)
+			strings.write_byte(b, ')')
+		} else {
+			strings.write_byte(b, ' ')
+			write_block(b, e.decl.body)
+		}
 		strings.write_byte(b, ')')
 	case ^Text_Expr:
 		// ($ "text" value), text as written

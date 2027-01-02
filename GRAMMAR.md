@@ -196,13 +196,14 @@ Nido has no statement separator: **a newline ends a statement**, and `;` only en
    No statement can start with any of these tokens, so this never joins two real statements.
 4. **End of file** produces a final `NEWLINE` if the last line didn't end with one.
 
-**Inside brackets.** Within brackets (call arguments, a parenthesized expression, index expressions, and the elements of a composite literal), the **parser** skips `NEWLINE` tokens between elements, before the closing bracket, and before and after a binary operator, so a line inside brackets may also start with an operator. This is done by the parser rather than the lexer so that a block inside the brackets, such as a multi-line proc literal passed as an argument, still has its statements ended by newlines:
+**Inside brackets.** Within brackets (call arguments, a parenthesized expression, index expressions, and the elements of a composite literal), the **parser** skips `NEWLINE` tokens between elements, before the closing bracket, and before and after a binary operator, so a line inside brackets may also start with an operator. This is done by the parser rather than the lexer since only the parser knows what the brackets are for:
 
 ```odin
-button.OnClick(proc()
-	count += 1
-	Log("clicked")
-;)
+sort(
+	players[:],
+	func(a, b) => a.score
+		> b.score,
+)
 ```
 
 Anything else, such as `x := a` followed by a line `+ b`, is a syntax error rather than a silent split.
@@ -315,7 +316,7 @@ TypeName     = identifier [ "." identifier ] .
 - `Score as int` names an existing type (milestone 5b). The parser tells it from the other declarations by the `as` after the name. It is a top-level declaration only, like `struct`: inside a block, `Score as int` is an error at the `as`, like any other unexpected token. `HP as distinct int` makes a distinct type; `distinct` is allowed only right after `as`.
 - `p: &Pos` is a `&` parameter, which gets the caller's variable by reference. The parser reads `&T` wherever it reads a type; the checker allows it only as a parameter's type.
 
-- A proc with no parameters and an `=>` body may leave out the `()`: `Account.Owner :: func -> string => self.owner` is the same as `func() -> string => self.owner`. A block body always has them (`Main :: proc()`). After `proc` or `func`, the parser expects `(`, `->` or `=>`; without `()`, the body must start with `=>`. Proc and func literals (milestone 10) follow the same rule.
+- A proc with no parameters and an `=>` body may leave out the `()`: `Account.Owner :: func -> string => self.owner` is the same as `func() -> string => self.owner`. A block body always has them (`Main :: proc()`). After `proc` or `func`, the parser expects `(`, `->` or `=>`; without `()`, the body must start with `=>`. Procs written as values (`ProcLit`, milestone 10) follow the same rule.
 - Parameters that share a type are grouped: `proc(a, b: int, label: string)`. Inside the parentheses newlines are skipped, as in a call, and a trailing comma is allowed. `-> Type` gives the proc a result, and `-> (int, string)` several; one type in parentheses is the same as without them. Results can be named, all or none, grouped like parameters: `-> (q, r: int)`, `-> (n: int)`. The parser tells names from types by the `:` after the first names. `=> Expr` is an expression body, written on the declaration's line (or after a line break following `=>`); it returns the expression's value, or just runs it if it is a call that returns nothing.
 - A `VarDecl` declares a variable (`x := 5`, `x: int = 5`, `x: int`), an immutable variable (`x :: 5`, `x: int : 5`) or a constant (`const x := 5`, `const x: int = 5`). `x : = 5` and `x : : 5` are the same as `x := 5` and `x :: 5`. A constant must have a value and can't use `::`. With `x: int` and no value, the variable starts at its type's zero value.
 - A declaration can have several names: `a, b := 1, "x"`, `a, b: int = 1, 2`, `a, b: int`. Each name gets the value in the same position, or, with a single call that has several results, the result in the same position: `q, r := divmod(a, b)`. A constant has one name. `_` stands for a value that is thrown away (NIDO_DESIGN.md, "Parameters and results").
@@ -383,7 +384,8 @@ PrimaryExpr  = Operand { Selector | TypeCheck | Index | Slice | Arguments | Lite
 TypeCheck    = "." "(" Type ")" .
 Index        = "[" Expr "]" .
 Slice        = "[" [ Expr ] ":" [ Expr ] "]" .
-Operand      = identifier | "." identifier | "self" | int_lit | float_lit | string_lit | TextLit | rune_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" [ "*" | "?" | Expr ] "]" Type | MapType | "(" Expr ")" .
+Operand      = identifier | "." identifier | "self" | int_lit | float_lit | string_lit | TextLit | rune_lit | "true" | "false" | "zero" | "nil" | LiteralValue | NewExpr | "[" [ "*" | "?" | Expr ] "]" Type | MapType | "(" Expr ")" | ProcLit .
+ProcLit      = ( "proc" | "func" ) [ Signature | "(" NameList [ "," ] ")" ] [ "->" Results ] ( Block | "=>" Expr ) .
 TextLit      = `$"` { text_part | "{" Expr "}" } `"` .
 NewExpr      = "new" ( "(" Type ")" | [ Type ] LiteralValue ) .
 Selector     = "." identifier .
@@ -397,6 +399,7 @@ ExprList     = Expr { "," Expr } .
 - `limit: int = 0` gives a parameter a default value, and `Split(s, ",", limit = 2)` names an argument (milestone 9c). A `=` after a result's type is an error. The checker makes sure a default value is known at compile time, and that arguments with a name come last.
 - `[3]int` is a fixed array, and `[?]int{1, 2, 3}` one whose size is counted (milestone 7b). The size can be any expression; the checker makes sure it is a whole number known at compile time, and that `[?]` is written only before a literal's `{`.
 - `map[string]int` is a map (milestone 7d). Its literal gives each key and its value, `map[string]int{"sam" = 25}`; a key can be any expression. `m[k]` reads like an index, and `a, ok := m[k]` has two names on the left of one read, which the checker allows only for a map.
+- A `ProcLit` is a proc written where a value goes (milestone 10): `func(a, b) => a < b`, `proc(p: Player)` and a block. Its parameters have either all their types or none (`NameList`), and a block needs them all. An `=>` takes in everything after it, and nothing can follow the `;` of a block, so a `ProcLit` is called or combined with something only in brackets: `(func(n: int) => n * 2)(4)`. One with a block can't be inside brackets: `(…)`, `[…]` or `{…}`. As in a declaration, the checker refuses default values.
 - `&x` passes `x` by reference to a `&` parameter: `move(&p, 1, 2)`. It is a unary operator, so `a & &b` is `a` and a reference to `b`; the checker allows it only as an argument to a `&` parameter.
 
 A trailing comma is allowed in argument lists and literals, which matters once they span several lines.
@@ -418,7 +421,6 @@ Binary operators bind according to the precedence table in Part 1, and operators
 
 Added with the milestones in [COMPILER_DESIGN.md](COMPILER_DESIGN.md) ("Development plan"):
 
-- **Milestone 10, procedure values:** proc literals and closures.
 - **Milestone 11a, generic procs:** `$T` in a parameter's type, and `where` before the body; perhaps procedure groups (`proc{A, B}`) in ordinary code.
 - **Milestone 11b, generic types:** type parameters after `struct`, and types with arguments (`Stack(string)`).
 - **Milestone 12, `defer`:** `defer` and the call it runs when the proc returns.

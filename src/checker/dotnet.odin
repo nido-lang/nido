@@ -387,6 +387,8 @@ could_be :: proc(c: ^Checker, e: ast.Expr, to: ^Type) -> bool {
 		return to.kind == .Enum && know_values(c, to) && find_enum_value(to, n.name.name) != nil
 	case ^ast.New_Expr:
 		return to.kind == .Pointer && to.elem.kind != .Class
+	case ^ast.Proc_Lit:
+		return to.kind == .Proc
 	case ^ast.Composite_Lit:
 		return can_be_shared(to) || to.kind == .Slice
 	case ^ast.Ternary_Expr:

@@ -403,6 +403,8 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		panic("emitter: a fixed array type used as a value")
 	case ^ast.Map_Type:
 		panic("emitter: a map type used as a value")
+	case ^ast.Proc_Lit:
+		write_proc_value(e, n.decl, t)
 	case ^ast.Proc_Type:
 		panic("emitter: a proc type used as a value")
 	case nil:

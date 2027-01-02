@@ -2451,3 +2451,138 @@ proc_value_cycles :: proc(t: ^testing.T) {
 	only(t, "total := f() + run(f)\nf :: proc() -> int => total" + MAIN, 1, 1, "initialization cycle: `total` -> `f` -> `total`")
 	only(t, "total := run(f)\nf :: proc => nope" + MAIN, 2, 14, "`nope` is not declared")
 }
+
+// What the tests of procs written as values use, after each test's own code.
+SORT :: PROCS + `
+Player :: struct
+	name: string
+	score: int
+;
+Player.Hit :: proc(n: int) -> int
+	self.score -= n
+	return self.score
+;
+sort :: proc(ps: []Player, before: func(a, b: Player) -> bool)
+;
+save :: proc() -> error => nil
+run :: proc(f: proc())
+	f()
+;
+swap :: proc(n: &int)
+	n = -n
+;
+total: int
+`
+
+@(test)
+procs_written_as_values :: proc(t: ^testing.T) {
+	good :: proc(t: ^testing.T, body: string, more := "", loc := #caller_location) {
+		expect_ok(t, with_procs(strings.concatenate({"ps: []Player\n\tsort(ps, never)\n\t", body}, context.temp_allocator), strings.concatenate({more, "never :: func(a, b: Player) -> bool => false\n", SORT}, context.temp_allocator)), loc)
+	}
+	good(t, "sort(ps, func(a, b) => a.score > b.score)")
+	good(t, "sort(ps, func(x, y: Player) => x.score > y.score)")
+	good(t, "sort(ps, func(a, b: Player) -> bool => a.score > b.score)")
+	good(t, "sort(ps, before = func(_, b) => b.score > 1)")
+	// Everywhere that gives a type.
+	good(t, "f: func(n: int) -> int = func(n) => n\n\tf = func(n) => n + 1\n\tprintln(f(1))")
+	good(t, "b := Button{\"a\", proc => greet()}\n\tb = {on_click = proc() => greet()}\n\tb.on_click = proc => greet()\n\tb.on_click()")
+	good(t, "fs := [*]func(n: int) -> int{func(n) => n}\n\tappend(&fs, func(n) => n * 2)\n\tm := map[string]func(n: int) -> int{\"a\" = func(n) => n}\n\tg := m[\"b\"] or_else func(n) => 0\n\tprintln(fs, g)")
+	good(t, "println(pick()(2))", "pick :: func() -> func(n: int) -> int => func(n) => n * 2\n")
+	good(t, "ok := true\n\tf := ok ? twice : func(n) => n\n\tg := ok ? func(n: int) => n : func(n) => n + 1\n\th: func(n: int) -> int = ok ? func(n) => n : func(n) => 1\n\tprintln(f(1), g(1), h(1))")
+	// The result comes from around it, or else from the expression.
+	good(t, "f: func() -> f64 = func => 1\n\tx: f64 = f()\n\tprintln(x)")
+	good(t, "f := func(n: int) => n * 2\n\tx: int = f(1)\n\tprintln(x, (func(n: int) => n)(1))")
+	good(t, "ok := true\n\tf := ok ? func(n: int) => n : proc(n) => act(n)\n\tf = ok ? twice : proc(n) => n\n\tg := ok ? proc(n) => n : func(n: int) => n\n\tg = f")
+	good(t, "x := 1\n\tf := x == 1 ? twice : x == 2 ? proc(n) => n : proc(n) => act(n)\n\tg := x == 1 ? func(n: int) => n : x == 2 ? proc(n) => n : func(n) => n\n\tg = x == 1 ? (x == 2 ? func(n) => n : proc(n) => n) : twice\n\tf = g")
+	good(t, "f := proc => greet()\n\tf()\n\tprintln(func => 1)")
+	good(t, "b: Button\n\tb.on_click = proc => act(1)")
+	good(t, "f: proc(n: &int) = proc(n) => bump(&n)\n\tx := 1\n\tf(&x)", "bump :: proc(n: &int)\n\tn += 1\n;\n")
+	// A `func` where a `proc` is wanted, and a `func` that makes a `proc`.
+	good(t, "f: proc(n: int) -> int = func(n) => n\n\tf(1)")
+	good(t, "make_it()()", "make_it :: func() -> proc() => proc => println(1)\n")
+	// With a block.
+	good(t, "add :: proc(n: int) -> int\n\t\tx := n\n\t\tfor x < 10 do x += total\n\t\ttotal = x\n\t\treturn x\n\t;\n\tadd(1)")
+	good(t, "f := proc(n: int) -> (a, b: int)\n\t\ta = n\n\t\treturn\n\t;\n\ta, b := f(1)\n\tprintln(a, b)")
+	good(t, "f := proc() -> error\n\t\tsave() or_return\n\t\treturn nil\n\t;\n\tprintln(f())")
+	// Its own names can be those of variables outside, and constants can be read.
+	good(t, "const K := 2\n\tn := 1\n\tf := func(n: int) => n * K\n\tprintln(f(n))")
+	good(t, "f := proc()\n\t\tg := func(a: int) => a\n\t\tprintln(g(1))\n\t;\n\tf()")
+	// The slices that the `func` around it changes are still looked at.
+	good(t, "println(use())", "use :: func() -> int\n\ts := make([]int, 2)\n\ts[0] = 1\n\tf := func(n: int) -> int\n\t\tq := make([]int, 1)\n\t\tq[0] = n\n\t\treturn q[0]\n\t;\n\treturn f(s[0])\n;\n")
+	expect_ok(t, "f := proc(n: int) => n * k\nk := 3\nx := f(1)\nMain :: proc()\n;")
+}
+
+@(test)
+proc_written_as_value_errors :: proc(t: ^testing.T) {
+	// `body` starts at 4:2.
+	bad :: proc(t: ^testing.T, body: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, with_procs(strings.concatenate({"ps: []Player\n\tb: Button\n\t", body}, context.temp_allocator), SORT), line, column, message, loc)
+	}
+	top :: proc(t: ^testing.T, decl: string, line, column: int, message: string, loc := #caller_location) {
+		expect_message(t, strings.concatenate({decl, "\nMain :: proc()\n;", SORT}, context.temp_allocator), line, column, message, loc)
+	}
+	NEED_TYPES :: "the parameters of `func(…)` need types, since nothing here gives them"
+	BEFORE :: "expected a `func(Player, Player) -> bool`, got a "
+	bad(t, "f := func(n) => n", 4, 7, NEED_TYPES)
+	bad(t, "println(func(n) => n)", 4, 10, NEED_TYPES)
+	bad(t, "(func(n) => n)(1)", 4, 3, NEED_TYPES)
+	bad(t, "ok := true\n\tf := ok ? func(n) => n : func(n) => n", 5, 12, NEED_TYPES)
+	bad(t, "x: int = func(n) => n", 4, 11, "expected an `int`, got a `func(…)`")
+	bad(t, "x: int = func => 1", 4, 11, "expected an `int`, got a `func(…)`")
+	bad(t, "x := 1 + func => 1", 4, 11, "`func(…)` can't be used here")
+	bad(t, "x := total + func => 1", 4, 15, "expected an `int` on the right of `+`, got a `func(…)`")
+	bad(t, "x := b.on_click == proc => greet()", 4, 21, "a `proc()` can only be compared with `nil`")
+	bad(t, "ok := true\n\tf := ok ? twice : proc(n) => n\n\tg: func(n: int) -> int = f", 6, 27, "expected a `func(int) -> int`, got a `proc(int) -> int`")
+	bad(t, "sort(ps, func(a) => true)", 4, 11, BEFORE + "`func(…)` with 1 parameter")
+	bad(t, "sort(ps, func => true)", 4, 11, BEFORE + "`func(…)` with no parameters")
+	bad(t, "sort(ps, proc(a, b) => true)", 4, 11, BEFORE + "`proc(…)`")
+	bad(t, "sort(ps, func(a, b: int) => true)", 4, 11, BEFORE + "`func(int, int) -> bool`")
+	bad(t, "sort(ps, func(a, b) -> int => 1)", 4, 11, BEFORE + "`func(Player, Player) -> int`")
+	bad(t, "sort(ps, func(a, b) => 5)", 4, 25, "expected a `bool`, got an `int`")
+	bad(t, "sort(ps, func(a, b) => a.age > 1)", 4, 27, "`Player` has no field `age`")
+	bad(t, "sort(ps, func(a, b: Nope) => true)", 4, 22, "`Nope` is not declared")
+	bad(t, "b.on_click = proc => 5", 4, 23, "expected a call after `=>`, since a `proc()` has no result")
+	bad(t, "b.on_click = proc => twice(2)", 4, 23, "`twice` is a `func`, so its result must be used")
+	bad(t, "b.on_click = proc => len(ps)", 4, 27, "`ps` is declared outside this `proc`, which can't use it in this version of Nido")
+	bad(t, "b.on_click = proc => len(\"a\")", 4, 23, "`len` is a `func`, so its result must be used")
+	bad(t, "b.on_click = proc => save()", 4, 23, "`save` gives an `error`, which must be used")
+	bad(t, "f := func(n: int) => println(n)", 4, 23, "`println` is a `proc`, and a `func` can only call `func`s")
+	bad(t, "f := proc() -> int\n\t;", 5, 2, "missing `return` at the end of `proc(…)`")
+	bad(t, "f := proc()\n\t\treturn 1\n\t;", 5, 10, "expected no value after `return`: `proc(…)` has no results")
+	bad(t, "f := proc()\n\t\tsave() or_return\n\t;", 5, 10, "`or_return` needs an `error` as the last result of `proc(…)`")
+	bad(t, "f := proc(n: int = 1) => println(n)", 4, 21, "a parameter of a proc used as a value can't have a default value")
+	bad(t, "for\n\t\tf := proc()\n\t\t\tbreak\n\t\t;\n\t\tf()\n\t;", 6, 4, "`break` can only be used inside a loop")
+	bad(t, "const F := func => 1", 4, 13, "the value of a `const` must be known at compile time")
+	bad(t, "f := proc(n: int)\n\t\tn = 2\n\t;", 5, 3, "`n` can't be changed: it is a parameter")
+
+	// Variables outside it, which closures will share.
+	outside :: proc(t: ^testing.T, body: string, line, column: int, name, word: string, loc := #caller_location) {
+		bad(t, body, line, column, strings.concatenate({"`", name, "` is declared outside this `", word, "`, which can't use it in this version of Nido"}, context.temp_allocator), loc)
+	}
+	outside(t, "limit := 5\n\tsort(ps, func(a, b) => a.score >= limit)", 5, 36, "limit", "func")
+	outside(t, "n := 5\n\tf := proc()\n\t\tn += 1\n\t;", 6, 3, "n", "proc")
+	outside(t, "n := 5\n\tf := proc()\n\t\tswap(&n)\n\t;", 6, 9, "n", "proc")
+	outside(t, "f := greet\n\trun(proc => f())", 5, 14, "f", "proc")
+	outside(t, "run(proc => b.on_click())", 4, 14, "b", "proc")
+	outside(t, "for i in 0..<3 do run(proc => println(i))", 4, 40, "i", "proc")
+	outside(t, "f := proc(n: int)\n\t\trun(proc => println(n))\n\t;", 5, 23, "n", "proc")
+	outside(t, "f := proc(n: int) => run(proc => println(n))", 4, 43, "n", "proc")
+	top(t, "use :: proc(n: int) => run(proc => println(n))", 1, 44, "`n` is declared outside this `proc`, which can't use it in this version of Nido")
+	top(t, "Player.Go :: proc() => run(proc => println(self.score))", 1, 44, "`self` is declared outside this `proc`, which can't use it in this version of Nido")
+
+	top(t, "go :: proc(f: proc() = proc => greet())\n;", 1, 24, "a default value must be known at compile time")
+	top(t, "f := func(n: int) => total", 1, 22, "a `func` can only read immutable global data, got `total`")
+	CYCLE :: "initialization cycle: `b` -> `proc(…)` -> `b`; using `proc(…)` as a value counts as calling it, so declare `b` without a value and set it in `Main`"
+	top(t, "b := Button{\"a\", proc => println(b.text)}", 1, 1, CYCLE)
+	// One that is checked only once its surroundings are known to give it no type.
+	SELF :: "initialization cycle: `f` -> `proc(…)` -> `f`; using `proc(…)` as a value counts as calling it, so declare `f` without a value and set it in `Main`"
+	top(t, "f := proc(n: int) => f(n)", 1, 1, SELF)
+	top(t, "f: proc(n: int) = proc(n) => f(n)", 1, 1, SELF)
+	top(t, "f := 1 == 1 ? proc(n: int) => f(n) : nil", 1, 1, SELF)
+	top(t, "f := proc => g()\ng :: proc => f()", 1, 1, "initialization cycle: `f` -> `proc(…)` -> `g` -> `f`; using `proc(…)` as a value counts as calling it, so declare `f` without a value and set it in `Main`")
+	top(t, "f := proc => println(y)\ny := k(f)\nk :: proc(f: proc()) -> int => 1", 1, 1, "initialization cycle: `f` -> `proc(…)` -> `y` -> `f`; using `proc(…)` as a value counts as calling it, so declare `f` without a value and set it in `Main`")
+	top(t, "b: Button = {\"a\", proc => println(b.text)}", 1, 1, CYCLE)
+	top(t, "f := proc(a: [70000]int, b: int) => println(a, b)", 1, 26, "the parameters before this one take 280000 bytes, and they can take at most 65535")
+	// The `func` around one with a block still can't change a slice it was given.
+	top(t, "use :: func(a: []int) -> int\n\ts := a\n\ts[0] = 1\n\tf := func() -> int\n\t\treturn 1\n\t;\n\treturn f()\n;", 3, 2, "a `func` can only change the elements of a slice it made, got `s`")
+}

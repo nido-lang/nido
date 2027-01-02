@@ -79,7 +79,7 @@ write_call :: proc(e: ^Emitter, call: ^ast.Call_Expr) {
 // as in `int32 'Arena'::'add'(int32, int32)`.
 method_ref :: proc(e: ^Emitter, d: ^ast.Proc_Decl) -> string {
 	result := e.info.results[d]
-	return fmt.aprintf("%s %s::'%s'(%s)", il_type(e, result) if result != nil else "void", class_at(e, d.pos), d.name.name, param_types(e, d), allocator = e.allocator)
+	return fmt.aprintf("%s %s::'%s'(%s)", il_type(e, result) if result != nil else "void", class_at(e, d.pos), proc_il_name(e, d), param_types(e, d), allocator = e.allocator)
 }
 
 // param_types lists the IL types of a proc's parameters.

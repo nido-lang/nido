@@ -38,6 +38,7 @@ Emitter :: struct {
 	lists:   bool, // and a list, so it needs LIST
 	maps:    bool, // and a map, so it needs MAP
 	held:    bool, // and a `^T` or a map as a key, or a `^map[K]V`, so it needs HELD
+	inline_numbers: map[^ast.Proc_Decl]int, // of the procs written as values, for their names
 	procs:   [dynamic]^checker.Type, // the proc types it uses, one for each shape (see delegate_name)
 	arrays:  [dynamic]int, // the sizes of the fixed arrays it uses, each an ARRAY; with any, it needs ARRAYS
 	casts:   bool, // it uses a field with an untyped fixed array, so it needs CAST
@@ -103,10 +104,15 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 		to_enums    = make(map[^checker.Type]bool, allocator),
 		tries       = make([dynamic]^ast.Proc_Decl, allocator),
 		generated   = make([dynamic]Generated, allocator),
+		inline_numbers = make(map[^ast.Proc_Decl]int, allocator),
 		procs       = make([dynamic]^checker.Type, allocator),
 		arrays      = make([dynamic]int, allocator),
 		slice_types = make(map[^checker.Type]^checker.Type, allocator),
 		hoisted     = make(map[rawptr]int, allocator),
+	}
+
+	for d, i in info.inline_procs {
+		e.inline_numbers[d] = i
 	}
 
 	write_header(&e, assemblies[4:])
@@ -166,6 +172,16 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 				first = false
 				write_method(&e, d)
 			}
+		}
+		for d in info.inline_procs {
+			if checker.package_of(info, d.pos) != pkg {
+				continue
+			}
+			if !first {
+				strings.write_byte(&e.b, '\n')
+			}
+			first = false
+			write_method(&e, d)
 		}
 		strings.write_byte(&e.b, '\n')
 		texts[i].class = e.b
@@ -461,11 +477,12 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 		write_owned(e, d.arrow)
 		op(e, "ret", -1)
 	} else {
-		// `=> call`, which returns nothing: just run it.
-		write_call(e, d.arrow.(^ast.Call_Expr))
+		// `=> call`, which returns nothing, or whose result isn't wanted: just run it.
+		run := ast.Expr_Stmt{expr = d.arrow}
+		write_statement(e, &run, d)
 	}
 
-	name := d.name.name
+	name := proc_il_name(e, d)
 	access := "assembly"
 	if is_public(name) {
 		access = "public"

@@ -27,6 +27,9 @@ check_call :: proc(c: ^Checker, call: ^ast.Call_Expr) -> bool {
 			return check_method_call(c, call, callee)
 		}
 		t := check_value(c, call.callee)
+		if t == t_zero && holds_proc_lit(call.callee) {
+			t = use_value(c, call.callee, t) // `(func(n: int) => n)(1)`
+		}
 		if t == t_invalid {
 			return false
 		}
@@ -366,6 +369,9 @@ describe_value :: proc(c: ^Checker, e: ast.Expr, t: ^Type) -> string {
 	}
 	if dot, is_dot := e.(^ast.Dot_Name); is_dot {
 		return fmt.aprintf("`.%s`", dot.name.name, allocator = c.allocator)
+	}
+	if lit, is_lit := e.(^ast.Proc_Lit); is_lit {
+		return with_article(lit.decl.name.name, c.allocator)
 	}
 	if ternary, is_ternary := e.(^ast.Ternary_Expr); is_ternary {
 		return describe_value(c, ternary.then_value, t_zero)

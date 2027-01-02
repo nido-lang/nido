@@ -1224,6 +1224,35 @@ proc_types :: proc(t: ^testing.T) {
 	expect_message(t, "F as func(int) -> int", 1, 14, "expected `,` or `:` after the parameter `int`, got `)`")
 	expect_message(t, "F as proc(", 1, 11, "expected a parameter name or `)`, got the end of the file")
 	expect_message(t, "a := new proc()", 1, 10, "expected a type, `(` or `{` after `new`, got `proc`")
-	// Procs written where a value goes come next (step 2).
-	expect_message(t, in_main("x := proc() => 1"), 2, 7, "expected an expression, got `proc`")
+	expect_message(t, "x := [proc()]int{}", 1, 13, "expected the block to start on a new line, got `]`")
+}
+
+@(test)
+procs_as_values :: proc(t: ^testing.T) {
+	TWO :: "(=> (< a b))"
+	expect_ast(t, in_main("f := func(a, b: int) -> bool => a < b"), main_tree("(var f = (func-value (params (a int) (b int)) (result bool) " + TWO + "))"))
+	expect_ast(t, in_main("sort(ps, func(a, b) => a < b)"), main_tree("(call sort ps (func-value (params a b) " + TWO + "))"))
+	expect_ast(t, in_main("sort(ps, func(a, b,) =>\n\t\ta < b)"), main_tree("(call sort ps (func-value (params a b) " + TWO + "))"))
+	expect_ast(t, in_main("f = proc => g()\n\tf = proc() => g()"), main_tree("(= f (proc-value (=> (call g)))) (= f (proc-value (=> (call g))))"))
+	expect_ast(t, in_main("f = func -> int => 1"), main_tree("(= f (func-value (result int) (=> 1)))"))
+	expect_ast(t, in_main("f := proc(n: int)\n\t\tg(n)\n\t;\n\tf(1)"), main_tree("(var f = (proc-value (params (n int)) ((call g n)))) (call f 1)"))
+	expect_ast(t, in_main("f :: proc()\n\t;\n\tf = proc()\n\t;\n\treturn proc()\n\t;"), main_tree("(imm f = (proc-value ())) (= f (proc-value ())) (return (proc-value ()))"))
+	expect_ast(t, "f := proc()\n;\ng := func => 1", "(file (var f = (proc-value ())) (var g = (func-value (=> 1))))")
+	// `=>` takes in everything after it.
+	expect_ast(t, in_main("f := ok ? func(a) => a : func(a) => a + 1"), main_tree("(var f = (? ok (func-value (params a) (=> a)) (func-value (params a) (=> (+ a 1)))))"))
+	expect_ast(t, in_main("f := m[1] or_else func(a) => a"), main_tree("(var f = (or_else (index m 1) (func-value (params a) (=> a))))"))
+	expect_ast(t, in_main("B{1, func(_) => 2}\n\t(func(n: int) => n)(1)"), main_tree("(lit B 1 (func-value (params _) (=> 2))) (call (func-value (params (n int)) (=> n)) 1)"))
+	expect_ast(t, in_main("if f := func => 1, f() == 1 do g()"), main_tree("(if (var f = (func-value (=> 1))) (== (call f) 1) ((call g)))"))
+	expect_ast(t, in_main("f := proc()\n\t\tg(func(a) => a,\n\t\t\t2)\n\t\th()\n\t;"), main_tree("(var f = (proc-value ((call g (func-value (params a) (=> a)) 2) (call h))))"))
+
+	IN_BRACKETS :: "a proc with a block can't be written inside brackets: give it a name first, and use that"
+	expect_message(t, in_main("run(proc()\n\t\tg()\n\t;)\n\th()"), 2, 6, IN_BRACKETS)
+	expect_message(t, in_main("b := B{proc()\n\t\tg()\n\t;}"), 2, 9, IN_BRACKETS)
+	expect_message(t, in_main("a[proc()\n\t\tg()\n\t;] = 1"), 2, 4, IN_BRACKETS)
+	expect_message(t, in_main("f := func(a)\n\t\tg()\n\t;"), 2, 12, "the parameter `a` needs a type: only a proc with `=>` can leave them out")
+	expect_message(t, in_main("f := func(a: int, b) => a"), 2, 20, "the parameter `b` needs a type, since others here have one")
+	expect_message(t, in_main("f := proc"), 2, 11, "expected `(`, `->` or `=>` after `proc`, got a new line")
+	expect_message(t, in_main("f := proc -> int\n\t\treturn 1\n\t;"), 2, 18, "`proc(…)` has no `()`, so its body must start with `=>`")
+	// Only a value can leave out its types.
+	expect_message(t, "f :: func(a, b) => a", 1, 15, "expected `,` or `:` after the parameter `b`, got `)`")
 }

@@ -43,7 +43,7 @@ has_call :: proc(c: ^Checker, e: ast.Expr) -> bool {
 		return false
 	}
 	#partial switch n in e {
-	case ^ast.Ident, ^ast.Basic_Lit: return false
+	case ^ast.Ident, ^ast.Basic_Lit, ^ast.Proc_Lit: return false
 	case ^ast.Selector_Expr: return c.info.properties[n] != nil || has_call(c, n.expr)
 	case ^ast.Index_Expr:    return has_call(c, n.expr) || has_call(c, n.index)
 	case ^ast.Deref_Expr:    return has_call(c, n.expr)
@@ -154,6 +154,12 @@ check_value_inner :: proc(c: ^Checker, e: ast.Expr) -> ^Type {
 
 	case ^ast.Composite_Lit:
 		return check_composite_lit(c, n)
+
+	case ^ast.Proc_Lit:
+		if !has_own_type(n) || n.decl.arrow != nil && len(n.decl.results) == 0 {
+			return t_zero // what its surroundings expect says what it leaves out
+		}
+		return check_proc_lit(c, n, nil)
 
 	case ^ast.New_Expr:
 		if n.lit.type == nil {
@@ -682,10 +688,10 @@ check_ternary :: proc(c: ^Checker, n: ^ast.Ternary_Expr) -> ^Type {
 		return t_zero
 	}
 	if tt == t_zero {
-		tt = convert_zero(c, n.then_value, et, " after `?`")
+		tt = convert_zero(c, n.then_value, beside(c, n.then_value, et), " after `?`")
 	}
 	if et == t_zero {
-		et = convert_zero(c, n.else_value, tt, " after `:`")
+		et = convert_zero(c, n.else_value, beside(c, n.else_value, tt), " after `:`")
 	}
 	if tt == t_invalid || et == t_invalid {
 		return t_invalid

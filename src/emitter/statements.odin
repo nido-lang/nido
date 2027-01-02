@@ -317,7 +317,7 @@ has_call :: proc(e: ^Emitter, expr: ast.Expr) -> bool {
 		return false
 	}
 	#partial switch n in expr {
-	case ^ast.Basic_Lit:     return false
+	case ^ast.Basic_Lit, ^ast.Proc_Lit: return false
 	case ^ast.Unary_Expr:    return has_call(e, n.operand)
 	case ^ast.Binary_Expr:   return has_call(e, n.left) || has_call(e, n.right)
 	case ^ast.Or_Else_Expr:  return has_call(e, n.expr) || has_call(e, n.fallback)

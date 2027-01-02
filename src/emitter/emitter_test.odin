@@ -1205,3 +1205,21 @@ proc_values_emit :: proc(t: ^testing.T) {
 	il = emit_src(t, "f :: func(n: int) -> int => n\nMain :: proc() => println(f(1))")
 	testing.expectf(t, !strings.contains(il, "__Proc"), "want no delegate in the IL:\n%s", il)
 }
+
+@(test)
+procs_written_as_values_emit :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	defer free_all(context.temp_allocator)
+
+	// Each is a method of its package, made into a value as a named proc is.
+	il := emit_src(t, "k := func => 7\nMain :: proc()\n\tf := func(n: int) => n * 2\n\tg := proc(n: int)\n\t\tx := n\n\t\tprintln(x)\n\t;\n\tg(f(k()))\n\tg = proc(n) => use(n)\n;\nuse :: proc(n: int) -> int => n\n")
+	for want in ([]string{
+		"  .method assembly static int32 '__inline_0'() cil managed\n  {\n    .maxstack 8\n    ldc.i4 7\n    ret\n  }\n",
+		"  .method assembly static int32 '__inline_1'(int32 'n') cil managed\n  {\n    .maxstack 8\n    ldarg 0\n    ldc.i4 2\n    mul\n    ret\n  }\n",
+		"  .method assembly static void '__inline_2'(int32 'n') cil managed\n  {\n    .maxstack 8\n    .locals init (int32 'x')\n",
+		"    ldnull\n    ldftn int32 'Hello'::'__inline_1'(int32)\n    newobj instance void '__Proc_",
+		"  .method assembly static void '__inline_3'(int32 'n') cil managed\n  {\n    .maxstack 8\n    ldarg 0\n    call int32 'Hello'::'use'(int32)\n    pop\n    ret\n  }\n",
+	}) {
+		testing.expectf(t, strings.contains(il, want), "want %q in the IL:\n%s", want, il)
+	}
+}
