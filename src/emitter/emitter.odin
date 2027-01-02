@@ -2867,7 +2867,7 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 		opf(e, +1, "%s %d", "ldarg" if entity.param else "ldloc", entity.local)
 		return
 	}
-	#partial switch n in expr {
+	switch n in expr {
 	case ^ast.Basic_Lit:
 		// `zero` or `nil` for a `^T` is a null reference, and so is an empty map.
 		if t.kind == .Pointer || t.kind == .Map || t.kind == .Interface {
@@ -3200,8 +3200,27 @@ write_expr :: proc(e: ^Emitter, expr: ast.Expr) {
 			write_call(e, n)
 		}
 
-	case:
-		panic("emitter: an expression it can't write yet")
+	// None of these should get here.
+	case ^ast.Ident:
+		panic("emitter: a name that is neither a constant nor a variable")
+	case ^ast.Dot_Name:
+		panic("emitter: a `.Name` that isn't a constant")
+	case ^ast.Or_Return_Expr:
+		panic("emitter: an `or_return` inside an expression")
+	case ^ast.Pointer_Type:
+		panic("emitter: a pointer type used as a value")
+	case ^ast.Ref_Type:
+		panic("emitter: a reference type used as a value")
+	case ^ast.Slice_Type:
+		panic("emitter: a slice type used as a value")
+	case ^ast.List_Type:
+		panic("emitter: a list type used as a value")
+	case ^ast.Array_Type:
+		panic("emitter: a fixed array type used as a value")
+	case ^ast.Map_Type:
+		panic("emitter: a map type used as a value")
+	case nil:
+		panic("emitter: an expression that is missing")
 	}
 }
 
