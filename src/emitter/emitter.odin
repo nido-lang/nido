@@ -123,7 +123,7 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 	// A binding has no code: only its assemblies are named.
 	own := make([dynamic]^ast.Package, allocator)
 	assemblies := make([dynamic]string, allocator)
-	append(&assemblies, "System.Runtime", "System.Console", "System.Collections") // in the header
+	append(&assemblies, "System.Runtime", "System.Console", "System.Collections", "System.Threading.Thread") // in the header
 	for pkg in all_packages {
 		if pkg.namespace == "" {
 			append(&own, pkg)
@@ -157,7 +157,7 @@ emit_program :: proc(all_packages: []^ast.Package, info: ^checker.Info, allocato
 		hoisted     = make(map[rawptr]int, allocator),
 	}
 
-	write_header(&e, assemblies[3:])
+	write_header(&e, assemblies[4:])
 	il_text := e.b
 
 	// Each package's procs come first, since they decide which helpers the
@@ -379,6 +379,11 @@ write_header :: proc(e: ^Emitter, more_assemblies: []string) {
   .ver 10:0:0:0
 }
 .assembly extern System.Collections
+{
+  .publickeytoken = (B0 3F 5F 7F 11 D5 0A 3A)
+  .ver 10:0:0:0
+}
+.assembly extern System.Threading.Thread
 {
   .publickeytoken = (B0 3F 5F 7F 11 D5 0A 3A)
   .ver 10:0:0:0
@@ -824,7 +829,11 @@ write_method :: proc(e: ^Emitter, d: ^ast.Proc_Decl) {
 	strings.write_string(&e.b, "  }\n")
 }
 
-// write_entry writes the program's real entry point, which sets up each
+// write_entry writes the program's real entry point, `__entry`. It runs the program,
+// `__run`, on a thread with a stack of 8 MB, so as much fits on every system: .NET's
+// main thread has 8 MB on Linux, but only 1.5 MB on Windows.
+//
+// `__run` sets up each
 // package's globals, dependencies first, and calls Main, inside the crash catch-all: if anything throws, the error and its stack trace go
 // to stderr and the program exits with code 2 (NIDO_DESIGN.md, "Error
 // handling"). Catching the exception also makes .NET run any `finally`
@@ -838,6 +847,22 @@ write_entry :: proc(e: ^Emitter, packages: []^ast.Package) {
 	strings.write_string(&e.b, `  .method private static void '__entry'() cil managed
   {
     .entrypoint
+    .maxstack 8
+    ldnull
+    ldftn void `)
+	write_name(e, e.name)
+	strings.write_string(&e.b, `::'__run'()
+    newobj instance void [System.Threading.Thread]System.Threading.ThreadStart::.ctor(object, native int)
+    ldc.i4 8388608
+    newobj instance void [System.Threading.Thread]System.Threading.Thread::.ctor(class [System.Threading.Thread]System.Threading.ThreadStart, int32)
+    dup
+    callvirt instance void [System.Threading.Thread]System.Threading.Thread::Start()
+    callvirt instance void [System.Threading.Thread]System.Threading.Thread::Join()
+    ret
+  }
+
+  .method private static void '__run'() cil managed
+  {
     .maxstack 8
     .locals init (class [System.Runtime]System.Exception)
     .try
